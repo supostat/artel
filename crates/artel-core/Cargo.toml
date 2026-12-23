@@ -1,0 +1,16 @@
+[package]
+name = "artel-core"
+version = "0.0.1"
+edition.workspace = true
+description = "Journal, data directory, settings and task reducer of Artel"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+artel-proto.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

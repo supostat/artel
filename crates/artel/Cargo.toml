@@ -1,0 +1,9 @@
+[package]
+name = "artel"
+version = "0.0.1"
+edition.workspace = true
+description = "Harness, memory and orchestration for coding agents"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
