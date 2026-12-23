@@ -1,0 +1,193 @@
+use std::fs;
+use std::path::{Component, Path};
+
+use toml::Value;
+
+use super::{Approval, StepMode};
+use crate::settings::{
+    AgentDescription, FieldLocation, LaterStageField, Roles, SettingsError, TableReader,
+};
+
+const DEFAULT_ROLE: &str = "implement";
+const DEFAULT_MAX_ATTEMPTS: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    id: String,
+    instruction: String,
+    mode: StepMode,
+    role: String,
+    gate: Vec<String>,
+    approval: Option<Approval>,
+    on_fail: Option<String>,
+    max_returns: Option<u32>,
+    max_attempts: u32,
+}
+
+impl Step {
+    pub(super) fn read(
+        mut section: TableReader<'_>,
+        template_directory: &Path,
+        earlier_steps: &[Step],
+        roles: &Roles,
+    ) -> Result<Self, SettingsError> {
+        let id = section.take_required("id")?.into_text()?;
+        if id.is_empty() {
+            return Err(section.invalid("id", "a non-empty string"));
+        }
+        if is_among(earlier_steps, &id) {
+            return Err(SettingsError::RepeatedStepId {
+                location: section.location_of("id"),
+                id,
+            });
+        }
+        let instruction = instruction_text(
+            section.take_required("instruction")?.into_text()?,
+            section.location_of("instruction"),
+            template_directory,
+        )?;
+        let mode = match section.take_text("mode")?.as_deref() {
+            None | Some("auto") => StepMode::Auto,
+            Some("dialog") => StepMode::Dialog,
+            Some(_) => return Err(section.invalid("mode", "\"dialog\" or \"auto\"")),
+        };
+        let role = section
+            .take_text("role")?
+            .unwrap_or_else(|| DEFAULT_ROLE.to_owned());
+        refuse_role_without_acp_candidates(&role, section.location_of("role"), roles)?;
+        let gate = section.take_texts("gate")?.unwrap_or_default();
+        let approval = match section.take("approve").map(|approve| approve.into_value()) {
+            None => None,
+            Some(Value::Boolean(true)) => Some(Approval::ByDecisionMode),
+            Some(Value::String(always)) if always == "always" => Some(Approval::Always),
+            Some(_) => return Err(section.invalid("approve", "true or \"always\"")),
+        };
+        let on_fail = section.take_text("on_fail")?;
+        if let Some(return_step) = &on_fail {
+            if approval.is_none() {
+                return Err(SettingsError::ReturnWithoutApproval {
+                    location: section.location_of("on_fail"),
+                });
+            }
+            if !is_among(earlier_steps, return_step) {
+                return Err(SettingsError::ReturnNotToEarlierStep {
+                    location: section.location_of("on_fail"),
+                    step: return_step.clone(),
+                });
+            }
+        }
+        let max_returns = section.take_count("max_returns")?;
+        let max_attempts = match section.take_count("max_attempts")? {
+            None => DEFAULT_MAX_ATTEMPTS,
+            Some(0) => return Err(section.invalid("max_attempts", "a whole number from 1")),
+            Some(max_attempts) => max_attempts,
+        };
+        section.finish()?;
+        Ok(Self {
+            id,
+            instruction,
+            mode,
+            role,
+            gate,
+            approval,
+            on_fail,
+            max_returns,
+            max_attempts,
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn instruction(&self) -> &str {
+        &self.instruction
+    }
+
+    pub fn mode(&self) -> StepMode {
+        self.mode
+    }
+
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+
+    pub fn gate(&self) -> &[String] {
+        &self.gate
+    }
+
+    pub fn approval(&self) -> Option<Approval> {
+        self.approval
+    }
+
+    pub fn return_step(&self) -> &str {
+        self.on_fail.as_deref().unwrap_or(&self.id)
+    }
+
+    pub fn max_returns(&self) -> Option<u32> {
+        self.max_returns
+    }
+
+    pub fn max_attempts(&self) -> u32 {
+        self.max_attempts
+    }
+}
+
+fn is_among(steps: &[Step], id: &str) -> bool {
+    steps.iter().any(|step| step.id == id)
+}
+
+fn instruction_text(
+    declared: String,
+    location: FieldLocation,
+    template_directory: &Path,
+) -> Result<String, SettingsError> {
+    if !names_markdown_file(&declared) {
+        return Ok(declared);
+    }
+    let path_from_template_directory = Path::new(&declared);
+    if !stays_inside_its_directory(path_from_template_directory) {
+        return Err(SettingsError::InvalidValue {
+            location,
+            expected: "text or a path to a Markdown file next to the template",
+        });
+    }
+    let instruction_file = template_directory.join(path_from_template_directory);
+    fs::read_to_string(&instruction_file).map_err(|source| SettingsError::UnreadableInstruction {
+        location,
+        path: instruction_file,
+        source,
+    })
+}
+
+fn names_markdown_file(declared: &str) -> bool {
+    declared.ends_with(".md") && !declared.contains(char::is_whitespace)
+}
+
+fn stays_inside_its_directory(path: &Path) -> bool {
+    path.components()
+        .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn refuse_role_without_acp_candidates(
+    role_name: &str,
+    location: FieldLocation,
+    roles: &Roles,
+) -> Result<(), SettingsError> {
+    let Some(role) = roles.role(role_name) else {
+        return Err(SettingsError::UnknownRole {
+            location,
+            role: role_name.to_owned(),
+        });
+    };
+    let has_model_agent = role
+        .candidates()
+        .iter()
+        .any(|candidate| matches!(candidate, AgentDescription::Model(_)));
+    match LaterStageField::of_model_agent_on_step_role() {
+        Some(later_stage_field) if has_model_agent => {
+            Err(SettingsError::of_later_stage(location, later_stage_field))
+        }
+        _ => Ok(()),
+    }
+}
