@@ -1,0 +1,24 @@
+[package]
+name = "artel-agents"
+version = "0.0.1"
+edition.workspace = true
+description = "Agent processes, ACP sessions, permission boundary and agent router of Artel"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agent-client-protocol.workspace = true
+artel-core.workspace = true
+artel-proto.workspace = true
+jiff.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+artel-fake-agent.workspace = true
+tempfile.workspace = true

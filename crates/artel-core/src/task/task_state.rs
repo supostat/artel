@@ -343,7 +343,12 @@ impl TaskState {
             EventKind::DaemonStarted
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
+            | EventKind::AgentStarted { .. }
+            | EventKind::AgentCapabilities { .. }
+            | EventKind::AgentRejected { .. }
+            | EventKind::SessionLoaded { .. }
             | EventKind::AgentMessage
+            | EventKind::ToolCall { .. }
             | EventKind::Unrecognized => {}
         }
     }

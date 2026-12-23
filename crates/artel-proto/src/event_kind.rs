@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -37,12 +38,37 @@ pub enum EventKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    AgentStarted {
+        pid: u32,
+        started_at: Timestamp,
+    },
+    AgentCapabilities {
+        load_session: bool,
+        mcp_http: bool,
+        mcp_sse: bool,
+        modes: Vec<String>,
+    },
+    AgentRejected {
+        reason: String,
+    },
     SessionOpened {
+        session: String,
+    },
+    SessionLoaded {
         session: String,
     },
     ToolsConnected,
     TurnStarted,
     AgentMessage,
+    ToolCall {
+        call: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+    },
     TurnEnded {
         stop_reason: String,
     },

@@ -1,0 +1,23 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Looking at "
+
+[[turn.action]]
+message = "the notes"
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read notes.txt", kind = "read", status = "completed" }
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "written by the agent\n" }
+
+[[turn.action]]
+message = "Done"
+
+[[turn]]
+
+[[turn.action]]
+message = "Second turn"

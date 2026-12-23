@@ -1,0 +1,20 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "shell-1"
+title = "Run cargo test"
+kind = "execute"
+paths = []
+
+[[turn.action.request_permission.option]]
+id = "once"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"

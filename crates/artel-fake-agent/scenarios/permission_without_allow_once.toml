@@ -1,0 +1,20 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-1"
+title = "Edit notes.txt"
+kind = "edit"
+paths = ["notes.txt"]
+
+[[turn.action.request_permission.option]]
+id = "always"
+name = "Allow always"
+kind = "allow_always"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"

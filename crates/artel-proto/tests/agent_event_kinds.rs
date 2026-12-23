@@ -1,0 +1,124 @@
+use artel_proto::{Event, EventKind, Occurrence};
+use jiff::Timestamp;
+use serde_json::{Value, json};
+
+fn event_of_task_seven(kind: EventKind) -> Event {
+    let time: Timestamp = "2026-12-23T18:45:00Z".parse().unwrap();
+    let occurrence = Occurrence {
+        task: Some(7),
+        ..Occurrence::new(time, kind)
+    };
+    Event::new(42, "demo", occurrence, None)
+}
+
+fn written_and_read_back(kind: EventKind) -> Value {
+    let event = event_of_task_seven(kind);
+    let json = serde_json::to_value(event.clone()).unwrap();
+    let read_back: Event = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(read_back, event);
+    json
+}
+
+fn kind_fields(json: &Value) -> Value {
+    let mut fields = json.as_object().unwrap().clone();
+    for envelope_field in ["v", "seq", "time", "project", "task"] {
+        fields.remove(envelope_field);
+    }
+    Value::Object(fields)
+}
+
+#[test]
+fn agent_started_carries_the_pid_and_the_start_time_of_the_process() {
+    let json = written_and_read_back(EventKind::AgentStarted {
+        pid: 4242,
+        started_at: "2026-12-23T18:44:58Z".parse().unwrap(),
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "agent_started",
+            "pid": 4242,
+            "started_at": "2026-12-23T18:44:58Z",
+        })
+    );
+}
+
+#[test]
+fn agent_capabilities_carry_session_loading_mcp_transports_and_modes() {
+    let json = written_and_read_back(EventKind::AgentCapabilities {
+        load_session: true,
+        mcp_http: true,
+        mcp_sse: false,
+        modes: vec!["ask".to_owned(), "code".to_owned()],
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "agent_capabilities",
+            "load_session": true,
+            "mcp_http": true,
+            "mcp_sse": false,
+            "modes": ["ask", "code"],
+        })
+    );
+}
+
+#[test]
+fn agent_rejected_and_session_loaded_carry_their_own_fields() {
+    let kinds_and_fields = [
+        (
+            EventKind::AgentRejected {
+                reason: "program `claude-acp` was not found".to_owned(),
+            },
+            json!({
+                "type": "agent_rejected",
+                "reason": "program `claude-acp` was not found",
+            }),
+        ),
+        (
+            EventKind::SessionLoaded {
+                session: "session-3".to_owned(),
+            },
+            json!({ "type": "session_loaded", "session": "session-3" }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
+fn tool_call_carries_what_the_agent_reported_and_omits_the_rest() {
+    let reported_whole = written_and_read_back(EventKind::ToolCall {
+        call: "call-1".to_owned(),
+        title: Some("Edit notes.txt".to_owned()),
+        kind: Some("edit".to_owned()),
+        status: Some("completed".to_owned()),
+    });
+    let status_alone = written_and_read_back(EventKind::ToolCall {
+        call: "call-1".to_owned(),
+        title: None,
+        kind: None,
+        status: Some("failed".to_owned()),
+    });
+
+    assert_eq!(
+        kind_fields(&reported_whole),
+        json!({
+            "type": "tool_call",
+            "call": "call-1",
+            "title": "Edit notes.txt",
+            "kind": "edit",
+            "status": "completed",
+        })
+    );
+    assert_eq!(
+        kind_fields(&status_alone),
+        json!({ "type": "tool_call", "call": "call-1", "status": "failed" })
+    );
+}

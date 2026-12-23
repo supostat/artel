@@ -1,0 +1,20 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-1"
+title = "Edit the cached package"
+kind = "edit"
+paths = ["vendor-cache/package/index.txt"]
+
+[[turn.action.request_permission.option]]
+id = "once"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"

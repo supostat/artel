@@ -1,0 +1,18 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "touch command-finished"
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-1"
+title = "Edit notes.txt"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"

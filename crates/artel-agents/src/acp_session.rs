@@ -1,0 +1,503 @@
+use std::collections::VecDeque;
+use std::future;
+
+use agent_client_protocol::Error;
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::Responder;
+use agent_client_protocol::v1::schema::{
+    CancelNotification, ContentBlock, Implementation, InitializeRequest, LoadSessionRequest,
+    McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId, PromptRequest,
+    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionModeState, SessionUpdate, ToolCallUpdateFields,
+};
+use artel_core::attention::PermissionRequest;
+use artel_proto::{EventKind, PermissionOption};
+use jiff::Timestamp;
+use serde_json::Value;
+
+use super::agent_connection::AgentConnection;
+use super::incoming::Incoming;
+use super::permission_boundary::paths_named_by;
+use super::process_group::ProcessGroup;
+use super::wire_form::{wire_json, wire_name, wire_value};
+use super::{
+    AgentCapabilities, AgentProcess, EventDraft, PermissionBoundary, SessionError, SessionEvent,
+    SessionSetup,
+};
+
+const CLIENT_NAME: &str = "artel";
+
+pub struct AcpSession {
+    link: AgentConnection,
+    _group: ProcessGroup,
+    session: SessionId,
+    capabilities: AgentCapabilities,
+    loaded: bool,
+    opening_drafts: Vec<EventDraft>,
+    boundary: PermissionBoundary,
+    open_turn: Option<u64>,
+    last_turn: Option<u64>,
+    cancel_requested: bool,
+    unfinished_message: String,
+    usage_of_the_turn: Option<Value>,
+    permission_requests_with_the_human: Vec<(String, Responder<RequestPermissionResponse>)>,
+    ready_events: VecDeque<SessionEvent>,
+}
+
+struct OpenedSession {
+    session: SessionId,
+    capabilities: AgentCapabilities,
+    loaded: bool,
+}
+
+struct OpeningFailure {
+    stage: &'static str,
+    failure: String,
+}
+
+impl AcpSession {
+    pub async fn open(process: AgentProcess, setup: SessionSetup) -> Result<Self, SessionError> {
+        let AgentProcess {
+            pid,
+            started_at,
+            group,
+            to_agent,
+            from_agent,
+        } = process;
+        let mut link = match AgentConnection::over(to_agent, from_agent).await {
+            Ok(link) => link,
+            Err(failure) => {
+                return Err(SessionError::NotOpened {
+                    stage: "connect",
+                    failure,
+                    printed: group.stop().await,
+                });
+            }
+        };
+        match open_over(&mut link, &setup).await {
+            Ok(opened) => Ok(Self {
+                opening_drafts: opening_drafts(pid, started_at, &opened),
+                link,
+                _group: group,
+                session: opened.session,
+                capabilities: opened.capabilities,
+                loaded: opened.loaded,
+                boundary: setup.boundary,
+                open_turn: None,
+                last_turn: None,
+                cancel_requested: false,
+                unfinished_message: String::new(),
+                usage_of_the_turn: None,
+                permission_requests_with_the_human: Vec::new(),
+                ready_events: VecDeque::new(),
+            }),
+            Err(OpeningFailure { stage, failure }) => {
+                drop(link);
+                Err(SessionError::NotOpened {
+                    stage,
+                    failure,
+                    printed: group.stop().await,
+                })
+            }
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.session.0
+    }
+
+    pub fn was_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn capabilities(&self) -> &AgentCapabilities {
+        &self.capabilities
+    }
+
+    pub fn opening_drafts(&self) -> &[EventDraft] {
+        &self.opening_drafts
+    }
+
+    pub fn prompt(&mut self, turn: u64, text: &str) -> Result<(), SessionError> {
+        if let Some(turn) = self.open_turn {
+            return Err(SessionError::TurnInProgress { turn });
+        }
+        let Some(report) = self.link.reporter() else {
+            return Err(SessionError::ConnectionClosed {
+                reason: "the connection has ended".to_owned(),
+            });
+        };
+        self.link
+            .connection
+            .prepare_request(PromptRequest::new(
+                self.session.clone(),
+                vec![ContentBlock::from(text)],
+            ))
+            .on_receiving_result(move |answer| {
+                future::ready(Incoming::PromptAnswered(answer).deliver(&report))
+            })
+            .map_err(connection_closed)?;
+        self.open_turn = Some(turn);
+        self.last_turn = Some(turn);
+        self.usage_of_the_turn = None;
+        Ok(())
+    }
+
+    pub fn cancel(&mut self) -> Result<(), SessionError> {
+        if self.open_turn.is_none() {
+            return Ok(());
+        }
+        self.link
+            .connection
+            .send_notification(CancelNotification::new(self.session.clone()))
+            .map_err(connection_closed)?;
+        self.cancel_requested = true;
+        self.answer_cancelled_to_the_open_permission_requests();
+        Ok(())
+    }
+
+    pub fn decide_permission(&mut self, request: &str, option: &str) -> Result<(), SessionError> {
+        let Some(position) = self
+            .permission_requests_with_the_human
+            .iter()
+            .position(|(open_request, _)| open_request == request)
+        else {
+            return Err(SessionError::PermissionRequestNotOpen {
+                request: request.to_owned(),
+            });
+        };
+        let (_, responder) = self.permission_requests_with_the_human.remove(position);
+        responder
+            .respond(selected(PermissionOptionId::new(option)))
+            .map_err(connection_closed)
+    }
+
+    pub async fn next_event(&mut self) -> SessionEvent {
+        loop {
+            if let Some(event) = self.ready_events.pop_front() {
+                return event;
+            }
+            match self.link.next().await {
+                Some(incoming) => self.take(incoming),
+                None => {
+                    let reason = self.link.closing_reason().await;
+                    self.finish_the_message();
+                    if let Some(turn) = self.open_turn.take() {
+                        self.ready_events.push_back(SessionEvent::TurnFailed {
+                            turn,
+                            failure: reason.clone(),
+                        });
+                    }
+                    self.ready_events.push_back(SessionEvent::Closed { reason });
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, incoming: Incoming) {
+        match incoming {
+            Incoming::Update(notification) => self.take_update(notification.update),
+            Incoming::PermissionRequest { request, responder } => {
+                self.take_permission_request(request, responder);
+            }
+            Incoming::PromptAnswered(answer) => self.end_the_turn(answer),
+            Incoming::SessionLoaded(_) => {}
+        }
+    }
+
+    fn take_update(&mut self, update: SessionUpdate) {
+        match update {
+            SessionUpdate::AgentMessageChunk(chunk) => {
+                self.unfinished_message.push_str(&text_of(chunk.content));
+                if self.open_turn.is_none() {
+                    self.finish_the_message();
+                }
+            }
+            SessionUpdate::ToolCall(tool_call) => {
+                let reported = EventKind::ToolCall {
+                    call: tool_call.tool_call_id.0.to_string(),
+                    title: Some(tool_call.title.clone()),
+                    kind: Some(wire_name(&tool_call.kind)),
+                    status: Some(wire_name(&tool_call.status)),
+                };
+                self.draft(reported, wire_json(&tool_call));
+            }
+            SessionUpdate::ToolCallUpdate(tool_call) => {
+                let reported = EventKind::ToolCall {
+                    call: tool_call.tool_call_id.0.to_string(),
+                    title: tool_call.fields.title.clone(),
+                    kind: tool_call.fields.kind.as_ref().map(wire_name),
+                    status: tool_call.fields.status.as_ref().map(wire_name),
+                };
+                self.draft(reported, wire_json(&tool_call));
+            }
+            SessionUpdate::UsageUpdate(usage) => self.usage_of_the_turn = Some(wire_value(&usage)),
+            _ => {}
+        }
+    }
+
+    fn take_permission_request(
+        &mut self,
+        request: RequestPermissionRequest,
+        responder: Responder<RequestPermissionResponse>,
+    ) {
+        let turn = match self.open_turn {
+            Some(turn) if !self.cancel_requested => turn,
+            _ => {
+                let _the_closed_connection_ends_the_stream = responder.respond(cancelled());
+                return;
+            }
+        };
+        let call = request.tool_call.tool_call_id.0.to_string();
+        let description = description_of(&call, &request.tool_call.fields);
+        match self.boundary.option_allowing_once(&request) {
+            Some(option) => {
+                let decided = EventKind::PermissionDecided {
+                    request: call,
+                    option: option.0.to_string(),
+                };
+                if responder.respond(selected(option)).is_ok() {
+                    self.draft(decided, description);
+                }
+            }
+            None => {
+                self.finish_the_message();
+                self.permission_requests_with_the_human
+                    .push((call.clone(), responder));
+                self.ready_events
+                    .push_back(SessionEvent::PermissionRequested {
+                        turn,
+                        request: PermissionRequest {
+                            request: call,
+                            description,
+                            options: request
+                                .options
+                                .iter()
+                                .map(|option| PermissionOption {
+                                    id: option.option_id.0.to_string(),
+                                    name: option.name.clone(),
+                                    kind: wire_name(&option.kind),
+                                })
+                                .collect(),
+                        },
+                    });
+            }
+        }
+    }
+
+    fn end_the_turn(&mut self, answer: Result<PromptResponse, Error>) {
+        self.finish_the_message();
+        self.answer_cancelled_to_the_open_permission_requests();
+        self.cancel_requested = false;
+        let Some(turn) = self.open_turn.take() else {
+            return;
+        };
+        self.ready_events.push_back(match answer {
+            Ok(response) => SessionEvent::TurnEnded {
+                turn,
+                stop_reason: wire_name(&response.stop_reason),
+                usage: self.usage_of_the_turn.take(),
+            },
+            Err(failure) => SessionEvent::TurnFailed {
+                turn,
+                failure: failure.to_string(),
+            },
+        });
+    }
+
+    fn draft(&mut self, kind: EventKind, body: String) {
+        self.finish_the_message();
+        self.ready_events
+            .push_back(SessionEvent::Draft(Box::new(EventDraft::of_turn(
+                self.turn_of_an_update(),
+                kind,
+                Some(body),
+            ))));
+    }
+
+    fn finish_the_message(&mut self) {
+        if self.unfinished_message.is_empty() {
+            return;
+        }
+        let message = std::mem::take(&mut self.unfinished_message);
+        self.ready_events
+            .push_back(SessionEvent::Draft(Box::new(EventDraft::of_turn(
+                self.turn_of_an_update(),
+                EventKind::AgentMessage,
+                Some(message),
+            ))));
+    }
+
+    fn turn_of_an_update(&self) -> Option<u64> {
+        self.open_turn.or(self.last_turn)
+    }
+
+    fn answer_cancelled_to_the_open_permission_requests(&mut self) {
+        for (_, responder) in self.permission_requests_with_the_human.drain(..) {
+            let _the_closed_connection_ends_the_stream = responder.respond(cancelled());
+        }
+    }
+}
+
+fn opening_drafts(pid: u32, started_at: Timestamp, opened: &OpenedSession) -> Vec<EventDraft> {
+    let mut kinds = vec![
+        EventKind::AgentStarted { pid, started_at },
+        opened.capabilities.event_kind(),
+    ];
+    if opened.loaded {
+        kinds.push(EventKind::SessionLoaded {
+            session: opened.session.0.to_string(),
+        });
+    }
+    kinds
+        .into_iter()
+        .map(|kind| EventDraft::of_turn(None, kind, None))
+        .collect()
+}
+
+async fn open_over(
+    link: &mut AgentConnection,
+    setup: &SessionSetup,
+) -> Result<OpenedSession, OpeningFailure> {
+    let initialized = link
+        .connection
+        .send_request(
+            InitializeRequest::new(ProtocolVersion::V1)
+                .client_info(Implementation::new(CLIENT_NAME, env!("CARGO_PKG_VERSION"))),
+        )
+        .block_task()
+        .await
+        .map_err(failure_at("initialize"))?;
+    if initialized.protocol_version != ProtocolVersion::V1 {
+        return Err(OpeningFailure {
+            stage: "initialize",
+            failure: format!(
+                "the agent answered with protocol version {:?}",
+                initialized.protocol_version
+            ),
+        });
+    }
+    let agent = initialized.agent_capabilities;
+    let capabilities_with = |modes: Option<SessionModeState>| AgentCapabilities {
+        load_session: agent.load_session,
+        mcp_http: agent.mcp_capabilities.http,
+        mcp_sse: agent.mcp_capabilities.sse,
+        modes: modes
+            .into_iter()
+            .flat_map(|modes| modes.available_modes)
+            .map(|mode| mode.id.0.to_string())
+            .collect(),
+    };
+    let tool_servers: Vec<McpServer> = setup
+        .tool_servers
+        .iter()
+        .map(|tool_server| {
+            McpServer::Stdio(
+                McpServerStdio::new(&tool_server.name, &tool_server.program)
+                    .args(tool_server.arguments.clone()),
+            )
+        })
+        .collect();
+    let session_to_load = setup
+        .previous_session
+        .as_ref()
+        .filter(|_| agent.load_session);
+    let Some(session_to_load) = session_to_load else {
+        let opened = link
+            .connection
+            .send_request(NewSessionRequest::new(&setup.directory).mcp_servers(tool_servers))
+            .block_task()
+            .await
+            .map_err(failure_at("session/new"))?;
+        return Ok(OpenedSession {
+            session: opened.session_id,
+            capabilities: capabilities_with(opened.modes),
+            loaded: false,
+        });
+    };
+    let session = SessionId::new(session_to_load.as_str());
+    let Some(report) = link.reporter() else {
+        return Err(OpeningFailure {
+            stage: "session/load",
+            failure: link.closing_reason().await,
+        });
+    };
+    link.connection
+        .prepare_request(
+            LoadSessionRequest::new(session.clone(), &setup.directory).mcp_servers(tool_servers),
+        )
+        .on_receiving_result(move |answer| {
+            future::ready(Incoming::SessionLoaded(answer).deliver(&report))
+        })
+        .map_err(failure_at("session/load"))?;
+    loop {
+        match link.next().await {
+            Some(Incoming::SessionLoaded(answer)) => {
+                let loaded = answer.map_err(failure_at("session/load"))?;
+                return Ok(OpenedSession {
+                    session,
+                    capabilities: capabilities_with(loaded.modes),
+                    loaded: true,
+                });
+            }
+            Some(Incoming::PermissionRequest { responder, .. }) => {
+                responder
+                    .respond(cancelled())
+                    .map_err(failure_at("session/load"))?;
+            }
+            Some(Incoming::Update(_) | Incoming::PromptAnswered(_)) => {}
+            None => {
+                return Err(OpeningFailure {
+                    stage: "session/load",
+                    failure: link.closing_reason().await,
+                });
+            }
+        }
+    }
+}
+
+fn failure_at(stage: &'static str) -> impl Fn(Error) -> OpeningFailure {
+    move |failure| OpeningFailure {
+        stage,
+        failure: failure.to_string(),
+    }
+}
+
+fn connection_closed(failure: Error) -> SessionError {
+    SessionError::ConnectionClosed {
+        reason: failure.to_string(),
+    }
+}
+
+fn selected(option: PermissionOptionId) -> RequestPermissionResponse {
+    RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+        SelectedPermissionOutcome::new(option),
+    ))
+}
+
+fn cancelled() -> RequestPermissionResponse {
+    RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+}
+
+fn text_of(content: ContentBlock) -> String {
+    match content {
+        ContentBlock::Text(text) => text.text,
+        not_a_text => wire_json(&not_a_text),
+    }
+}
+
+fn description_of(call: &str, tool_call: &ToolCallUpdateFields) -> String {
+    let title = match &tool_call.title {
+        Some(title) => title.clone(),
+        None => format!("tool call {call}"),
+    };
+    let paths = paths_named_by(tool_call)
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+    if paths.is_empty() {
+        title
+    } else {
+        format!("{title}: {}", paths.join(", "))
+    }
+}

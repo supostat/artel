@@ -1,0 +1,17 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Working"
+
+[[turn.action]]
+tool_call = { id = "build-1", title = "Run the build", kind = "execute", status = "in_progress" }
+
+[[turn.action]]
+late_update = "Sent after the cancel"
+
+[[turn]]
+
+[[turn.action]]
+message = "Next turn"
