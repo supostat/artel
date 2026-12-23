@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum AttentionReason {
     Approval,
+    AgentQuestion,
+    Permission,
+    Blocked,
     AttemptCeiling,
     ReturnCeiling,
+    CopySetupFailed,
+    NoReadySignal,
 }

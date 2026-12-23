@@ -1,8 +1,9 @@
 mod task_in_journal;
 
-use artel_core::task::{Effect, FailedGateCommand, TaskCommand, TaskCommandRefusal, TurnPrompt};
-use artel_proto::{AttentionReason, CeilingChoice, EventKind, TaskOutcome};
-use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
+use artel_core::attention::{AttentionAnswer, DecisionOption};
+use artel_core::task::{Effect, FailedGateCommand, HarnessNote, TaskCommand, TaskCommandRefusal};
+use artel_proto::{AttentionReason, EventKind, TaskOutcome};
+use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds, prompt_of};
 
 const IMPLEMENT_WITH_TWO_ATTEMPTS: &str = r#"
 name = "feature"
@@ -67,14 +68,14 @@ fn red_gate_gives_the_agent_a_turn_about_the_failed_command() {
         Effect::StartTurn {
             step: "implement".to_owned(),
             turn: 2,
-            prompt: TurnPrompt::GateFailure {
+            prompt: prompt_of(HarnessNote::GateFailure {
                 attempt: 1,
                 failed_command: Some(FailedGateCommand {
                     command: "cargo test".to_owned(),
                     exit_code: Some(101),
                     output: output_of_the_command,
                 }),
-            },
+            }),
         }
     );
 }
@@ -117,14 +118,11 @@ fn command_that_passed_is_not_named_as_the_failed_one() {
 
     task.fail_the_gate_on("cargo test", 101, TEST_OUTPUT);
 
-    let Effect::StartTurn {
-        prompt: TurnPrompt::GateFailure { failed_command, .. },
-        ..
-    } = task.only_effect()
-    else {
+    let prompt = task.due_prompt();
+    let [HarnessNote::GateFailure { failed_command, .. }] = &prompt.notes[..] else {
         panic!("no turn about the gate is due: {:?}", task.effects());
     };
-    assert_eq!(failed_command.unwrap().command, "cargo test");
+    assert_eq!(failed_command.as_ref().unwrap().command, "cargo test");
 }
 
 #[test]
@@ -173,46 +171,38 @@ fn red_gate_at_the_ceiling_raises_a_decision_instead_of_a_turn() {
     );
     assert_eq!(events[1].occurrence.step.as_deref(), Some("implement"));
     assert_eq!(task.effects(), []);
-    assert_eq!(
-        task.state().open_attention().unwrap().raised_by(),
-        events[1].sequence_number
-    );
+    assert_eq!(task.only_attention_item().number, events[1].sequence_number);
 }
 
 #[test]
 fn more_attempts_at_the_ceiling_give_the_withheld_turn() {
     let (mut task, raised_by) = task_at_the_attempt_ceiling();
 
-    let events = task.handle(TaskCommand::AnswerCeiling {
-        attention: raised_by,
-        choice: CeilingChoice::Continue,
-    });
+    let events = task.answer(raised_by, DecisionOption::CONTINUE);
 
     assert_eq!(
         kinds(&events),
         [EventKind::AttentionResolved {
             raised: raised_by,
-            choice: Some(CeilingChoice::Continue)
+            choice: Some(DecisionOption::CONTINUE.to_owned()),
+            text: None,
         }]
     );
-    assert_eq!(task.state().open_attention(), None);
+    assert_eq!(task.state().attention_items(), []);
     assert!(matches!(
         task.only_effect(),
-        Effect::StartTurn {
-            turn: 3,
-            prompt: TurnPrompt::GateFailure { attempt: 2, .. },
-            ..
-        }
+        Effect::StartTurn { turn: 3, .. }
+    ));
+    assert!(matches!(
+        task.due_prompt().notes[..],
+        [HarnessNote::GateFailure { attempt: 2, .. }]
     ));
 }
 
 #[test]
 fn ceiling_comes_back_after_as_many_attempts_again() {
     let (mut task, raised_by) = task_at_the_attempt_ceiling();
-    task.handle(TaskCommand::AnswerCeiling {
-        attention: raised_by,
-        choice: CeilingChoice::Continue,
-    });
+    task.answer(raised_by, DecisionOption::CONTINUE);
     task.run_a_turn_with_the_ready_signal_of_the_agent();
 
     let third_red_gate = task.fail_the_gate_on("cargo test", 101, TEST_OUTPUT);
@@ -236,16 +226,13 @@ fn ceiling_comes_back_after_as_many_attempts_again() {
 fn abandoning_at_the_ceiling_closes_the_task_and_folds_its_copy() {
     let (mut task, raised_by) = task_at_the_attempt_ceiling();
 
-    let events = task.handle(TaskCommand::AnswerCeiling {
-        attention: raised_by,
-        choice: CeilingChoice::Abandon,
-    });
+    let events = task.answer(raised_by, DecisionOption::ABANDON);
 
     assert!(matches!(
-        kinds(&events)[..],
+        &kinds(&events)[..],
         [
             EventKind::AttentionResolved {
-                choice: Some(CeilingChoice::Abandon),
+                choice: Some(choice),
                 ..
             },
             EventKind::TaskClosed {
@@ -254,7 +241,7 @@ fn abandoning_at_the_ceiling_closes_the_task_and_folds_its_copy() {
                 returns: 0,
                 ..
             },
-        ]
+        ] if choice == DecisionOption::ABANDON
     ));
     assert_eq!(task.state().outcome(), Some(TaskOutcome::Abandoned));
     assert_eq!(task.effects(), [Effect::FoldCopy]);
@@ -265,15 +252,15 @@ fn ceiling_answer_must_name_the_open_decision() {
     let (mut task, raised_by) = task_at_the_attempt_ceiling();
 
     let refusal = task
-        .try_handle(TaskCommand::AnswerCeiling {
+        .try_handle(TaskCommand::AnswerAttention {
             attention: raised_by + 100,
-            choice: CeilingChoice::Continue,
+            answer: AttentionAnswer::option(DecisionOption::CONTINUE),
         })
         .unwrap_err();
 
     assert_eq!(
         refusal,
-        TaskCommandRefusal::NoSuchCeilingDecision {
+        TaskCommandRefusal::NoSuchAttention {
             task: TASK_NUMBER,
             attention: raised_by + 100
         }
@@ -281,7 +268,7 @@ fn ceiling_answer_must_name_the_open_decision() {
 }
 
 #[test]
-fn approval_is_not_answered_as_a_ceiling() {
+fn approval_does_not_take_the_options_of_a_ceiling() {
     let mut task = TaskInJournal::created_from(PLAN_WITH_APPROVAL);
     task.prepare_the_copy();
     task.open_session_for("implement", "claude");
@@ -289,17 +276,18 @@ fn approval_is_not_answered_as_a_ceiling() {
     let approval_raised_by = events[1].sequence_number;
 
     let refusal = task
-        .try_handle(TaskCommand::AnswerCeiling {
+        .try_handle(TaskCommand::AnswerAttention {
             attention: approval_raised_by,
-            choice: CeilingChoice::Abandon,
+            answer: AttentionAnswer::option(DecisionOption::ABANDON),
         })
         .unwrap_err();
 
     assert_eq!(
         refusal,
-        TaskCommandRefusal::NoSuchCeilingDecision {
+        TaskCommandRefusal::NoSuchOption {
             task: TASK_NUMBER,
-            attention: approval_raised_by
+            attention: approval_raised_by,
+            option: DecisionOption::ABANDON.to_owned(),
         }
     );
 }

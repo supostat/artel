@@ -6,3 +6,12 @@ pub struct FailedGateCommand {
     pub exit_code: Option<i32>,
     pub output: Option<BodyReference>,
 }
+
+impl FailedGateCommand {
+    pub(crate) fn failure(&self) -> String {
+        match self.exit_code {
+            Some(exit_code) => format!("`{}` exited with code {exit_code}", self.command),
+            None => format!("`{}` was terminated by a signal", self.command),
+        }
+    }
+}

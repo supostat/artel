@@ -1,10 +1,11 @@
 mod task_in_journal;
 
+use artel_core::attention::DecisionOption;
 use artel_core::task::{
-    Effect, Remark, RemarkPlace, Rework, TaskCommand, TaskCommandRefusal, TurnPrompt,
+    Effect, HarnessNote, Remark, RemarkPlace, Rework, TaskCommand, TaskCommandRefusal,
 };
-use artel_proto::{AttentionReason, CeilingChoice, EventKind, TaskOutcome};
-use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds};
+use artel_proto::{AttentionReason, EventKind, TaskOutcome};
+use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of};
 
 const IMPLEMENT_THEN_REVIEW_WITH_ONE_RETURN: &str = r#"
 name = "feature"
@@ -124,7 +125,7 @@ fn rejection_returns_to_the_step_of_on_fail_with_all_remarks_in_one_turn() {
     assert_eq!(events[2].occurrence.step.as_deref(), Some("review"));
     assert_eq!(events[3].occurrence.step.as_deref(), Some("implement"));
     assert_eq!(task.state().remarks(), []);
-    let rework_prompt = TurnPrompt::Rework {
+    let rework_prompt = prompt_of(HarnessNote::Rework {
         task_title: TASK_TITLE.to_owned(),
         step: "implement".to_owned(),
         instruction: "Реализуй.".to_owned(),
@@ -132,7 +133,7 @@ fn rejection_returns_to_the_step_of_on_fail_with_all_remarks_in_one_turn() {
             rejected_step: "review".to_owned(),
             remarks: vec![remark_in_code(), remark_on_a_file(), remark_in_general()],
         },
-    };
+    });
     assert_eq!(
         task.effects(),
         [Effect::StartTurn {
@@ -255,27 +256,21 @@ fn one_more_return_at_the_ceiling_delivers_the_remarks_of_the_last_review() {
     let rejected = task.handle(TaskCommand::RejectStep);
     let raised_by = rejected[2].sequence_number;
 
-    let events = task.handle(TaskCommand::AnswerCeiling {
-        attention: raised_by,
-        choice: CeilingChoice::Continue,
-    });
+    let events = task.answer(raised_by, DecisionOption::CONTINUE);
 
     assert!(matches!(
-        kinds(&events)[..],
+        &kinds(&events)[..],
         [
             EventKind::AttentionResolved {
-                choice: Some(CeilingChoice::Continue),
+                choice: Some(choice),
                 ..
             },
             EventKind::StepReturned { .. },
             EventKind::StepEntered,
-        ]
+        ] if choice == DecisionOption::CONTINUE
     ));
-    let Effect::StartTurn {
-        prompt: TurnPrompt::Rework { rework, .. },
-        ..
-    } = task.only_effect()
-    else {
+    let prompt = task.due_prompt();
+    let [HarnessNote::Rework { rework, .. }] = &prompt.notes[..] else {
         panic!("no rework turn is due: {:?}", task.effects());
     };
     assert_eq!(rework.remarks, [remark_on_a_file()]);
@@ -286,10 +281,7 @@ fn abandoning_at_the_return_ceiling_closes_the_task() {
     let mut task = task_under_review_after_its_only_return();
     let rejected = task.handle(TaskCommand::RejectStep);
 
-    let events = task.handle(TaskCommand::AnswerCeiling {
-        attention: rejected[2].sequence_number,
-        choice: CeilingChoice::Abandon,
-    });
+    let events = task.answer(rejected[2].sequence_number, DecisionOption::ABANDON);
 
     assert!(matches!(
         kinds(&events)[..],

@@ -1,12 +1,13 @@
 mod task_in_journal;
 
+use artel_core::attention::AttentionMatter;
 use artel_core::task::{
-    Effect, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
+    Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
 };
 use artel_proto::{
     Approval, AttentionReason, CopyScript, EventKind, SignalSource, StepMode, TaskOutcome,
 };
-use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds};
+use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
 name = "feature"
@@ -55,10 +56,10 @@ instruction = "Проверь."
 "#;
 
 fn plan_instruction() -> TurnPrompt {
-    TurnPrompt::Instruction {
+    prompt_of(HarnessNote::Instruction {
         task_title: TASK_TITLE.to_owned(),
         instruction: "Составь план.".to_owned(),
-    }
+    })
 }
 
 fn task_ready_for_its_first_turn(template: &str) -> TaskInJournal {
@@ -106,7 +107,7 @@ fn new_task_asks_for_its_copy_before_anything_else() {
 }
 
 #[test]
-fn failed_copy_setup_starts_no_step() {
+fn failed_copy_setup_starts_no_turn() {
     let mut task = TaskInJournal::created_from(PLAN_THEN_IMPLEMENT);
 
     task.handle(TaskCommand::RecordCopyScript {
@@ -201,7 +202,10 @@ fn turn_without_a_signal_leaves_the_step_waiting_for_one() {
 
     assert_eq!(task.effects(), []);
     assert_eq!(task.state().current_step().unwrap().id, "note");
-    assert_eq!(task.state().open_attention(), None);
+    assert_eq!(
+        task.only_attention_item().matter,
+        AttentionMatter::NoReadySignal
+    );
 }
 
 #[test]
@@ -212,15 +216,17 @@ fn ready_signal_of_the_human_closes_a_step_after_a_turn_without_signal() {
 
     let events = task.handle(TaskCommand::SignalReady(ReadySignal::FromHuman));
 
-    assert_eq!(
-        kinds(&events)[..2],
+    assert!(matches!(
+        kinds(&events)[..],
         [
             EventKind::ReadySignalled {
                 source: SignalSource::Human
             },
+            EventKind::AttentionResolved { choice: None, .. },
             EventKind::StepPassed,
+            EventKind::TaskClosed { .. },
         ]
-    );
+    ));
     assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
 }
 
@@ -257,9 +263,9 @@ fn step_with_approval_waits_for_the_human_after_the_signal() {
             reason: AttentionReason::Approval
         }]
     );
-    let open_attention = task.state().open_attention().unwrap();
-    assert_eq!(open_attention.reason(), AttentionReason::Approval);
-    assert_eq!(open_attention.raised_by(), events[1].sequence_number);
+    let attention_item = task.only_attention_item();
+    assert_eq!(attention_item.matter.reason(), AttentionReason::Approval);
+    assert_eq!(attention_item.number, events[1].sequence_number);
     assert_eq!(task.effects(), []);
 }
 
@@ -276,7 +282,8 @@ fn approval_passes_the_step_and_enters_the_next_one() {
             EventKind::StepApproved,
             EventKind::AttentionResolved {
                 raised: raised[1].sequence_number,
-                choice: None
+                choice: None,
+                text: None,
             },
             EventKind::StepPassed,
             EventKind::StepEntered,
@@ -288,10 +295,10 @@ fn approval_passes_the_step_and_enters_the_next_one() {
         Effect::StartTurn {
             step: "implement".to_owned(),
             turn: 2,
-            prompt: TurnPrompt::Instruction {
+            prompt: prompt_of(HarnessNote::Instruction {
                 task_title: TASK_TITLE.to_owned(),
                 instruction: "Реализуй утверждённый план.".to_owned(),
-            },
+            }),
         }
     );
 }

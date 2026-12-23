@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AttentionReason, CeilingChoice, CopyScript, SignalSource, TaskOutcome, TaskStep};
+use crate::{
+    AttentionReason, CopyScript, MessageDelivery, PermissionOption, SignalSource, StepMode,
+    TaskOutcome, TaskStep,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -37,6 +40,7 @@ pub enum EventKind {
     SessionOpened {
         session: String,
     },
+    ToolsConnected,
     TurnStarted,
     AgentMessage,
     TurnEnded {
@@ -54,6 +58,23 @@ pub enum EventKind {
     GateFinished {
         passed: bool,
     },
+    GateCancelled,
+    MessageQueued {
+        delivery: MessageDelivery,
+    },
+    MessageEdited {
+        message: u64,
+    },
+    MessageRemoved {
+        message: u64,
+    },
+    MessageDelivered {
+        message: u64,
+    },
+    ModeSwitched {
+        mode: StepMode,
+    },
+    TurnStopped,
     RemarkAdded {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,7 +90,29 @@ pub enum EventKind {
     AttentionResolved {
         raised: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
-        choice: Option<CeilingChoice>,
+        choice: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    PermissionRequested {
+        request: String,
+        description: String,
+        options: Vec<PermissionOption>,
+    },
+    PermissionDecided {
+        request: String,
+        option: String,
+    },
+    ToolAsk {
+        question: String,
+        options: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recommended: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rationale: Option<String>,
+    },
+    ToolBlocked {
+        reason: String,
     },
     #[serde(other)]
     Unrecognized,

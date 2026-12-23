@@ -1,6 +1,6 @@
 use artel_proto::{
-    Approval, AttentionReason, CeilingChoice, CopyScript, Event, EventKind, Occurrence,
-    SignalSource, StepMode, TaskOutcome, TaskStep,
+    Approval, AttentionReason, CopyScript, Event, EventKind, Occurrence, SignalSource, StepMode,
+    TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -187,7 +187,8 @@ fn signal_gate_and_copy_kinds_carry_their_own_fields() {
         (
             EventKind::AttentionResolved {
                 raised: 40,
-                choice: Some(CeilingChoice::Continue),
+                choice: Some("continue".to_owned()),
+                text: None,
             },
             json!({ "type": "attention_resolved", "raised": 40, "choice": "continue" }),
         ),
@@ -222,6 +223,7 @@ fn absent_optional_fields_of_a_kind_are_not_written() {
             EventKind::AttentionResolved {
                 raised: 40,
                 choice: None,
+                text: None,
             },
             json!({ "type": "attention_resolved", "raised": 40 }),
         ),

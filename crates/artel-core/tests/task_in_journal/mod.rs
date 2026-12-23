@@ -1,80 +1,39 @@
 #![allow(dead_code)]
 
-use std::fs;
-use std::path::PathBuf;
+mod demo_project;
 
-use artel_core::data_directory::DataDirectory;
-use artel_core::journal::Journal;
-use artel_core::settings::{ProjectSettings, SharedSettings};
+use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::task::{
-    Effect, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
+    Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
 };
-use artel_core::workflow::WorkflowTemplate;
-use artel_proto::{CopyScript, Event, EventKind, Occurrence};
+use artel_proto::{BodyReference, CopyScript, Event, EventKind, MessageDelivery, Occurrence};
 use jiff::{SignedDuration, Timestamp};
-use tempfile::TempDir;
+
+pub use demo_project::DemoProject;
 
 pub const TASK_NUMBER: u64 = 1;
 pub const TASK_TITLE: &str = "Подписка с курсором";
 pub const OUTPUT_TAIL_LINES: u32 = 200;
 
-const SHARED_CONFIG: &str = r#"
-[agents.claude]
-kind = "acp"
-command = ["claude-acp"]
-
-[agents.codex]
-kind = "acp"
-command = ["codex-acp"]
-
-[roles]
-implement = ["claude", "codex"]
-review = { candidates = ["codex"], not_same_as = "implement" }
-"#;
-
-const SECONDS_BETWEEN_EVENTS: i64 = 10;
+pub const SECONDS_BETWEEN_EVENTS: i64 = 10;
 
 pub struct TaskInJournal {
-    _temporary_directory: TempDir,
-    journal: Journal,
+    project: DemoProject,
     state: TaskState,
     now: Timestamp,
 }
 
 impl TaskInJournal {
     pub fn created_from(feature_template: &str) -> Self {
-        let temporary_directory = tempfile::tempdir().unwrap();
-        let config_directory = temporary_directory.path().join("config");
-        write_file(config_directory.join("config.toml"), SHARED_CONFIG);
-        write_file(
-            temporary_directory
-                .path()
-                .join("data/workflows/feature.toml"),
-            feature_template,
-        );
-        let shared_settings =
-            SharedSettings::load(&config_directory, &temporary_directory.path().join("home"))
-                .unwrap();
-        let data_directory =
-            DataDirectory::initialize(temporary_directory.path().join("data")).unwrap();
-        let project_directory = data_directory.project_directory("demo").unwrap();
-        let project_settings = ProjectSettings::load(&project_directory, &shared_settings).unwrap();
-        let template = WorkflowTemplate::find(
-            "feature",
-            &project_directory,
-            &data_directory,
-            project_settings.roles(),
-        )
-        .unwrap();
-        let now: Timestamp = "2026-12-23T10:00:00Z".parse().unwrap();
-        let mut journal = Journal::open(&project_directory, now).unwrap();
-        for occurrence in TaskState::creation(TASK_NUMBER, TASK_TITLE, &template, now) {
-            journal.append(occurrence).unwrap();
+        let mut project = DemoProject::with_feature_template(feature_template);
+        let now = project.opened_at;
+        let creation = TaskState::creation(TASK_NUMBER, TASK_TITLE, &project.feature_template, now);
+        for occurrence in creation {
+            project.journal.append(occurrence).unwrap();
         }
-        let state = TaskState::fold(TASK_NUMBER, &journal.read_after(0).unwrap()).unwrap();
+        let state = TaskState::fold(TASK_NUMBER, &project.journal.read_after(0).unwrap()).unwrap();
         Self {
-            _temporary_directory: temporary_directory,
-            journal,
+            project,
             state,
             now,
         }
@@ -95,7 +54,7 @@ impl TaskInJournal {
     }
 
     pub fn events(&self) -> Vec<Event> {
-        self.journal.read_after(0).unwrap()
+        self.project.journal.read_after(0).unwrap()
     }
 
     pub fn folded_from_the_journal(&self) -> TaskState {
@@ -131,7 +90,7 @@ impl TaskInJournal {
     }
 
     pub fn append_without_applying(&mut self, occurrence: Occurrence) -> Event {
-        self.journal.append(occurrence).unwrap()
+        self.project.journal.append(occurrence).unwrap()
     }
 
     pub fn next_moment(&mut self) -> Timestamp {
@@ -139,9 +98,16 @@ impl TaskInJournal {
         self.now
     }
 
+    pub fn body_text(&self, body: &BodyReference) -> String {
+        String::from_utf8(self.project.journal.read_body(body).unwrap()).unwrap()
+    }
+
     pub fn render(&self, prompt: &TurnPrompt) -> String {
         prompt
-            .render(|output| self.journal.read_body(output), OUTPUT_TAIL_LINES)
+            .render(
+                |output| self.project.journal.read_body(output),
+                OUTPUT_TAIL_LINES,
+            )
             .unwrap()
     }
 
@@ -152,6 +118,28 @@ impl TaskInJournal {
         });
     }
 
+    pub fn only_attention_item(&self) -> AttentionItem {
+        let mut attention_items = self.state.attention_items();
+        assert_eq!(attention_items.len(), 1, "items: {attention_items:?}");
+        attention_items.remove(0)
+    }
+
+    pub fn answer(&mut self, attention: u64, option_id: &str) -> Vec<Event> {
+        self.handle(TaskCommand::AnswerAttention {
+            attention,
+            answer: AttentionAnswer::option(option_id),
+        })
+    }
+
+    pub fn queue_message(&mut self, delivery: MessageDelivery, text: &str) -> u64 {
+        let events = self.handle_with_output(TaskCommand::QueueMessage { delivery }, text);
+        events[0].sequence_number
+    }
+
+    pub fn connect_tools(&mut self) {
+        self.handle(TaskCommand::RecordToolsConnected);
+    }
+
     pub fn open_session_for(&mut self, role: &str, agent: &str) {
         self.handle(TaskCommand::RecordSessionOpened {
             role: role.to_owned(),
@@ -159,6 +147,13 @@ impl TaskInJournal {
             model: None,
             session: format!("session-of-{agent}"),
         });
+    }
+
+    pub fn due_prompt(&self) -> TurnPrompt {
+        let Effect::StartTurn { prompt, .. } = self.only_effect() else {
+            panic!("no turn is due: {:?}", self.effects());
+        };
+        prompt
     }
 
     pub fn start_the_due_turn(&mut self) -> u64 {
@@ -218,10 +213,12 @@ impl TaskInJournal {
         for (occurrence, position) in occurrences.into_iter().zip(0..) {
             let position: usize = position;
             let event = match body_of_the_first {
-                Some(body) if position == 0 => {
-                    self.journal.append_with_body(occurrence, body).unwrap()
-                }
-                _ => self.journal.append(occurrence).unwrap(),
+                Some(body) if position == 0 => self
+                    .project
+                    .journal
+                    .append_with_body(occurrence, body)
+                    .unwrap(),
+                _ => self.project.journal.append(occurrence).unwrap(),
             };
             self.state.apply(&event);
             recorded.push(event);
@@ -235,14 +232,17 @@ impl TaskInJournal {
     }
 }
 
+pub fn prompt_of(note: HarnessNote) -> TurnPrompt {
+    TurnPrompt {
+        notes: vec![note],
+        answers: Vec::new(),
+        messages: Vec::new(),
+    }
+}
+
 pub fn kinds(events: &[Event]) -> Vec<EventKind> {
     events
         .iter()
         .map(|event| event.occurrence.kind.clone())
         .collect()
-}
-
-fn write_file(path: PathBuf, content: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
 }

@@ -1,7 +1,8 @@
-use artel_proto::{CeilingChoice, CopyScript};
+use artel_proto::{CopyScript, MessageDelivery, StepMode};
 use serde_json::Value;
 
 use super::{ReadySignal, Remark};
+use crate::attention::{AgentQuestion, AttentionAnswer, PermissionRequest};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TaskCommand {
@@ -15,6 +16,7 @@ pub enum TaskCommand {
         model: Option<String>,
         session: String,
     },
+    RecordToolsConnected,
     RecordTurnStarted {
         turn: u64,
     },
@@ -27,6 +29,18 @@ pub enum TaskCommand {
         turn: u64,
     },
     SignalReady(ReadySignal),
+    AskHuman {
+        turn: u64,
+        question: AgentQuestion,
+    },
+    ReportBlocked {
+        turn: u64,
+        reason: String,
+    },
+    RequestPermission {
+        turn: u64,
+        request: PermissionRequest,
+    },
     RecordGateCommand {
         attempt: u64,
         command: String,
@@ -40,8 +54,22 @@ pub enum TaskCommand {
     AddRemark(Remark),
     ApproveStep,
     RejectStep,
-    AnswerCeiling {
+    AnswerAttention {
         attention: u64,
-        choice: CeilingChoice,
+        answer: AttentionAnswer,
     },
+    QueueMessage {
+        delivery: MessageDelivery,
+    },
+    EditMessage {
+        message: u64,
+    },
+    RemoveMessage {
+        message: u64,
+    },
+    SwitchMode {
+        mode: StepMode,
+    },
+    Stop,
+    Abandon,
 }

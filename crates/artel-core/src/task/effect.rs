@@ -11,6 +11,9 @@ pub enum Effect {
         turn: u64,
         prompt: TurnPrompt,
     },
+    CancelTurn {
+        turn: u64,
+    },
     RunGate {
         step: String,
         attempt: u64,

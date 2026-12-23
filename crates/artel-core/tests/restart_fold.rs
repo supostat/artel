@@ -1,8 +1,9 @@
 mod task_in_journal;
 
-use artel_core::task::{Effect, ReadySignal, TaskCommand, TurnPrompt};
-use artel_proto::{AttentionReason, CeilingChoice, EventKind};
-use task_in_journal::{TASK_TITLE, TaskInJournal, kinds};
+use artel_core::attention::DecisionOption;
+use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand};
+use artel_proto::{AttentionReason, EventKind, MessageDelivery};
+use task_in_journal::{TASK_TITLE, TaskInJournal, kinds, prompt_of};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
 name = "feature"
@@ -70,10 +71,10 @@ fn turn_without_a_result_is_interrupted_and_followed_by_a_new_turn() {
         effects_after_the_restart,
         open_session_asked_for_implement()
     );
-    let interruption = TurnPrompt::Interruption {
+    let interruption = prompt_of(HarnessNote::Interruption {
         task_title: TASK_TITLE.to_owned(),
         instruction: "Реализуй.".to_owned(),
-    };
+    });
     assert_eq!(
         task.effects(),
         [Effect::StartTurn {
@@ -122,11 +123,11 @@ fn turn_that_was_due_and_never_started_keeps_its_number() {
     );
     assert!(matches!(
         task.only_effect(),
-        Effect::StartTurn {
-            turn: 1,
-            prompt: TurnPrompt::Instruction { .. },
-            ..
-        }
+        Effect::StartTurn { turn: 1, .. }
+    ));
+    assert!(matches!(
+        task.due_prompt().notes[..],
+        [HarnessNote::Instruction { .. }]
     ));
 }
 
@@ -161,9 +162,9 @@ fn task_that_waited_for_approval_keeps_waiting_for_it() {
 
     assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
     assert_eq!(task.effects(), []);
-    let open_attention = task.state().open_attention().unwrap();
-    assert_eq!(open_attention.reason(), AttentionReason::Approval);
-    assert_eq!(open_attention.raised_by(), raised[1].sequence_number);
+    let attention_item = task.only_attention_item();
+    assert_eq!(attention_item.matter.reason(), AttentionReason::Approval);
+    assert_eq!(attention_item.number, raised[1].sequence_number);
 }
 
 #[test]
@@ -188,10 +189,7 @@ fn task_that_waited_at_the_attempt_ceiling_keeps_waiting_there() {
 
     let events = task.restart_the_daemon();
     let effects_after_the_restart = task.effects();
-    task.handle(TaskCommand::AnswerCeiling {
-        attention: raised_by,
-        choice: CeilingChoice::Continue,
-    });
+    task.answer(raised_by, DecisionOption::CONTINUE);
 
     assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
     assert_eq!(effects_after_the_restart, []);
@@ -201,8 +199,7 @@ fn task_that_waited_at_the_attempt_ceiling_keeps_waiting_there() {
 #[test]
 fn interrupted_turn_of_a_dialog_step_waits_for_the_human() {
     let mut task = task_before_its_first_turn(DIALOG_PLAN);
-    task.handle(TaskCommand::SignalReady(ReadySignal::FromHuman));
-    task.handle(TaskCommand::RejectStep);
+    task.queue_message(MessageDelivery::AfterTurn, "Начни с журнала.");
     task.start_the_due_turn();
 
     let events = task.restart_the_daemon();
@@ -212,7 +209,7 @@ fn interrupted_turn_of_a_dialog_step_waits_for_the_human() {
         [EventKind::DaemonStarted, EventKind::TurnInterrupted]
     );
     assert_eq!(task.effects(), []);
-    assert_eq!(task.state().open_attention(), None);
+    assert_eq!(task.state().attention_items(), []);
 }
 
 #[test]

@@ -1,19 +1,29 @@
 use std::collections::BTreeMap;
 
 use artel_proto::{
-    AttentionReason, BodyReference, CeilingChoice, CopyScript, Event, EventKind, Occurrence,
-    SignalSource, StepMode, TaskOutcome, TaskStep,
+    AttentionReason, BodyReference, CopyScript, Event, EventKind, Occurrence, SignalSource,
+    StepMode, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 
 use super::activity::Activity;
+use super::asked_question::AskedQuestion;
+use super::attention_subject::AttentionSubject;
 use super::copy_state::CopyState;
+use super::message_queue::MessageQueue;
+use super::open_attention::OpenAttention;
 use super::session::Session;
+use super::standstill::Standstill;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
+use super::turn_signal::TurnSignal;
 use super::{
-    Effect, FailedGateCommand, OpenAttention, ReadySignal, Remark, RemarkPlace, Rework,
-    TaskCommand, TaskCommandRefusal, TurnPrompt,
+    Effect, FailedGateCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
+    RemarkPlace, Rework, TaskCommand, TaskCommandRefusal, TurnPrompt,
+};
+use crate::attention::{
+    AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
+    PermissionRequest,
 };
 use crate::workflow::{Step, WorkflowTemplate};
 
@@ -28,7 +38,13 @@ pub struct TaskState {
     session: Option<Session>,
     last_turn: u64,
     activity: Activity,
-    open_attention: Option<OpenAttention>,
+    attentions: Vec<OpenAttention>,
+    waiting_for_the_human_since: Option<Timestamp>,
+    questions: Vec<AskedQuestion>,
+    asked_questions: u64,
+    permission_requests: Vec<PermissionRequest>,
+    answers_to_deliver: Vec<QuestionAnswer>,
+    messages: MessageQueue,
     remarks: Vec<Remark>,
     returns_by_rejecting_step: BTreeMap<String, u64>,
     extra_returns_by_rejecting_step: BTreeMap<String, u64>,
@@ -111,8 +127,8 @@ impl TaskState {
     }
 
     pub fn pending_effects(&self) -> Vec<Effect> {
-        match (&self.activity, self.copy) {
-            (Activity::Closed { .. }, CopyState::Ready | CopyState::SetupFailed) => {
+        match (&self.activity, &self.copy) {
+            (Activity::Closed { .. }, CopyState::Ready | CopyState::SetupFailed { .. }) => {
                 vec![Effect::FoldCopy]
             }
             (Activity::Entering { .. } | Activity::OnStep(_), CopyState::Unprepared) => {
@@ -121,6 +137,25 @@ impl TaskState {
             (Activity::OnStep(visit), CopyState::Ready) => self.effects_of_visit(visit),
             _ => Vec::new(),
         }
+    }
+
+    pub fn attention_items(&self) -> Vec<AttentionItem> {
+        self.attentions
+            .iter()
+            .filter_map(|open_attention| {
+                let matter = self.matter_of(&open_attention.subject)?;
+                Some(AttentionItem {
+                    task: self.number,
+                    number: open_attention.raised_by,
+                    step: self.current_step().map(|step| step.id.clone()),
+                    matter,
+                })
+            })
+            .collect()
+    }
+
+    pub fn queued_messages(&self) -> Vec<&QueuedMessage> {
+        self.messages.unsent().collect()
     }
 
     pub fn number(&self) -> u64 {
@@ -139,16 +174,16 @@ impl TaskState {
         self.visit().map(|visit| &self.steps[visit.step])
     }
 
+    pub fn current_mode(&self) -> Option<StepMode> {
+        self.visit().map(|visit| visit.mode)
+    }
+
     pub fn attempt(&self) -> Option<u64> {
         self.visit().map(|visit| visit.attempt)
     }
 
     pub fn last_turn(&self) -> u64 {
         self.last_turn
-    }
-
-    pub fn open_attention(&self) -> Option<&OpenAttention> {
-        self.open_attention.as_ref()
     }
 
     pub fn remarks(&self) -> &[Remark] {
@@ -181,7 +216,13 @@ impl TaskState {
             session: None,
             last_turn: 0,
             activity,
-            open_attention: None,
+            attentions: Vec::new(),
+            waiting_for_the_human_since: None,
+            questions: Vec::new(),
+            asked_questions: 0,
+            permission_requests: Vec::new(),
+            answers_to_deliver: Vec::new(),
+            messages: MessageQueue::default(),
             remarks: Vec::new(),
             returns_by_rejecting_step: BTreeMap::new(),
             extra_returns_by_rejecting_step: BTreeMap::new(),
@@ -229,27 +270,75 @@ impl TaskState {
             EventKind::StepEntered => self.enter_step(occurrence),
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { to } => self.return_to_step(to),
-            EventKind::TaskClosed { .. } => self.close(),
+            EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
             EventKind::CopyScriptFinished { script, exit_code } => {
-                self.finish_copy_script(*script, *exit_code);
+                self.finish_copy_script(*script, *exit_code, body);
             }
             EventKind::SessionOpened { .. } => self.open_session(occurrence),
+            EventKind::ToolsConnected => self.connect_tools(),
             EventKind::TurnStarted => self.start_turn(occurrence),
             EventKind::TurnEnded { .. } => self.end_turn(occurrence),
             EventKind::TurnInterrupted => self.interrupt_turn(occurrence),
+            EventKind::TurnStopped => self.request_the_stop_of_turn(occurrence),
             EventKind::ReadySignalled { source } => self.accept_ready_signal(*source, occurrence),
+            EventKind::ToolAsk {
+                question,
+                options,
+                recommended,
+                rationale,
+            } => self.take_question(
+                AgentQuestion {
+                    question: question.clone(),
+                    options: options.clone(),
+                    recommended: recommended.clone(),
+                    rationale: rationale.clone(),
+                },
+                occurrence,
+            ),
+            EventKind::ToolBlocked { reason } => self.take_blocked_signal(reason, occurrence),
+            EventKind::PermissionRequested {
+                request,
+                description,
+                options,
+            } => self.take_permission_request(
+                PermissionRequest {
+                    request: request.clone(),
+                    description: description.clone(),
+                    options: options.clone(),
+                },
+                occurrence,
+            ),
+            EventKind::PermissionDecided { request, .. } => self.settle_permission_request(request),
             EventKind::GateCommandFinished { command, exit_code } => {
                 self.finish_gate_command(command, *exit_code, body, occurrence);
             }
             EventKind::GateFinished { passed } => self.finish_gate(*passed, occurrence),
+            EventKind::GateCancelled => self.cancel_gate(occurrence),
+            EventKind::MessageQueued { delivery } => {
+                self.messages
+                    .queue(sequence_number, *delivery, body.cloned());
+            }
+            EventKind::MessageEdited { message } => self.messages.edit(*message, body.cloned()),
+            EventKind::MessageRemoved { message } => self.messages.remove_unsent(*message),
+            EventKind::MessageDelivered { message } => self.messages.confirm_delivery(*message),
+            EventKind::ModeSwitched { mode } => self.switch_mode(*mode),
             EventKind::RemarkAdded { text, file, line } => self.add_remark(text, file, *line),
             EventKind::StepApproved => self.approve_step(),
             EventKind::StepRejected => self.reject_step(),
             EventKind::AttentionRaised { reason } => {
                 self.raise_attention(*reason, sequence_number, occurrence.time);
             }
-            EventKind::AttentionResolved { raised, choice } => {
-                self.resolve_attention(*raised, *choice, occurrence.time);
+            EventKind::AttentionResolved {
+                raised,
+                choice,
+                text,
+            } => {
+                self.resolve_attention(
+                    *raised,
+                    choice.as_deref(),
+                    text.as_deref(),
+                    occurrence.time,
+                );
             }
             EventKind::DaemonStarted
             | EventKind::JournalRepaired { .. }
@@ -263,13 +352,15 @@ impl TaskState {
         self.session = None;
         if let Some(StepPhase::TurnRunning {
             turn,
-            ready_signalled,
+            signal,
+            stop_requested,
             ..
         }) = self.phase().cloned()
         {
             self.move_to(StepPhase::TurnOrphaned {
                 turn,
-                ready_signalled,
+                signal,
+                stop_requested,
             });
         }
     }
@@ -282,28 +373,26 @@ impl TaskState {
         if occurrence.step.as_deref() != Some(entered_step.id.as_str()) {
             return;
         }
-        let phase = match (rework, entered_step.mode) {
-            (Some(rework), _) => StepPhase::TurnDue {
-                prompt: TurnPrompt::Rework {
-                    task_title: self.title.clone(),
-                    step: entered_step.id.clone(),
-                    instruction: entered_step.instruction.clone(),
-                    rework: rework.clone(),
-                },
+        let note = match rework {
+            Some(rework) => HarnessNote::Rework {
+                task_title: self.title.clone(),
+                step: entered_step.id.clone(),
+                instruction: entered_step.instruction.clone(),
+                rework: rework.clone(),
             },
-            (None, StepMode::Auto) => StepPhase::TurnDue {
-                prompt: TurnPrompt::Instruction {
-                    task_title: self.title.clone(),
-                    instruction: entered_step.instruction.clone(),
-                },
+            None => HarnessNote::Instruction {
+                task_title: self.title.clone(),
+                instruction: entered_step.instruction.clone(),
             },
-            (None, StepMode::Dialog) => StepPhase::Idle,
         };
         self.activity = Activity::OnStep(StepVisit {
             step: *step,
+            mode: entered_step.mode,
             attempt: 1,
             attempts_allowed: u64::from(entered_step.max_attempts),
-            phase,
+            reminded: false,
+            notes: vec![note],
+            phase: StepPhase::QUIET,
         });
     }
 
@@ -348,25 +437,46 @@ impl TaskState {
         };
     }
 
-    fn close(&mut self) {
-        if let Activity::Closing { outcome } = self.activity {
-            self.activity = Activity::Closed { outcome };
+    fn close(&mut self, outcome: TaskOutcome, closed_at: Timestamp) {
+        let closes_the_task = match self.activity {
+            Activity::Closing { outcome: awaited } => awaited == outcome,
+            Activity::Entering { .. } | Activity::OnStep(_) => outcome == TaskOutcome::Abandoned,
+            Activity::Closed { .. } => false,
+        };
+        if !closes_the_task {
+            return;
         }
+        self.agent_milliseconds = self.agent_milliseconds_until(closed_at);
+        self.human_wait_milliseconds = self.human_wait_milliseconds_until(closed_at);
+        self.activity = Activity::Closed { outcome };
+        self.attentions.clear();
+        self.waiting_for_the_human_since = None;
+        self.questions.clear();
+        self.permission_requests.clear();
     }
 
-    fn finish_copy_script(&mut self, script: CopyScript, exit_code: Option<i32>) {
+    fn finish_copy_script(
+        &mut self,
+        script: CopyScript,
+        exit_code: Option<i32>,
+        output: Option<&BodyReference>,
+    ) {
         let task_is_closed = matches!(self.activity, Activity::Closed { .. });
-        self.copy = match (script, self.copy) {
-            (CopyScript::Setup, CopyState::Unprepared | CopyState::SetupFailed)
-                if !task_is_closed =>
-            {
+        let copy_before = self.copy.clone();
+        self.copy = match (script, copy_before) {
+            (CopyScript::Setup, CopyState::Unprepared) if !task_is_closed => {
                 if exit_code == Some(0) {
                     CopyState::Ready
                 } else {
-                    CopyState::SetupFailed
+                    CopyState::SetupFailed {
+                        exit_code,
+                        output: output.cloned(),
+                    }
                 }
             }
-            (CopyScript::Teardown, CopyState::Ready | CopyState::SetupFailed) if task_is_closed => {
+            (CopyScript::Teardown, CopyState::Ready | CopyState::SetupFailed { .. })
+                if task_is_closed =>
+            {
                 CopyState::Folded
             }
             (_, copy_as_it_was) => copy_as_it_was,
@@ -374,29 +484,38 @@ impl TaskState {
     }
 
     fn open_session(&mut self, occurrence: &Occurrence) {
-        let task_is_open = matches!(
-            self.activity,
-            Activity::Entering { .. } | Activity::OnStep(_)
-        );
-        if let (true, Some(role)) = (task_is_open, &occurrence.role) {
+        if let (true, Some(role)) = (self.is_open(), &occurrence.role) {
             self.session = Some(Session {
                 role: role.clone(),
                 agent: occurrence.agent.clone(),
                 model: occurrence.model.clone(),
+                tools_connected: false,
             });
+        }
+    }
+
+    fn connect_tools(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.tools_connected = true;
         }
     }
 
     fn start_turn(&mut self, occurrence: &Occurrence) {
         let next_turn = self.last_turn + 1;
-        let turn_is_due = matches!(self.phase(), Some(StepPhase::TurnDue { .. }));
-        if turn_is_due && occurrence.turn == Some(next_turn) {
-            self.last_turn = next_turn;
-            self.move_to(StepPhase::TurnRunning {
+        if !self.turn_is_due() || occurrence.turn != Some(next_turn) {
+            return;
+        }
+        self.last_turn = next_turn;
+        self.answers_to_deliver.clear();
+        self.messages.send_all_with(next_turn);
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.notes.clear();
+            visit.phase = StepPhase::TurnRunning {
                 turn: next_turn,
                 started_at: occurrence.time,
-                ready_signalled: false,
-            });
+                signal: None,
+                stop_requested: false,
+            };
         }
     }
 
@@ -404,7 +523,8 @@ impl TaskState {
         let Some(StepPhase::TurnRunning {
             turn,
             started_at,
-            ready_signalled,
+            signal,
+            stop_requested,
         }) = self.phase().cloned()
         else {
             return;
@@ -413,25 +533,31 @@ impl TaskState {
             return;
         }
         self.agent_milliseconds += milliseconds_between(started_at, occurrence.time);
-        let phase = if ready_signalled {
-            self.phase_after_ready_signal()
-        } else {
-            StepPhase::Idle
+        self.permission_requests.clear();
+        let phase = match (stop_requested, signal) {
+            (true, _) => StepPhase::QUIET,
+            (false, Some(TurnSignal::Ready)) => self.phase_after_ready_signal(),
+            (false, Some(TurnSignal::Blocked { reason })) => StepPhase::Standing {
+                cause: Standstill::Blocked { reason },
+            },
+            (false, None) => self.standstill_without_ready_signal(),
         };
         self.move_to(phase);
     }
 
     fn interrupt_turn(&mut self, occurrence: &Occurrence) {
-        let (turn, ready_signalled, running_since) = match self.phase() {
+        let (turn, signal, stop_requested, running_since) = match self.phase().cloned() {
             Some(StepPhase::TurnRunning {
                 turn,
                 started_at,
-                ready_signalled,
-            }) => (*turn, *ready_signalled, Some(*started_at)),
+                signal,
+                stop_requested,
+            }) => (turn, signal, stop_requested, Some(started_at)),
             Some(StepPhase::TurnOrphaned {
                 turn,
-                ready_signalled,
-            }) => (*turn, *ready_signalled, None),
+                signal,
+                stop_requested,
+            }) => (turn, signal, stop_requested, None),
             _ => return,
         };
         if occurrence.turn != Some(turn) {
@@ -441,32 +567,92 @@ impl TaskState {
             self.agent_milliseconds += milliseconds_between(started_at, occurrence.time);
         }
         self.session = None;
-        let phase = if ready_signalled {
-            self.phase_after_ready_signal()
-        } else {
-            self.phase_after_interruption()
+        self.permission_requests.clear();
+        let phase = match (stop_requested, signal) {
+            (true, _) => StepPhase::QUIET,
+            (false, Some(TurnSignal::Ready)) => self.phase_after_ready_signal(),
+            (false, Some(TurnSignal::Blocked { reason })) => StepPhase::Standing {
+                cause: Standstill::Blocked { reason },
+            },
+            (false, None) => self.standstill_after_interruption(),
         };
         self.move_to(phase);
     }
 
+    fn request_the_stop_of_turn(&mut self, occurrence: &Occurrence) {
+        if let Activity::OnStep(StepVisit {
+            phase:
+                StepPhase::TurnRunning {
+                    turn,
+                    stop_requested,
+                    ..
+                },
+            ..
+        }) = &mut self.activity
+            && occurrence.turn == Some(*turn)
+        {
+            *stop_requested = true;
+        }
+    }
+
     fn accept_ready_signal(&mut self, source: SignalSource, occurrence: &Occurrence) {
-        let phase = match (self.phase(), source) {
+        match (self.phase().cloned(), source) {
             (
                 Some(StepPhase::TurnRunning {
-                    turn, started_at, ..
+                    turn,
+                    started_at,
+                    stop_requested,
+                    ..
                 }),
                 _,
-            ) if source == SignalSource::Human || occurrence.turn == Some(*turn) => {
-                StepPhase::TurnRunning {
-                    turn: *turn,
-                    started_at: *started_at,
-                    ready_signalled: true,
-                }
+            ) if source == SignalSource::Human || occurrence.turn == Some(turn) => {
+                self.move_to(StepPhase::TurnRunning {
+                    turn,
+                    started_at,
+                    signal: Some(TurnSignal::Ready),
+                    stop_requested,
+                });
             }
-            (Some(StepPhase::Idle), SignalSource::Human) => self.phase_after_ready_signal(),
-            _ => return,
-        };
-        self.move_to(phase);
+            (Some(StepPhase::Standing { .. }), SignalSource::Human) => {
+                let phase = self.phase_after_ready_signal();
+                self.move_to(phase);
+            }
+            _ => {}
+        }
+    }
+
+    fn take_blocked_signal(&mut self, reason: &str, occurrence: &Occurrence) {
+        if let Activity::OnStep(StepVisit {
+            phase: StepPhase::TurnRunning { turn, signal, .. },
+            ..
+        }) = &mut self.activity
+            && occurrence.turn == Some(*turn)
+        {
+            *signal = Some(TurnSignal::Blocked {
+                reason: reason.to_owned(),
+            });
+        }
+    }
+
+    fn take_question(&mut self, question: AgentQuestion, occurrence: &Occurrence) {
+        if self.runs_turn(occurrence.turn) {
+            self.asked_questions += 1;
+            self.questions.push(AskedQuestion {
+                asked: self.asked_questions,
+                question,
+            });
+        }
+    }
+
+    fn take_permission_request(&mut self, request: PermissionRequest, occurrence: &Occurrence) {
+        if self.runs_turn(occurrence.turn) {
+            self.permission_requests.push(request);
+        }
+    }
+
+    fn settle_permission_request(&mut self, request: &str) {
+        self.permission_requests
+            .retain(|permission_request| permission_request.request != request);
     }
 
     fn finish_gate_command(
@@ -511,6 +697,50 @@ impl TaskState {
         }
     }
 
+    fn cancel_gate(&mut self, occurrence: &Occurrence) {
+        if !self.runs_gate_attempt(occurrence.attempt) {
+            return;
+        }
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.attempt += 1;
+            visit.attempts_allowed += 1;
+            visit.phase = StepPhase::QUIET;
+        }
+    }
+
+    fn switch_mode(&mut self, mode: StepMode) {
+        let Activity::OnStep(visit) = &mut self.activity else {
+            return;
+        };
+        if visit.mode == mode {
+            return;
+        }
+        visit.mode = mode;
+        match mode {
+            StepMode::Dialog => {
+                if visit.notes.contains(&HarnessNote::Reminder) {
+                    visit.notes.retain(|note| note != &HarnessNote::Reminder);
+                    visit.reminded = false;
+                }
+                let waits_for_the_ready_signal = visit.phase
+                    == StepPhase::Standing {
+                        cause: Standstill::NoReadySignal,
+                    };
+                if waits_for_the_ready_signal {
+                    visit.phase = StepPhase::QUIET;
+                }
+            }
+            StepMode::Auto => {
+                let nothing_moves_the_step =
+                    visit.phase == StepPhase::QUIET && visit.notes.is_empty();
+                if nothing_moves_the_step {
+                    let phase = self.standstill_without_ready_signal();
+                    self.move_to(phase);
+                }
+            }
+        }
+    }
+
     fn add_remark(&mut self, text: &str, file: &Option<String>, line: Option<u32>) {
         if self.step_is_under_review() {
             self.remarks.push(Remark {
@@ -541,70 +771,115 @@ impl TaskState {
     }
 
     fn raise_attention(&mut self, reason: AttentionReason, raised_by: u64, raised_at: Timestamp) {
-        let is_what_the_task_waits_for = self.activity.attention_reason() == Some(reason);
-        if self.open_attention.is_none() && is_what_the_task_waits_for {
-            self.open_attention = Some(OpenAttention {
-                raised_by,
-                reason,
-                raised_at,
-            });
+        let Some(subject) = self
+            .awaited_subjects()
+            .into_iter()
+            .find(|subject| subject.reason() == reason && !self.attends_to(subject))
+        else {
+            return;
+        };
+        if self.attentions.is_empty() {
+            self.waiting_for_the_human_since = Some(raised_at);
         }
+        self.attentions.push(OpenAttention { raised_by, subject });
     }
 
     fn resolve_attention(
         &mut self,
         raised_by: u64,
-        choice: Option<CeilingChoice>,
+        choice: Option<&str>,
+        text: Option<&str>,
         resolved_at: Timestamp,
     ) {
-        let Some(open_attention) = self
-            .open_attention
-            .take_if(|open_attention| open_attention.raised_by == raised_by)
+        let Some(position) = self
+            .attentions
+            .iter()
+            .position(|open_attention| open_attention.raised_by == raised_by)
         else {
             return;
         };
-        self.human_wait_milliseconds += milliseconds_between(open_attention.raised_at, resolved_at);
-        match choice {
-            Some(CeilingChoice::Continue) => self.continue_past_the_ceiling(),
-            Some(CeilingChoice::Abandon) => self.abandon_at_the_ceiling(),
-            None => {}
+        let resolved = self.attentions.remove(position);
+        if self.attentions.is_empty()
+            && let Some(waiting_since) = self.waiting_for_the_human_since.take()
+        {
+            self.human_wait_milliseconds += milliseconds_between(waiting_since, resolved_at);
         }
-    }
-
-    fn continue_past_the_ceiling(&mut self) {
-        let Some(visit) = self.visit().cloned() else {
-            return;
-        };
-        let step = &self.steps[visit.step];
-        match visit.phase {
-            StepPhase::AtAttemptCeiling { failed_command } => {
-                let more_attempts = u64::from(step.max_attempts).max(1);
-                if let Activity::OnStep(visit) = &mut self.activity {
-                    visit.attempts_allowed += more_attempts;
-                }
-                self.start_next_attempt_after(visit.attempt, failed_command);
+        match (resolved.subject, choice) {
+            (AttentionSubject::AttemptCeiling, Some(DecisionOption::CONTINUE)) => {
+                self.give_more_attempts();
             }
-            StepPhase::AtReturnCeiling => {
-                let more_returns = u64::from(step.max_returns.unwrap_or(0)).max(1);
-                *self
-                    .extra_returns_by_rejecting_step
-                    .entry(step.id.clone())
-                    .or_default() += more_returns;
-                self.move_to(StepPhase::Returning);
+            (AttentionSubject::ReturnCeiling, Some(DecisionOption::CONTINUE)) => {
+                self.give_more_returns();
+            }
+            (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
+                self.copy = CopyState::Unprepared;
+            }
+            (
+                AttentionSubject::AttemptCeiling
+                | AttentionSubject::ReturnCeiling
+                | AttentionSubject::CopySetupFailed,
+                Some(DecisionOption::ABANDON),
+            ) => {
+                self.activity = Activity::Closing {
+                    outcome: TaskOutcome::Abandoned,
+                };
+            }
+            (AttentionSubject::AgentQuestion { asked }, _) => {
+                self.take_answer(asked, choice, text);
             }
             _ => {}
         }
     }
 
-    fn abandon_at_the_ceiling(&mut self) {
-        let is_at_a_ceiling = matches!(
-            self.phase(),
-            Some(StepPhase::AtAttemptCeiling { .. } | StepPhase::AtReturnCeiling)
-        );
-        if is_at_a_ceiling {
-            self.activity = Activity::Closing {
-                outcome: TaskOutcome::Abandoned,
-            };
+    fn give_more_attempts(&mut self) {
+        let Some(StepVisit {
+            step,
+            attempt,
+            phase: StepPhase::AtAttemptCeiling { failed_command },
+            ..
+        }) = self.visit().cloned()
+        else {
+            return;
+        };
+        let more_attempts = u64::from(self.steps[step].max_attempts).max(1);
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.attempts_allowed += more_attempts;
+        }
+        self.start_next_attempt_after(attempt, failed_command);
+    }
+
+    fn give_more_returns(&mut self) {
+        let Some(visit) = self.visit_in(|phase| matches!(phase, StepPhase::AtReturnCeiling)) else {
+            return;
+        };
+        let step = &self.steps[visit.step];
+        let more_returns = u64::from(step.max_returns.unwrap_or(0)).max(1);
+        *self
+            .extra_returns_by_rejecting_step
+            .entry(step.id.clone())
+            .or_default() += more_returns;
+        self.move_to(StepPhase::Returning);
+    }
+
+    fn take_answer(&mut self, asked: u64, choice: Option<&str>, text: Option<&str>) {
+        let Some(position) = self
+            .questions
+            .iter()
+            .position(|asked_question| asked_question.asked == asked)
+        else {
+            return;
+        };
+        let answered = self.questions.remove(position).question;
+        let answer = match (text, choice) {
+            (Some(text), _) => Some(text.to_owned()),
+            (None, Some(choice)) => answered.option_text(choice),
+            (None, None) => None,
+        };
+        if let Some(answer) = answer {
+            self.answers_to_deliver.push(QuestionAnswer {
+                question: answered.question,
+                answer,
+            });
         }
     }
 
@@ -615,16 +890,21 @@ impl TaskState {
     ) {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.attempt = failed_attempt + 1;
-            visit.phase = StepPhase::TurnDue {
-                prompt: TurnPrompt::GateFailure {
-                    attempt: failed_attempt,
-                    failed_command,
-                },
-            };
+            visit
+                .notes
+                .retain(|note| !matches!(note, HarnessNote::GateFailure { .. }));
+            visit.notes.push(HarnessNote::GateFailure {
+                attempt: failed_attempt,
+                failed_command,
+            });
+            visit.phase = StepPhase::QUIET;
         }
     }
 
-    fn phase_after_ready_signal(&self) -> StepPhase {
+    fn phase_after_ready_signal(&mut self) -> StepPhase {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.reminded = false;
+        }
         match self.current_step() {
             Some(step) if !step.gate.is_empty() => StepPhase::GateRunning {
                 failed_command: None,
@@ -640,16 +920,39 @@ impl TaskState {
         }
     }
 
-    fn phase_after_interruption(&self) -> StepPhase {
-        match self.current_step() {
-            Some(step) if step.mode == StepMode::Auto => StepPhase::TurnDue {
-                prompt: TurnPrompt::Interruption {
-                    task_title: self.title.clone(),
-                    instruction: step.instruction.clone(),
-                },
+    fn standstill_without_ready_signal(&mut self) -> StepPhase {
+        let agent_can_signal = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.tools_connected);
+        let next_turn_belongs_to_the_human =
+            !self.questions.is_empty() || self.holds_words_of_the_human();
+        match &mut self.activity {
+            Activity::OnStep(visit)
+                if visit.mode == StepMode::Dialog || next_turn_belongs_to_the_human =>
+            {
+                StepPhase::QUIET
+            }
+            Activity::OnStep(visit) if agent_can_signal && !visit.reminded => {
+                visit.reminded = true;
+                visit.notes.push(HarnessNote::Reminder);
+                StepPhase::QUIET
+            }
+            _ => StepPhase::Standing {
+                cause: Standstill::NoReadySignal,
             },
-            _ => StepPhase::Idle,
         }
+    }
+
+    fn standstill_after_interruption(&mut self) -> StepPhase {
+        let task_title = self.title.clone();
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.notes.push(HarnessNote::Interruption {
+                task_title,
+                instruction: self.steps[visit.step].instruction.clone(),
+            });
+        }
+        StepPhase::QUIET
     }
 
     fn returns_are_exhausted(&self) -> bool {
@@ -672,30 +975,133 @@ impl TaskState {
         returns_made >= u64::from(max_returns) + extra_returns
     }
 
-    fn next_consequence(&self, time: Timestamp) -> Option<Occurrence> {
-        let awaited_reason = self.activity.attention_reason();
-        match &self.open_attention {
-            Some(open_attention) if Some(open_attention.reason) != awaited_reason => {
-                return Some(self.occurrence_on_current_step(
-                    time,
-                    EventKind::AttentionResolved {
-                        raised: open_attention.raised_by,
-                        choice: None,
-                    },
-                ));
+    fn awaited_subjects(&self) -> Vec<AttentionSubject> {
+        if !self.is_open() {
+            return Vec::new();
+        }
+        let mut awaited = Vec::new();
+        if matches!(self.copy, CopyState::SetupFailed { .. }) {
+            awaited.push(AttentionSubject::CopySetupFailed);
+        }
+        awaited.extend(self.phase().and_then(StepPhase::awaited_subject));
+        awaited.extend(self.questions.iter().map(|asked_question| {
+            AttentionSubject::AgentQuestion {
+                asked: asked_question.asked,
             }
-            None => {
-                if let Some(reason) = awaited_reason {
-                    return Some(
-                        self.occurrence_on_current_step(
-                            time,
-                            EventKind::AttentionRaised { reason },
-                        ),
-                    );
+        }));
+        awaited.extend(self.permission_requests.iter().map(|permission_request| {
+            AttentionSubject::Permission {
+                request: permission_request.request.clone(),
+            }
+        }));
+        awaited
+    }
+
+    fn attends_to(&self, subject: &AttentionSubject) -> bool {
+        self.attentions
+            .iter()
+            .any(|open_attention| &open_attention.subject == subject)
+    }
+
+    fn matter_of(&self, subject: &AttentionSubject) -> Option<AttentionMatter> {
+        Some(match subject {
+            AttentionSubject::StepApproval => {
+                AttentionMatter::StepApproval(DecisionPoint::step_approval(self.current_step()?))
+            }
+            AttentionSubject::AttemptCeiling => {
+                let visit = self.visit()?;
+                let StepPhase::AtAttemptCeiling { failed_command } = &visit.phase else {
+                    return None;
+                };
+                AttentionMatter::AttemptCeiling(DecisionPoint::attempt_ceiling(
+                    &self.steps[visit.step],
+                    visit.attempt,
+                    failed_command.as_ref().map(FailedGateCommand::failure),
+                ))
+            }
+            AttentionSubject::ReturnCeiling => {
+                AttentionMatter::ReturnCeiling(DecisionPoint::return_ceiling(self.current_step()?))
+            }
+            AttentionSubject::NoReadySignal => AttentionMatter::NoReadySignal,
+            AttentionSubject::Blocked => {
+                let StepPhase::Standing {
+                    cause: Standstill::Blocked { reason },
+                } = self.phase()?
+                else {
+                    return None;
+                };
+                AttentionMatter::Blocked {
+                    reason: reason.clone(),
                 }
             }
-            Some(_) => {}
+            AttentionSubject::CopySetupFailed => {
+                let CopyState::SetupFailed { exit_code, output } = &self.copy else {
+                    return None;
+                };
+                AttentionMatter::CopySetupFailed {
+                    exit_code: *exit_code,
+                    output: output.clone(),
+                }
+            }
+            AttentionSubject::AgentQuestion { asked } => AttentionMatter::AgentQuestion(
+                self.asked_question(*asked)?.question.decision_point(),
+            ),
+            AttentionSubject::Permission { request } => {
+                AttentionMatter::PermissionRequest(self.permission_request(request)?.clone())
+            }
+        })
+    }
+
+    fn next_consequence(&self, time: Timestamp) -> Option<Occurrence> {
+        self.resolution_of_settled_attention(time)
+            .or_else(|| self.delivery_of_sent_message(time))
+            .or_else(|| self.stop_for_message_to_deliver_now(time))
+            .or_else(|| self.next_move_of_the_cycle(time))
+            .or_else(|| self.raising_of_awaited_attention(time))
+    }
+
+    fn resolution_of_settled_attention(&self, time: Timestamp) -> Option<Occurrence> {
+        let awaited = self.awaited_subjects();
+        let settled = self
+            .attentions
+            .iter()
+            .find(|open_attention| !awaited.contains(&open_attention.subject))?;
+        Some(self.occurrence_on_current_step(
+            time,
+            EventKind::AttentionResolved {
+                raised: settled.raised_by,
+                choice: None,
+                text: None,
+            },
+        ))
+    }
+
+    fn delivery_of_sent_message(&self, time: Timestamp) -> Option<Occurrence> {
+        let sent = self.messages.first_sent()?;
+        let mut occurrence = self.occurrence_on_current_step(
+            time,
+            EventKind::MessageDelivered {
+                message: sent.number,
+            },
+        );
+        occurrence.turn = sent.sent_with_turn;
+        Some(occurrence)
+    }
+
+    fn stop_for_message_to_deliver_now(&self, time: Timestamp) -> Option<Occurrence> {
+        match self.phase()? {
+            StepPhase::TurnRunning {
+                turn,
+                stop_requested: false,
+                ..
+            } if self.messages.holds_unsent_for_now() => {
+                Some(self.occurrence_of_turn(time, *turn, EventKind::TurnStopped))
+            }
+            _ => None,
         }
+    }
+
+    fn next_move_of_the_cycle(&self, time: Timestamp) -> Option<Occurrence> {
         match &self.activity {
             Activity::Entering { step, .. } => {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
@@ -715,17 +1121,33 @@ impl TaskState {
                 )),
                 _ => None,
             },
-            Activity::Closing { outcome } => Some(self.occurrence(
-                time,
-                EventKind::TaskClosed {
-                    outcome: *outcome,
-                    steps: self.passed_steps,
-                    returns: self.returns,
-                    agent_milliseconds: self.agent_milliseconds,
-                    human_wait_milliseconds: self.human_wait_milliseconds,
-                },
-            )),
+            Activity::Closing { outcome } => {
+                Some(self.occurrence(time, self.closing_event(*outcome, time)))
+            }
             Activity::Closed { .. } => None,
+        }
+    }
+
+    fn raising_of_awaited_attention(&self, time: Timestamp) -> Option<Occurrence> {
+        let unattended = self
+            .awaited_subjects()
+            .into_iter()
+            .find(|subject| !self.attends_to(subject))?;
+        Some(self.occurrence_on_current_step(
+            time,
+            EventKind::AttentionRaised {
+                reason: unattended.reason(),
+            },
+        ))
+    }
+
+    fn closing_event(&self, outcome: TaskOutcome, closed_at: Timestamp) -> EventKind {
+        EventKind::TaskClosed {
+            outcome,
+            steps: self.passed_steps,
+            returns: self.returns,
+            agent_milliseconds: self.agent_milliseconds_until(closed_at),
+            human_wait_milliseconds: self.human_wait_milliseconds_until(closed_at),
         }
     }
 
@@ -750,6 +1172,7 @@ impl TaskState {
                 occurrence.model = model;
                 occurrence
             }
+            TaskCommand::RecordToolsConnected => self.occurrence(time, EventKind::ToolsConnected),
             TaskCommand::RecordTurnStarted { turn } => {
                 self.occurrence_of_turn(time, turn, EventKind::TurnStarted)
             }
@@ -786,6 +1209,28 @@ impl TaskState {
                     },
                 )
             }
+            TaskCommand::AskHuman { turn, question } => self.occurrence_of_turn(
+                time,
+                turn,
+                EventKind::ToolAsk {
+                    question: question.question,
+                    options: question.options,
+                    recommended: question.recommended,
+                    rationale: question.rationale,
+                },
+            ),
+            TaskCommand::ReportBlocked { turn, reason } => {
+                self.occurrence_of_turn(time, turn, EventKind::ToolBlocked { reason })
+            }
+            TaskCommand::RequestPermission { turn, request } => self.occurrence_of_turn(
+                time,
+                turn,
+                EventKind::PermissionRequested {
+                    request: request.request,
+                    description: request.description,
+                    options: request.options,
+                },
+            ),
             TaskCommand::RecordGateCommand {
                 attempt,
                 command,
@@ -826,31 +1271,141 @@ impl TaskState {
                 self.refuse_unless_under_review()?;
                 self.occurrence_on_current_step(time, EventKind::StepRejected)
             }
-            TaskCommand::AnswerCeiling { attention, choice } => {
+            TaskCommand::AnswerAttention { attention, answer } => {
                 self.refuse_when_closed()?;
-                if !self.waits_at_the_ceiling_raised_by(attention) {
-                    return Err(TaskCommandRefusal::NoSuchCeilingDecision {
+                let Some(open_attention) = self
+                    .attentions
+                    .iter()
+                    .find(|open_attention| open_attention.raised_by == attention)
+                else {
+                    return Err(TaskCommandRefusal::NoSuchAttention {
                         task: self.number,
                         attention,
                     });
+                };
+                let answering_event = self.event_of_answer(open_attention, answer)?;
+                self.occurrence_on_current_step(time, answering_event)
+            }
+            TaskCommand::QueueMessage { delivery } => {
+                self.refuse_when_closed()?;
+                self.occurrence_on_current_step(time, EventKind::MessageQueued { delivery })
+            }
+            TaskCommand::EditMessage { message } => {
+                self.refuse_unless_queued(message)?;
+                self.occurrence_on_current_step(time, EventKind::MessageEdited { message })
+            }
+            TaskCommand::RemoveMessage { message } => {
+                self.refuse_unless_queued(message)?;
+                self.occurrence_on_current_step(time, EventKind::MessageRemoved { message })
+            }
+            TaskCommand::SwitchMode { mode } => {
+                self.refuse_when_closed()?;
+                self.occurrence_on_current_step(time, EventKind::ModeSwitched { mode })
+            }
+            TaskCommand::Stop => {
+                self.refuse_when_closed()?;
+                match self.visit() {
+                    Some(StepVisit {
+                        phase: StepPhase::TurnRunning { turn, .. },
+                        ..
+                    }) => self.occurrence_of_turn(time, *turn, EventKind::TurnStopped),
+                    Some(StepVisit {
+                        attempt,
+                        phase: StepPhase::GateRunning { .. },
+                        ..
+                    }) => self.occurrence_of_gate_attempt(time, *attempt, EventKind::GateCancelled),
+                    _ => return Err(TaskCommandRefusal::NothingToStop { task: self.number }),
                 }
-                self.occurrence_on_current_step(
-                    time,
-                    EventKind::AttentionResolved {
-                        raised: attention,
-                        choice: Some(choice),
-                    },
-                )
+            }
+            TaskCommand::Abandon => {
+                self.refuse_when_closed()?;
+                self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
+            }
+        })
+    }
+
+    fn event_of_answer(
+        &self,
+        open_attention: &OpenAttention,
+        answer: AttentionAnswer,
+    ) -> Result<EventKind, TaskCommandRefusal> {
+        let raised = open_attention.raised_by;
+        let resolved_by_choice = |choice: String| EventKind::AttentionResolved {
+            raised,
+            choice: Some(choice),
+            text: None,
+        };
+        Ok(match (&open_attention.subject, answer) {
+            (AttentionSubject::StepApproval, AttentionAnswer::Option(option))
+                if option == DecisionOption::APPROVE =>
+            {
+                EventKind::StepApproved
+            }
+            (AttentionSubject::StepApproval, AttentionAnswer::Option(option))
+                if option == DecisionOption::REJECT =>
+            {
+                EventKind::StepRejected
+            }
+            (
+                AttentionSubject::AttemptCeiling | AttentionSubject::ReturnCeiling,
+                AttentionAnswer::Option(option),
+            ) if option == DecisionOption::CONTINUE || option == DecisionOption::ABANDON => {
+                resolved_by_choice(option)
+            }
+            (AttentionSubject::CopySetupFailed, AttentionAnswer::Option(option))
+                if option == DecisionOption::RETRY || option == DecisionOption::ABANDON =>
+            {
+                resolved_by_choice(option)
+            }
+            (AttentionSubject::AgentQuestion { asked }, AttentionAnswer::Option(option))
+                if self.question_offers(*asked, &option) =>
+            {
+                resolved_by_choice(option)
+            }
+            (AttentionSubject::AgentQuestion { .. }, AttentionAnswer::Text(text)) => {
+                EventKind::AttentionResolved {
+                    raised,
+                    choice: None,
+                    text: Some(text),
+                }
+            }
+            (AttentionSubject::Permission { request }, AttentionAnswer::Option(option))
+                if self.permission_request_offers(request, &option) =>
+            {
+                EventKind::PermissionDecided {
+                    request: request.clone(),
+                    option,
+                }
+            }
+            (
+                AttentionSubject::StepApproval
+                | AttentionSubject::AttemptCeiling
+                | AttentionSubject::ReturnCeiling
+                | AttentionSubject::CopySetupFailed
+                | AttentionSubject::AgentQuestion { .. }
+                | AttentionSubject::Permission { .. },
+                AttentionAnswer::Option(option),
+            ) => {
+                return Err(TaskCommandRefusal::NoSuchOption {
+                    task: self.number,
+                    attention: raised,
+                    option,
+                });
+            }
+            _ => {
+                return Err(TaskCommandRefusal::AnswerNotAccepted {
+                    task: self.number,
+                    attention: raised,
+                });
             }
         })
     }
 
     fn refuse_when_closed(&self) -> Result<(), TaskCommandRefusal> {
-        match self.activity {
-            Activity::Closing { .. } | Activity::Closed { .. } => {
-                Err(TaskCommandRefusal::TaskClosed { task: self.number })
-            }
-            Activity::Entering { .. } | Activity::OnStep(_) => Ok(()),
+        if self.is_open() {
+            Ok(())
+        } else {
+            Err(TaskCommandRefusal::TaskClosed { task: self.number })
         }
     }
 
@@ -863,22 +1418,37 @@ impl TaskState {
         }
     }
 
+    fn refuse_unless_queued(&self, message: u64) -> Result<(), TaskCommandRefusal> {
+        self.refuse_when_closed()?;
+        if self.messages.holds_unsent(message) {
+            Ok(())
+        } else {
+            Err(TaskCommandRefusal::NoSuchQueuedMessage {
+                task: self.number,
+                message,
+            })
+        }
+    }
+
     fn effects_of_visit(&self, visit: &StepVisit) -> Vec<Effect> {
         let step = &self.steps[visit.step];
         match &visit.phase {
-            StepPhase::TurnDue { prompt } => {
-                if self.session_serves(&step.role) {
-                    vec![Effect::StartTurn {
-                        step: step.id.clone(),
-                        turn: self.last_turn + 1,
-                        prompt: prompt.clone(),
-                    }]
-                } else {
-                    vec![Effect::OpenSession {
-                        role: step.role.clone(),
-                    }]
-                }
-            }
+            StepPhase::Standing { .. } => match self.due_prompt(visit) {
+                Some(prompt) if self.session_serves(&step.role) => vec![Effect::StartTurn {
+                    step: step.id.clone(),
+                    turn: self.last_turn + 1,
+                    prompt,
+                }],
+                Some(_) => vec![Effect::OpenSession {
+                    role: step.role.clone(),
+                }],
+                None => Vec::new(),
+            },
+            StepPhase::TurnRunning {
+                turn,
+                stop_requested: true,
+                ..
+            } => vec![Effect::CancelTurn { turn: *turn }],
             StepPhase::GateRunning { .. } => vec![Effect::RunGate {
                 step: step.id.clone(),
                 attempt: visit.attempt,
@@ -888,10 +1458,45 @@ impl TaskState {
         }
     }
 
+    fn due_prompt(&self, visit: &StepVisit) -> Option<TurnPrompt> {
+        let stands_free_for_a_turn =
+            matches!(visit.phase, StepPhase::Standing { .. }) && self.questions.is_empty();
+        let harness_starts_the_turn = visit.mode == StepMode::Auto && !visit.notes.is_empty();
+        let turn_is_due =
+            stands_free_for_a_turn && (harness_starts_the_turn || self.holds_words_of_the_human());
+        turn_is_due.then(|| TurnPrompt {
+            notes: visit.notes.clone(),
+            answers: self.answers_to_deliver.clone(),
+            messages: self
+                .messages
+                .unsent()
+                .filter_map(|message| message.text.clone())
+                .collect(),
+        })
+    }
+
+    fn turn_is_due(&self) -> bool {
+        self.copy == CopyState::Ready
+            && self
+                .visit()
+                .is_some_and(|visit| self.due_prompt(visit).is_some())
+    }
+
+    fn holds_words_of_the_human(&self) -> bool {
+        !self.answers_to_deliver.is_empty() || self.messages.unsent().next().is_some()
+    }
+
     fn session_serves(&self, role: &str) -> bool {
         self.session
             .as_ref()
             .is_some_and(|session| session.role == role)
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(
+            self.activity,
+            Activity::Entering { .. } | Activity::OnStep(_)
+        )
     }
 
     fn visit(&self) -> Option<&StepVisit> {
@@ -924,18 +1529,42 @@ impl TaskState {
     fn takes_the_ready_signal_of_the_human(&self) -> bool {
         matches!(
             self.phase(),
-            Some(StepPhase::TurnRunning { .. } | StepPhase::Idle)
+            Some(StepPhase::TurnRunning { .. } | StepPhase::Standing { .. })
         )
     }
 
-    fn waits_at_the_ceiling_raised_by(&self, attention: u64) -> bool {
-        self.open_attention.as_ref().is_some_and(|open_attention| {
-            open_attention.raised_by == attention
-                && matches!(
-                    open_attention.reason,
-                    AttentionReason::AttemptCeiling | AttentionReason::ReturnCeiling
-                )
-        })
+    fn asked_question(&self, asked: u64) -> Option<&AskedQuestion> {
+        self.questions
+            .iter()
+            .find(|asked_question| asked_question.asked == asked)
+    }
+
+    fn question_offers(&self, asked: u64, option_id: &str) -> bool {
+        self.asked_question(asked)
+            .is_some_and(|asked_question| asked_question.question.option_text(option_id).is_some())
+    }
+
+    fn permission_request(&self, request: &str) -> Option<&PermissionRequest> {
+        self.permission_requests
+            .iter()
+            .find(|permission_request| permission_request.request == request)
+    }
+
+    fn permission_request_offers(&self, request: &str, option_id: &str) -> bool {
+        self.permission_request(request)
+            .is_some_and(|permission_request| {
+                permission_request
+                    .options
+                    .iter()
+                    .any(|option| option.id == option_id)
+            })
+    }
+
+    fn runs_turn(&self, turn: Option<u64>) -> bool {
+        matches!(
+            self.phase(),
+            Some(StepPhase::TurnRunning { turn: running, .. }) if turn == Some(*running)
+        )
     }
 
     fn runs_gate_attempt(&self, attempt: Option<u64>) -> bool {
@@ -946,7 +1575,7 @@ impl TaskState {
 
     fn is_the_current_turn(&self, turn: u64) -> bool {
         match self.phase() {
-            Some(StepPhase::TurnDue { .. }) => turn == self.last_turn + 1,
+            Some(StepPhase::Standing { .. }) => self.turn_is_due() && turn == self.last_turn + 1,
             Some(
                 StepPhase::TurnRunning { turn: current, .. }
                 | StepPhase::TurnOrphaned { turn: current, .. },
@@ -964,6 +1593,24 @@ impl TaskState {
             }) if *current == turn => Some(milliseconds_between(*started_at, ended_at)),
             _ => None,
         }
+    }
+
+    fn agent_milliseconds_until(&self, moment: Timestamp) -> u64 {
+        let milliseconds_of_running_turn = match self.phase() {
+            Some(StepPhase::TurnRunning { started_at, .. }) => {
+                milliseconds_between(*started_at, moment)
+            }
+            _ => 0,
+        };
+        self.agent_milliseconds + milliseconds_of_running_turn
+    }
+
+    fn human_wait_milliseconds_until(&self, moment: Timestamp) -> u64 {
+        let milliseconds_of_open_wait =
+            self.waiting_for_the_human_since.map_or(0, |waiting_since| {
+                milliseconds_between(waiting_since, moment)
+            });
+        self.human_wait_milliseconds + milliseconds_of_open_wait
     }
 
     fn occurrence(&self, time: Timestamp, kind: EventKind) -> Occurrence {

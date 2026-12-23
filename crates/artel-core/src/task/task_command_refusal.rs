@@ -8,6 +8,18 @@ pub enum TaskCommandRefusal {
     NotAwaitingReadySignal { task: u64 },
     #[error("task {task} has no step under review now")]
     NoStepUnderReview { task: u64 },
-    #[error("task {task} has no open ceiling decision with number {attention}")]
-    NoSuchCeilingDecision { task: u64, attention: u64 },
+    #[error("task {task} has no open item {attention} in the attention queue")]
+    NoSuchAttention { task: u64, attention: u64 },
+    #[error("item {attention} of task {task} has no option `{option}`")]
+    NoSuchOption {
+        task: u64,
+        attention: u64,
+        option: String,
+    },
+    #[error("item {attention} of task {task} does not take such an answer")]
+    AnswerNotAccepted { task: u64, attention: u64 },
+    #[error("task {task} has no unsent message {message} in its queue")]
+    NoSuchQueuedMessage { task: u64, message: u64 },
+    #[error("task {task} runs neither a turn nor a gate now")]
+    NothingToStop { task: u64 },
 }

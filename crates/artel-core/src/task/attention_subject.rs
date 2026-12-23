@@ -1,0 +1,28 @@
+use artel_proto::AttentionReason;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AttentionSubject {
+    StepApproval,
+    AttemptCeiling,
+    ReturnCeiling,
+    NoReadySignal,
+    Blocked,
+    CopySetupFailed,
+    AgentQuestion { asked: u64 },
+    Permission { request: String },
+}
+
+impl AttentionSubject {
+    pub(super) fn reason(&self) -> AttentionReason {
+        match self {
+            Self::StepApproval => AttentionReason::Approval,
+            Self::AttemptCeiling => AttentionReason::AttemptCeiling,
+            Self::ReturnCeiling => AttentionReason::ReturnCeiling,
+            Self::NoReadySignal => AttentionReason::NoReadySignal,
+            Self::Blocked => AttentionReason::Blocked,
+            Self::CopySetupFailed => AttentionReason::CopySetupFailed,
+            Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
+            Self::Permission { .. } => AttentionReason::Permission,
+        }
+    }
+}

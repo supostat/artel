@@ -1,142 +1,33 @@
 use artel_proto::BodyReference;
 
-use super::{FailedGateCommand, Remark, Rework};
+use super::{HarnessNote, QuestionAnswer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnPrompt {
-    Instruction {
-        task_title: String,
-        instruction: String,
-    },
-    GateFailure {
-        attempt: u64,
-        failed_command: Option<FailedGateCommand>,
-    },
-    Rework {
-        task_title: String,
-        step: String,
-        instruction: String,
-        rework: Rework,
-    },
-    Interruption {
-        task_title: String,
-        instruction: String,
-    },
+pub struct TurnPrompt {
+    pub notes: Vec<HarnessNote>,
+    pub answers: Vec<QuestionAnswer>,
+    pub messages: Vec<BodyReference>,
 }
 
 impl TurnPrompt {
     pub fn render<ReadError>(
         &self,
-        read_body: impl FnOnce(&BodyReference) -> Result<Vec<u8>, ReadError>,
+        read_body: impl Fn(&BodyReference) -> Result<Vec<u8>, ReadError>,
         output_tail_lines: u32,
     ) -> Result<String, ReadError> {
-        Ok(match self {
-            Self::Instruction {
-                task_title,
-                instruction,
-            } => step_brief(task_title, instruction),
-            Self::GateFailure {
-                attempt,
-                failed_command,
-            } => {
-                let output = failed_command
-                    .as_ref()
-                    .and_then(|failed_command| failed_command.output.as_ref())
-                    .map(read_body)
-                    .transpose()?;
-                gate_failure_text(
-                    *attempt,
-                    failed_command.as_ref(),
-                    output.as_deref(),
-                    output_tail_lines,
-                )
-            }
-            Self::Rework {
-                task_title,
-                step,
-                instruction,
-                rework,
-            } => format!(
-                "{}\n\n{}",
-                rework_text(step, rework),
-                step_brief(task_title, instruction)
-            ),
-            Self::Interruption {
-                task_title,
-                instruction,
-            } => format!(
-                "The previous turn was interrupted before it finished. Continue the step.\n\n{}",
-                step_brief(task_title, instruction)
-            ),
-        })
-    }
-}
-
-fn step_brief(task_title: &str, instruction: &str) -> String {
-    format!("Task: {task_title}\n\n{instruction}")
-}
-
-fn gate_failure_text(
-    attempt: u64,
-    failed_command: Option<&FailedGateCommand>,
-    output: Option<&[u8]>,
-    output_tail_lines: u32,
-) -> String {
-    let mut text = match failed_command {
-        Some(FailedGateCommand {
-            command,
-            exit_code: Some(exit_code),
-            ..
-        }) => format!("Gate attempt {attempt} failed: `{command}` exited with code {exit_code}."),
-        Some(FailedGateCommand {
-            command,
-            exit_code: None,
-            ..
-        }) => format!("Gate attempt {attempt} failed: `{command}` was terminated by a signal."),
-        None => format!("Gate attempt {attempt} failed."),
-    };
-    if let Some(output) = output {
-        text.push_str("\n\nThe end of its output:\n");
-        text.push_str(&last_lines(
-            &String::from_utf8_lossy(output),
-            output_tail_lines,
-        ));
-    }
-    text.push_str("\n\nFix the cause and signal again that the step is ready.");
-    text
-}
-
-fn last_lines(text: &str, line_count: u32) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let kept_line_count = usize::try_from(line_count).unwrap_or(usize::MAX);
-    lines[lines.len().saturating_sub(kept_line_count)..].join("\n")
-}
-
-fn rework_text(step: &str, rework: &Rework) -> String {
-    let mut text = if rework.rejected_step == step {
-        format!("The human rejected step `{step}`.")
-    } else {
-        format!(
-            "The human rejected step `{}`, the task is back on step `{step}`.",
-            rework.rejected_step
-        )
-    };
-    if !rework.remarks.is_empty() {
-        text.push_str("\n\nRemarks:");
-        for (remark, ordinal) in rework.remarks.iter().zip(1..) {
-            let ordinal: usize = ordinal;
-            text.push_str(&format!("\n{ordinal}. {}", remark_text(remark)));
+        let mut parts = Vec::new();
+        for note in &self.notes {
+            parts.push(note.text(&read_body, output_tail_lines)?);
         }
-    }
-    text
-}
-
-fn remark_text(remark: &Remark) -> String {
-    match &remark.place {
-        Some(place) => match place.line {
-            Some(line) => format!("{}:{line}: {}", place.file, remark.text),
-            None => format!("{}: {}", place.file, remark.text),
-        },
-        None => remark.text.clone(),
+        for answer in &self.answers {
+            parts.push(format!(
+                "The human answered your question \"{}\": {}",
+                answer.question, answer.answer
+            ));
+        }
+        for message in &self.messages {
+            parts.push(String::from_utf8_lossy(&read_body(message)?).into_owned());
+        }
+        Ok(parts.join("\n\n"))
     }
 }
