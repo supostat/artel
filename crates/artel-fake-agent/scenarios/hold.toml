@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Holding"
+
+[[turn.action]]
+hold = true
+
+[[turn.action]]
+message = "Never said"

@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Known"
+
+[[turn.action]]
+teleport = "elsewhere"

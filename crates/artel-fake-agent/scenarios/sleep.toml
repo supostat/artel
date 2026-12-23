@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+sleep = 400
+
+[[turn.action]]
+message = "Rested"

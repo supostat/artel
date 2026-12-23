@@ -1,0 +1,11 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "notes/plan.txt", content = "first\n" }
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "notes/plan.txt", content = "second\n" }

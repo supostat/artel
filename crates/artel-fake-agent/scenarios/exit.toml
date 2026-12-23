@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Before the exit"
+
+[[turn.action]]
+exit = 7
+
+[[turn.action]]
+message = "Never said"

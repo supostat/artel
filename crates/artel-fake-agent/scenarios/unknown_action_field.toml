@@ -1,0 +1,6 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "text", mode = "append" }

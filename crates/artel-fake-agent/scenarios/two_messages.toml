@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "First part"
+
+[[turn.action]]
+message = "Second part"

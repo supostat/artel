@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Working"
+
+[[turn.action]]
+late_update = "Sent after the cancel"

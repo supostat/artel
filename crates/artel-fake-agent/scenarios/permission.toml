@@ -1,0 +1,23 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-1"
+title = "Edit notes.txt"
+kind = "edit"
+paths = ["notes.txt", "../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"
+
+[[turn.action]]
+message = "After the permission"

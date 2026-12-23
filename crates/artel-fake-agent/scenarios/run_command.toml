@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "echo shown; pwd > where.txt"
+
+[[turn.action]]
+run = "echo broken >&2; exit 3"

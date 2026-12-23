@@ -1,0 +1,14 @@
+load_session = true
+
+[[turn]]
+
+[[turn.action]]
+message = "Answer one"
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read README.md", kind = "read" }
+
+[[turn]]
+
+[[turn.action]]
+message = "Answer two"

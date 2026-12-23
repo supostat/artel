@@ -1,0 +1,22 @@
+[package]
+name = "artel-fake-agent"
+version = "0.0.1"
+edition.workspace = true
+description = "Scripted ACP agent for the tests of Artel"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+agent-client-protocol = { workspace = true, features = ["stdio"] }
+clap.workspace = true
+escargot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio-util.workspace = true

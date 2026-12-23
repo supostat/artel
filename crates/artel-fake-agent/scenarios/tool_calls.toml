@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read README.md", kind = "read" }
+
+[[turn.action]]
+tool_call = { id = "search-1", title = "Search for usages", kind = "search", status = "in_progress" }
+
+[[turn.action]]
+tool_call = { id = "plain-1", title = "Think it over" }

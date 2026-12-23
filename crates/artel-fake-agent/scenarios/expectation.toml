@@ -1,0 +1,7 @@
+load_session = false
+
+[[turn]]
+expect = ["Implement", "the plan"]
+
+[[turn.action]]
+message = "Implemented"
