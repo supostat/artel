@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Component, Path};
 
+use artel_proto::{Approval, StepMode, TaskStep};
 use toml::Value;
 
-use super::{Approval, StepMode};
 use crate::settings::{
     AgentDescription, FieldLocation, LaterStageField, Roles, SettingsError, TableReader,
 };
@@ -130,6 +130,20 @@ impl Step {
 
     pub fn max_attempts(&self) -> u32 {
         self.max_attempts
+    }
+
+    pub fn task_step(&self) -> TaskStep {
+        TaskStep {
+            id: self.id.clone(),
+            instruction: self.instruction.clone(),
+            mode: self.mode,
+            role: self.role.clone(),
+            gate: self.gate.clone(),
+            approval: self.approval,
+            return_step: self.return_step().to_owned(),
+            max_returns: self.max_returns,
+            max_attempts: self.max_attempts,
+        }
     }
 }
 

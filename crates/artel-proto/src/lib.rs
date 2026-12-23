@@ -1,10 +1,26 @@
+mod approval;
+mod attention_reason;
 mod body_reference;
+mod ceiling_choice;
+mod copy_script;
 mod event;
 mod event_kind;
 mod occurrence;
 mod recognized_fields;
+mod signal_source;
+mod step_mode;
+mod task_outcome;
+mod task_step;
 
+pub use approval::Approval;
+pub use attention_reason::AttentionReason;
 pub use body_reference::BodyReference;
+pub use ceiling_choice::CeilingChoice;
+pub use copy_script::CopyScript;
 pub use event::{Event, SCHEMA_VERSION};
 pub use event_kind::EventKind;
 pub use occurrence::Occurrence;
+pub use signal_source::SignalSource;
+pub use step_mode::StepMode;
+pub use task_outcome::TaskOutcome;
+pub use task_step::TaskStep;

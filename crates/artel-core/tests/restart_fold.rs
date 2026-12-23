@@ -1,0 +1,241 @@
+mod task_in_journal;
+
+use artel_core::task::{Effect, ReadySignal, TaskCommand, TurnPrompt};
+use artel_proto::{AttentionReason, CeilingChoice, EventKind};
+use task_in_journal::{TASK_TITLE, TaskInJournal, kinds};
+
+const PLAN_THEN_IMPLEMENT: &str = r#"
+name = "feature"
+
+[[step]]
+id = "plan"
+instruction = "Составь план."
+approve = true
+
+[[step]]
+id = "implement"
+instruction = "Реализуй утверждённый план."
+gate = ["cargo test"]
+max_attempts = 1
+"#;
+
+const IMPLEMENT_WITH_A_GATE: &str = r#"
+name = "feature"
+
+[[step]]
+id = "implement"
+instruction = "Реализуй."
+gate = ["cargo test"]
+"#;
+
+const DIALOG_PLAN: &str = r#"
+name = "feature"
+
+[[step]]
+id = "plan"
+instruction = "Составь план."
+mode = "dialog"
+approve = true
+"#;
+
+fn task_before_its_first_turn(template: &str) -> TaskInJournal {
+    let mut task = TaskInJournal::created_from(template);
+    task.prepare_the_copy();
+    task.open_session_for("implement", "claude");
+    task
+}
+
+fn open_session_asked_for_implement() -> Vec<Effect> {
+    vec![Effect::OpenSession {
+        role: "implement".to_owned(),
+    }]
+}
+
+#[test]
+fn turn_without_a_result_is_interrupted_and_followed_by_a_new_turn() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    task.start_the_due_turn();
+
+    let events = task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.open_session_for("implement", "claude");
+
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+    );
+    assert_eq!(events[1].occurrence.turn, Some(1));
+    assert_eq!(events[1].occurrence.step.as_deref(), Some("implement"));
+    assert_eq!(
+        effects_after_the_restart,
+        open_session_asked_for_implement()
+    );
+    let interruption = TurnPrompt::Interruption {
+        task_title: TASK_TITLE.to_owned(),
+        instruction: "Реализуй.".to_owned(),
+    };
+    assert_eq!(
+        task.effects(),
+        [Effect::StartTurn {
+            step: "implement".to_owned(),
+            turn: 2,
+            prompt: interruption.clone(),
+        }]
+    );
+    assert_eq!(
+        task.render(&interruption),
+        "The previous turn was interrupted before it finished. Continue the step.\n\
+         \n\
+         Task: Подписка с курсором\n\
+         \n\
+         Реализуй."
+    );
+}
+
+#[test]
+fn ready_signal_given_before_the_interruption_still_starts_the_gate() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    let turn = task.start_the_due_turn();
+    task.handle(TaskCommand::SignalReady(ReadySignal::FromAgent { turn }));
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(kinds(&events)[1], EventKind::TurnInterrupted);
+    assert!(matches!(
+        task.only_effect(),
+        Effect::RunGate { attempt: 1, .. }
+    ));
+}
+
+#[test]
+fn turn_that_was_due_and_never_started_keeps_its_number() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+
+    let events = task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.open_session_for("implement", "claude");
+
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        effects_after_the_restart,
+        open_session_asked_for_implement()
+    );
+    assert!(matches!(
+        task.only_effect(),
+        Effect::StartTurn {
+            turn: 1,
+            prompt: TurnPrompt::Instruction { .. },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn gate_without_a_result_is_due_again_as_the_same_attempt() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.fail_the_gate_on("cargo test", 101, "test resume ... FAILED");
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    let gate_before_the_restart = task.effects();
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(task.effects(), gate_before_the_restart);
+    assert_eq!(
+        task.effects(),
+        [Effect::RunGate {
+            step: "implement".to_owned(),
+            attempt: 2,
+            commands: vec!["cargo test".to_owned()],
+        }]
+    );
+}
+
+#[test]
+fn task_that_waited_for_approval_keeps_waiting_for_it() {
+    let mut task = task_before_its_first_turn(PLAN_THEN_IMPLEMENT);
+    let raised = task.run_a_turn_with_the_ready_signal_of_the_agent();
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(task.effects(), []);
+    let open_attention = task.state().open_attention().unwrap();
+    assert_eq!(open_attention.reason(), AttentionReason::Approval);
+    assert_eq!(open_attention.raised_by(), raised[1].sequence_number);
+}
+
+#[test]
+fn approval_given_after_the_restart_needs_a_new_session_for_the_next_step() {
+    let mut task = task_before_its_first_turn(PLAN_THEN_IMPLEMENT);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.restart_the_daemon();
+
+    task.handle(TaskCommand::ApproveStep);
+
+    assert_eq!(task.effects(), open_session_asked_for_implement());
+}
+
+#[test]
+fn task_that_waited_at_the_attempt_ceiling_keeps_waiting_there() {
+    let mut task = task_before_its_first_turn(PLAN_THEN_IMPLEMENT);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.handle(TaskCommand::ApproveStep);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    let red_gate = task.fail_the_gate_on("cargo test", 101, "test resume ... FAILED");
+    let raised_by = red_gate[1].sequence_number;
+
+    let events = task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.handle(TaskCommand::AnswerCeiling {
+        attention: raised_by,
+        choice: CeilingChoice::Continue,
+    });
+
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(effects_after_the_restart, []);
+    assert_eq!(task.effects(), open_session_asked_for_implement());
+}
+
+#[test]
+fn interrupted_turn_of_a_dialog_step_waits_for_the_human() {
+    let mut task = task_before_its_first_turn(DIALOG_PLAN);
+    task.handle(TaskCommand::SignalReady(ReadySignal::FromHuman));
+    task.handle(TaskCommand::RejectStep);
+    task.start_the_due_turn();
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+    );
+    assert_eq!(task.effects(), []);
+    assert_eq!(task.state().open_attention(), None);
+}
+
+#[test]
+fn journal_cut_between_the_events_of_one_command_is_completed_after_the_restart() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    let moment = task.next_moment();
+    let events_of_the_green_gate = task
+        .state()
+        .decide(
+            TaskCommand::RecordGateFinished {
+                attempt: 1,
+                passed: true,
+            },
+            moment,
+        )
+        .unwrap();
+    task.append_without_applying(events_of_the_green_gate[0].clone());
+
+    let folded = task.folded_from_the_journal();
+    let completion = folded.consequences(moment);
+
+    assert_eq!(events_of_the_green_gate.len(), 3);
+    assert_eq!(completion, events_of_the_green_gate[1..]);
+    assert_eq!(folded.pending_effects(), []);
+}

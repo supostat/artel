@@ -1,0 +1,254 @@
+use artel_proto::{
+    Approval, AttentionReason, CeilingChoice, CopyScript, Event, EventKind, Occurrence,
+    SignalSource, StepMode, TaskOutcome, TaskStep,
+};
+use jiff::Timestamp;
+use serde_json::{Value, json};
+
+fn event_of_task_seven(kind: EventKind) -> Event {
+    let time: Timestamp = "2026-12-23T18:45:00Z".parse().unwrap();
+    let occurrence = Occurrence {
+        task: Some(7),
+        ..Occurrence::new(time, kind)
+    };
+    Event::new(42, "demo", occurrence, None)
+}
+
+fn written_and_read_back(kind: EventKind) -> Value {
+    let event = event_of_task_seven(kind);
+    let json = serde_json::to_value(event.clone()).unwrap();
+    let read_back: Event = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(read_back, event);
+    json
+}
+
+fn kind_fields(json: &Value) -> Value {
+    let mut fields = json.as_object().unwrap().clone();
+    for envelope_field in ["v", "seq", "time", "project", "task"] {
+        fields.remove(envelope_field);
+    }
+    Value::Object(fields)
+}
+
+#[test]
+fn task_created_carries_its_steps_whole() {
+    let json = written_and_read_back(EventKind::TaskCreated {
+        title: "Подписка с курсором".to_owned(),
+        workflow: "feature".to_owned(),
+        steps: vec![
+            TaskStep {
+                id: "implement".to_owned(),
+                instruction: "Реализуй.".to_owned(),
+                mode: StepMode::Auto,
+                role: "implement".to_owned(),
+                gate: vec!["cargo test".to_owned()],
+                approval: None,
+                return_step: "implement".to_owned(),
+                max_returns: None,
+                max_attempts: 3,
+            },
+            TaskStep {
+                id: "review".to_owned(),
+                instruction: "Покажи результат.".to_owned(),
+                mode: StepMode::Dialog,
+                role: "review".to_owned(),
+                gate: Vec::new(),
+                approval: Some(Approval::Always),
+                return_step: "implement".to_owned(),
+                max_returns: Some(2),
+                max_attempts: 3,
+            },
+        ],
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "task_created",
+            "title": "Подписка с курсором",
+            "workflow": "feature",
+            "steps": [
+                {
+                    "id": "implement",
+                    "instruction": "Реализуй.",
+                    "mode": "auto",
+                    "role": "implement",
+                    "gate": ["cargo test"],
+                    "return_step": "implement",
+                    "max_attempts": 3,
+                },
+                {
+                    "id": "review",
+                    "instruction": "Покажи результат.",
+                    "mode": "dialog",
+                    "role": "review",
+                    "gate": [],
+                    "approve": "always",
+                    "return_step": "implement",
+                    "max_returns": 2,
+                    "max_attempts": 3,
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn task_closed_carries_its_outcome_counts_and_times() {
+    let json = written_and_read_back(EventKind::TaskClosed {
+        outcome: TaskOutcome::Abandoned,
+        steps: 2,
+        returns: 1,
+        agent_milliseconds: 40_000,
+        human_wait_milliseconds: 10_000,
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "task_closed",
+            "outcome": "abandoned",
+            "steps": 2,
+            "returns": 1,
+            "agent_time": 40_000,
+            "human_wait": 10_000,
+        })
+    );
+}
+
+#[test]
+fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
+    for (kind, type_name) in [
+        (EventKind::DaemonStarted, "daemon_started"),
+        (EventKind::StepEntered, "step_entered"),
+        (EventKind::StepPassed, "step_passed"),
+        (EventKind::TurnStarted, "turn_started"),
+        (EventKind::TurnInterrupted, "turn_interrupted"),
+        (EventKind::StepApproved, "step_approved"),
+        (EventKind::StepRejected, "step_rejected"),
+    ] {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), json!({ "type": type_name }));
+    }
+}
+
+#[test]
+fn signal_gate_and_copy_kinds_carry_their_own_fields() {
+    let kinds_and_fields = [
+        (
+            EventKind::StepReturned {
+                to: "implement".to_owned(),
+            },
+            json!({ "type": "step_returned", "to": "implement" }),
+        ),
+        (
+            EventKind::CopyScriptFinished {
+                script: CopyScript::Teardown,
+                exit_code: Some(0),
+            },
+            json!({ "type": "copy_script_finished", "script": "teardown", "exit_code": 0 }),
+        ),
+        (
+            EventKind::SessionOpened {
+                session: "session-1".to_owned(),
+            },
+            json!({ "type": "session_opened", "session": "session-1" }),
+        ),
+        (
+            EventKind::TurnEnded {
+                stop_reason: "end_turn".to_owned(),
+            },
+            json!({ "type": "turn_ended", "stop_reason": "end_turn" }),
+        ),
+        (
+            EventKind::ReadySignalled {
+                source: SignalSource::Human,
+            },
+            json!({ "type": "ready_signalled", "source": "human" }),
+        ),
+        (
+            EventKind::GateCommandFinished {
+                command: "cargo test".to_owned(),
+                exit_code: Some(101),
+            },
+            json!({ "type": "gate_command_finished", "command": "cargo test", "exit_code": 101 }),
+        ),
+        (
+            EventKind::GateFinished { passed: false },
+            json!({ "type": "gate_finished", "passed": false }),
+        ),
+        (
+            EventKind::AttentionRaised {
+                reason: AttentionReason::AttemptCeiling,
+            },
+            json!({ "type": "attention_raised", "reason": "attempt_ceiling" }),
+        ),
+        (
+            EventKind::AttentionResolved {
+                raised: 40,
+                choice: Some(CeilingChoice::Continue),
+            },
+            json!({ "type": "attention_resolved", "raised": 40, "choice": "continue" }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
+fn absent_optional_fields_of_a_kind_are_not_written() {
+    let kinds_and_fields = [
+        (
+            EventKind::GateCommandFinished {
+                command: "cargo test".to_owned(),
+                exit_code: None,
+            },
+            json!({ "type": "gate_command_finished", "command": "cargo test" }),
+        ),
+        (
+            EventKind::RemarkAdded {
+                text: "Нет теста на обрыв.".to_owned(),
+                file: None,
+                line: None,
+            },
+            json!({ "type": "remark_added", "text": "Нет теста на обрыв." }),
+        ),
+        (
+            EventKind::AttentionResolved {
+                raised: 40,
+                choice: None,
+            },
+            json!({ "type": "attention_resolved", "raised": 40 }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
+fn remark_with_a_place_carries_its_file_and_line() {
+    let json = written_and_read_back(EventKind::RemarkAdded {
+        text: "Курсор теряется.".to_owned(),
+        file: Some("src/journal.rs".to_owned()),
+        line: Some(42),
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "remark_added",
+            "text": "Курсор теряется.",
+            "file": "src/journal.rs",
+            "line": 42,
+        })
+    );
+}
