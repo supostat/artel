@@ -1,0 +1,10 @@
+[package]
+name = "artel"
+version = "0.0.1"
+edition = "2024"
+description = "Harness, memory and orchestration for coding agents"
+license = "MIT"
+repository = "https://github.com/supostat/artel"
+
+[dependencies]
+
