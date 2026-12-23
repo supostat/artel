@@ -28,6 +28,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "artel-worktree"
+version = "0.0.1"
+dependencies = [
+ "artel-core",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

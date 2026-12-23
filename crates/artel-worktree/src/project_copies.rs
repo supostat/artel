@@ -1,0 +1,271 @@
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use super::git::Git;
+use super::{CopyError, CopySettings, TaskCopy, UncommittedChanges};
+
+const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
+
+#[derive(Debug, Clone)]
+pub struct ProjectCopies {
+    project: String,
+    repository: PathBuf,
+    root: PathBuf,
+    settings: CopySettings,
+}
+
+impl ProjectCopies {
+    pub fn new(
+        project: &str,
+        repository: impl Into<PathBuf>,
+        default_root: impl Into<PathBuf>,
+        settings: CopySettings,
+    ) -> Self {
+        let root = match settings.root() {
+            Some(root) => root.to_owned(),
+            None => default_root.into(),
+        };
+        Self {
+            project: project.to_owned(),
+            repository: repository.into(),
+            root,
+            settings,
+        }
+    }
+
+    pub fn create(&self, task: u64, title: &str) -> Result<TaskCopy, CopyError> {
+        let repository = self
+            .repository
+            .canonicalize()
+            .map_err(CopyError::io(&self.repository))?;
+        let root = resolved(&self.root)?;
+        if root.starts_with(&repository) {
+            return Err(CopyError::CopiesInsideRepository { root, repository });
+        }
+        let start_point = self.settings.base().unwrap_or(BRANCH_OF_THE_MAIN_COPY);
+        self.refuse_unusable("share", self.settings.share(), &repository, start_point)?;
+        self.refuse_unusable("copy", self.settings.copy(), &repository, start_point)?;
+        fs::create_dir_all(&root).map_err(CopyError::io(&root))?;
+        let directory = root.join(format!("{}-{task}", self.project));
+        let branch = self.settings.branch().branch_of(task, title);
+        self.git().output_of(&[
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("--quiet"),
+            OsStr::new("--no-track"),
+            OsStr::new("-b"),
+            OsStr::new(&branch),
+            OsStr::new("--"),
+            directory.as_os_str(),
+            OsStr::new(start_point),
+        ])?;
+        let copy = TaskCopy::new(task, directory, Some(branch));
+        for path in self.settings.share() {
+            let link = copy.directory().join(path);
+            create_parent_of(&link)?;
+            symlink(repository.join(path), &link).map_err(CopyError::io(&link))?;
+        }
+        for path in self.settings.copy() {
+            let destination = copy.directory().join(path);
+            create_parent_of(&destination)?;
+            copy_recursively(&repository.join(path), &destination)?;
+        }
+        self.exclude_paths_git_does_not_ignore(&copy)?;
+        Ok(copy)
+    }
+
+    pub fn list(&self) -> Result<Vec<TaskCopy>, CopyError> {
+        let root = resolved(&self.root)?;
+        let worktrees = self.git().output_of(&["worktree", "list", "--porcelain"])?;
+        let mut copies: Vec<TaskCopy> = worktrees
+            .split("\n\n")
+            .filter_map(|worktree| self.copy_described_by(worktree, &root))
+            .collect();
+        copies.sort_by_key(TaskCopy::task);
+        Ok(copies)
+    }
+
+    pub fn of_task(&self, task: u64) -> Result<Option<TaskCopy>, CopyError> {
+        Ok(self.list()?.into_iter().find(|copy| copy.task() == task))
+    }
+
+    pub fn remove(
+        &self,
+        task: u64,
+        uncommitted_changes: UncommittedChanges,
+    ) -> Result<(), CopyError> {
+        let copy = self
+            .of_task(task)?
+            .ok_or(CopyError::NoCopyOfTask { task })?;
+        let directory = copy.directory().as_os_str();
+        match uncommitted_changes {
+            UncommittedChanges::Keep if copy.has_uncommitted_changes()? => {
+                return Err(CopyError::UncommittedChanges { task });
+            }
+            UncommittedChanges::Keep => self.git().output_of(&[
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                OsStr::new("--"),
+                directory,
+            ])?,
+            UncommittedChanges::Discard => self.git().output_of(&[
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                OsStr::new("--force"),
+                OsStr::new("--"),
+                directory,
+            ])?,
+        };
+        Ok(())
+    }
+
+    fn git(&self) -> Git<'_> {
+        Git::in_directory(&self.repository)
+    }
+
+    fn refuse_unusable(
+        &self,
+        key: &'static str,
+        paths: &[String],
+        repository: &Path,
+        start_point: &str,
+    ) -> Result<(), CopyError> {
+        for path in paths {
+            let source = repository.join(path);
+            if !source.try_exists().map_err(CopyError::io(&source))? {
+                return Err(CopyError::SourceMissing {
+                    key,
+                    path: path.clone(),
+                    repository: repository.to_owned(),
+                });
+            }
+            let tracked_entry =
+                self.git()
+                    .output_of(&["ls-tree", "--name-only", start_point, "--", path])?;
+            if !tracked_entry.is_empty() {
+                return Err(CopyError::PathTrackedByRepository {
+                    key,
+                    path: path.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn exclude_paths_git_does_not_ignore(&self, copy: &TaskCopy) -> Result<(), CopyError> {
+        let directory_shared_by_all_copies = PathBuf::from(copy.git().output_of(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])?);
+        let info_directory = directory_shared_by_all_copies.join("info");
+        for path in self.settings.share().iter().chain(self.settings.copy()) {
+            let ignored = copy
+                .git()
+                .answers_yes(&["check-ignore", "--quiet", "--", path])?;
+            if !ignored {
+                append_exclusion(&info_directory, &pattern_matching_only(path))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn copy_described_by(&self, worktree: &str, root: &Path) -> Option<TaskCopy> {
+        let directory = Path::new(
+            worktree
+                .lines()
+                .find_map(|line| line.strip_prefix("worktree "))?,
+        );
+        if directory.parent() != Some(root) {
+            return None;
+        }
+        let task = directory
+            .file_name()?
+            .to_str()?
+            .strip_prefix(&format!("{}-", self.project))?
+            .parse()
+            .ok()?;
+        let branch = worktree
+            .lines()
+            .find_map(|line| line.strip_prefix("branch refs/heads/"))
+            .map(str::to_owned);
+        Some(TaskCopy::new(task, directory.to_owned(), branch))
+    }
+}
+
+fn resolved(path: &Path) -> Result<PathBuf, CopyError> {
+    let mut names_not_created_yet = Vec::new();
+    let mut ancestor = path;
+    loop {
+        match ancestor.canonicalize() {
+            Ok(existing_ancestor) => {
+                return Ok(names_not_created_yet
+                    .iter()
+                    .rev()
+                    .fold(existing_ancestor, |resolved, name| resolved.join(name)));
+            }
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                let (Some(parent), Some(name)) = (ancestor.parent(), ancestor.file_name()) else {
+                    return Err(CopyError::io(path)(source));
+                };
+                names_not_created_yet.push(name);
+                ancestor = parent;
+            }
+            Err(source) => return Err(CopyError::io(path)(source)),
+        }
+    }
+}
+
+fn create_parent_of(path: &Path) -> Result<(), CopyError> {
+    match path.parent() {
+        Some(parent) => fs::create_dir_all(parent).map_err(CopyError::io(parent)),
+        None => Ok(()),
+    }
+}
+
+fn copy_recursively(source: &Path, destination: &Path) -> Result<(), CopyError> {
+    let metadata = fs::symlink_metadata(source).map_err(CopyError::io(source))?;
+    if metadata.is_dir() {
+        fs::create_dir_all(destination).map_err(CopyError::io(destination))?;
+        for entry in fs::read_dir(source).map_err(CopyError::io(source))? {
+            let entry = entry.map_err(CopyError::io(source))?;
+            copy_recursively(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+    } else if metadata.is_symlink() {
+        let target = fs::read_link(source).map_err(CopyError::io(source))?;
+        symlink(target, destination).map_err(CopyError::io(destination))?;
+    } else {
+        fs::copy(source, destination).map_err(CopyError::io(destination))?;
+    }
+    Ok(())
+}
+
+fn pattern_matching_only(path: &str) -> String {
+    let mut pattern = String::from("/");
+    for character in path.chars() {
+        if matches!(character, '\\' | '*' | '?' | '[') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern
+}
+
+fn append_exclusion(info_directory: &Path, pattern: &str) -> Result<(), CopyError> {
+    let exclude_file = info_directory.join("exclude");
+    let mut exclusions = match fs::read_to_string(&exclude_file) {
+        Ok(exclusions) => exclusions,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(source) => return Err(CopyError::io(&exclude_file)(source)),
+    };
+    if !exclusions.is_empty() && !exclusions.ends_with('\n') {
+        exclusions.push('\n');
+    }
+    exclusions.push_str(pattern);
+    exclusions.push('\n');
+    fs::create_dir_all(info_directory).map_err(CopyError::io(info_directory))?;
+    fs::write(&exclude_file, exclusions).map_err(CopyError::io(&exclude_file))
+}

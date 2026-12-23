@@ -1,0 +1,149 @@
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use super::git::Git;
+use super::{Checkpoint, CopyError, ScriptOutcome};
+
+const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
+const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskCopy {
+    task: u64,
+    directory: PathBuf,
+    branch: Option<String>,
+}
+
+impl TaskCopy {
+    pub(crate) fn new(task: u64, directory: PathBuf, branch: Option<String>) -> Self {
+        Self {
+            task,
+            directory,
+            branch,
+        }
+    }
+
+    pub fn task(&self) -> u64 {
+        self.task
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    pub fn has_uncommitted_changes(&self) -> Result<bool, CopyError> {
+        let changes =
+            self.git()
+                .output_of(&["status", "--porcelain", "--untracked-files=normal"])?;
+        Ok(!changes.is_empty())
+    }
+
+    pub fn run_script(&self, commands: &[String]) -> Result<ScriptOutcome, CopyError> {
+        let mut output = String::new();
+        for command in commands {
+            output.push_str(&format!("$ {command}\n"));
+            let (exit_code, command_output) = self.run_through_shell(command)?;
+            output.push_str(&command_output);
+            if !output.ends_with('\n') {
+                output.push('\n');
+            }
+            if exit_code != Some(0) {
+                return Ok(ScriptOutcome::new(exit_code, output));
+            }
+        }
+        Ok(ScriptOutcome::new(Some(0), output))
+    }
+
+    pub fn save_checkpoint(&self, checkpoint: Checkpoint) -> Result<(), CopyError> {
+        let scratch_directory =
+            tempfile::tempdir().map_err(CopyError::io(&std::env::temp_dir()))?;
+        let scratch_index = scratch_directory.path().join("index");
+        let index_of_the_copy = PathBuf::from(self.git().output_of(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+        ])?);
+        fs::copy(&index_of_the_copy, &scratch_index).map_err(CopyError::io(&index_of_the_copy))?;
+        let git_on_scratch_index = self.git().with_variable("GIT_INDEX_FILE", &scratch_index);
+        git_on_scratch_index.output_of(&["add", "--all"])?;
+        let tree = git_on_scratch_index.output_of(&["write-tree"])?;
+        let commit = self
+            .git()
+            .with_variable("GIT_AUTHOR_NAME", CHECKPOINT_AUTHOR_NAME)
+            .with_variable("GIT_AUTHOR_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
+            .with_variable("GIT_COMMITTER_NAME", CHECKPOINT_AUTHOR_NAME)
+            .with_variable("GIT_COMMITTER_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
+            .output_of(&[
+                "commit-tree",
+                &tree,
+                "-p",
+                "HEAD",
+                "-m",
+                &checkpoint.commit_message(),
+            ])?;
+        self.git()
+            .output_of(&["update-ref", &checkpoint.reference(self.task), &commit])?;
+        Ok(())
+    }
+
+    pub fn restore(&self, checkpoint: Checkpoint, restoring_event: u64) -> Result<(), CopyError> {
+        let reference = checkpoint.reference(self.task);
+        let checkpoint_exists = self
+            .git()
+            .answers_yes(&["show-ref", "--verify", "--quiet", &reference])?;
+        if !checkpoint_exists {
+            return Err(CopyError::CheckpointNotFound { reference });
+        }
+        self.save_checkpoint(Checkpoint::BeforeRestore {
+            event: restoring_event,
+        })?;
+        self.git()
+            .output_of(&["read-tree", "--reset", "-u", &reference])?;
+        self.git()
+            .output_of(&["clean", "--force", "-d", "--quiet"])?;
+        let commit_under_the_checkpoint = format!("{reference}^");
+        self.git()
+            .output_of(&["reset", "--quiet", "--mixed", &commit_under_the_checkpoint])?;
+        Ok(())
+    }
+
+    pub(crate) fn git(&self) -> Git<'_> {
+        Git::in_directory(&self.directory)
+    }
+
+    fn run_through_shell(&self, command: &str) -> Result<(Option<i32>, String), CopyError> {
+        let (mut output_reader, output_writer) =
+            io::pipe().map_err(CopyError::io(&self.directory))?;
+        let error_writer = output_writer
+            .try_clone()
+            .map_err(CopyError::io(&self.directory))?;
+        let mut shell = Command::new("sh");
+        shell
+            .arg("-c")
+            .arg(command)
+            .current_dir(&self.directory)
+            .stdin(Stdio::null())
+            .stdout(output_writer)
+            .stderr(error_writer);
+        let mut running_command = shell.spawn().map_err(CopyError::io(&self.directory))?;
+        drop(shell);
+        let mut output = Vec::new();
+        output_reader
+            .read_to_end(&mut output)
+            .map_err(CopyError::io(&self.directory))?;
+        let exit_status = running_command
+            .wait()
+            .map_err(CopyError::io(&self.directory))?;
+        Ok((
+            exit_status.code(),
+            String::from_utf8_lossy(&output).into_owned(),
+        ))
+    }
+}

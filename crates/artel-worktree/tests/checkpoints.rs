@@ -1,0 +1,277 @@
+mod demo_repository;
+
+use std::fs;
+use std::path::PathBuf;
+
+use artel_worktree::{Checkpoint, CopyError, TaskCopy};
+use demo_repository::{DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, write};
+
+const TASK: u64 = 7;
+const TITLE: &str = "Fix login";
+const BEFORE_FIRST_TURN: Checkpoint = Checkpoint::BeforeTurn { turn: 1 };
+const REFERENCE_BEFORE_FIRST_TURN: &str = "refs/checkpoints/7/1";
+
+struct WorkOfTheAgent {
+    copy: TaskCopy,
+    commit_under_the_copy: String,
+    commit_of_the_agent: String,
+}
+
+fn copy_in(repository: &DemoRepository) -> TaskCopy {
+    repository
+        .copies(PATHS_OUTSIDE_GIT)
+        .create(TASK, TITLE)
+        .unwrap()
+}
+
+fn files_of(copy: &TaskCopy, reference: &str) -> Vec<String> {
+    git(
+        copy.directory(),
+        &["ls-tree", "-r", "--name-only", reference],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn commit_under(copy: &TaskCopy, revision: &str) -> String {
+    git(copy.directory(), &["rev-parse", revision])
+}
+
+fn work_of_the_agent_after_the_first_checkpoint(repository: &DemoRepository) -> WorkOfTheAgent {
+    let copy = copy_in(repository);
+    let directory = copy.directory().to_owned();
+    let commit_under_the_copy = commit_under(&copy, "HEAD");
+    write(&directory.join("src/app.txt"), "plan of the human\n");
+    write(&directory.join("notes/draft.txt"), "draft\n");
+    write(&directory.join("debug.log"), "noise\n");
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+
+    write(&directory.join("src/app.txt"), "work of the agent\n");
+    write(&directory.join("src/feature.txt"), "feature\n");
+    fs::remove_dir_all(directory.join("notes")).unwrap();
+    let commit_of_the_agent = commit_everything(&directory, "Add the feature");
+    write(&directory.join("scratch.txt"), "left uncommitted\n");
+    WorkOfTheAgent {
+        copy,
+        commit_under_the_copy,
+        commit_of_the_agent,
+    }
+}
+
+#[test]
+fn checkpoint_keeps_untracked_files_and_leaves_out_ignored_ones() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+    write(&copy.directory().join("src/app.txt"), "edited\n");
+    write(&copy.directory().join("notes/draft.txt"), "draft\n");
+    write(&copy.directory().join("debug.log"), "noise\n");
+
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+
+    assert_eq!(
+        files_of(&copy, REFERENCE_BEFORE_FIRST_TURN),
+        [".gitignore", "README.md", "notes/draft.txt", "src/app.txt"]
+    );
+    assert_eq!(
+        git(
+            copy.directory(),
+            &["show", "refs/checkpoints/7/1:src/app.txt"]
+        ),
+        "edited"
+    );
+}
+
+#[test]
+fn checkpoint_touches_neither_the_index_nor_the_branch() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+    let directory = copy.directory();
+    write(&directory.join("src/app.txt"), "staged\n");
+    git(directory, &["add", "src/app.txt"]);
+    write(&directory.join("src/app.txt"), "staged and edited\n");
+    write(&directory.join("notes/draft.txt"), "draft\n");
+    let index_file = PathBuf::from(git(
+        directory,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let index_before = fs::read(&index_file).unwrap();
+    let commit_before = commit_under(&copy, "HEAD");
+    let branch_before = git(directory, &["symbolic-ref", "HEAD"]);
+
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+
+    assert_eq!(fs::read(&index_file).unwrap(), index_before);
+    assert_eq!(commit_under(&copy, "HEAD"), commit_before);
+    assert_eq!(git(directory, &["symbolic-ref", "HEAD"]), branch_before);
+    assert_eq!(commit_under(&copy, "refs/checkpoints/7/1^"), commit_before);
+    assert_eq!(
+        git(directory, &["status", "--porcelain"]),
+        "MM src/app.txt\n?? notes/"
+    );
+}
+
+#[test]
+fn checkpoint_is_authored_by_a_neutral_name() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+
+    assert_eq!(
+        git(
+            copy.directory(),
+            &[
+                "log",
+                "-1",
+                "--format=%an <%ae> / %cn <%ce> / %s",
+                REFERENCE_BEFORE_FIRST_TURN
+            ],
+        ),
+        "checkpoint <checkpoint@localhost> / checkpoint <checkpoint@localhost> / Checkpoint before turn 1"
+    );
+}
+
+#[test]
+fn each_turn_has_a_checkpoint_of_its_own() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+    write(&copy.directory().join("src/app.txt"), "before turn 1\n");
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+    write(&copy.directory().join("src/app.txt"), "before turn 2\n");
+
+    copy.save_checkpoint(Checkpoint::BeforeTurn { turn: 2 })
+        .unwrap();
+
+    assert_eq!(
+        git(
+            copy.directory(),
+            &["for-each-ref", "--format=%(refname)", "refs/checkpoints"],
+        ),
+        "refs/checkpoints/7/1\nrefs/checkpoints/7/2"
+    );
+    assert_eq!(
+        git(
+            copy.directory(),
+            &["show", "refs/checkpoints/7/1:src/app.txt"]
+        ),
+        "before turn 1"
+    );
+    assert_eq!(
+        git(
+            copy.directory(),
+            &["show", "refs/checkpoints/7/2:src/app.txt"]
+        ),
+        "before turn 2"
+    );
+}
+
+#[test]
+fn restore_returns_the_files_and_the_branch_to_the_checkpoint() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+
+    assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_under_the_copy);
+    assert_eq!(
+        git(directory, &["symbolic-ref", "--short", "HEAD"]),
+        "task/7-fix-login"
+    );
+    assert_eq!(read(&directory.join("src/app.txt")), "plan of the human\n");
+    assert_eq!(read(&directory.join("notes/draft.txt")), "draft\n");
+    assert!(!directory.join("src/feature.txt").exists());
+    assert!(!directory.join("scratch.txt").exists());
+    assert_eq!(
+        git(directory, &["status", "--porcelain"]),
+        " M src/app.txt\n?? notes/"
+    );
+}
+
+#[test]
+fn restore_leaves_ignored_files_and_paths_outside_git_in_place() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+
+    assert_eq!(read(&directory.join("debug.log")), "noise\n");
+    assert_eq!(
+        read(&directory.join("vendor-cache/package/index.txt")),
+        "cached package\n"
+    );
+    assert_eq!(
+        read(&directory.join("settings/local.toml")),
+        "token = \"local\"\n"
+    );
+}
+
+#[test]
+fn restore_first_saves_the_current_state_and_the_commit_of_the_agent_comes_back_from_it() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+
+    assert_eq!(
+        commit_under(&work.copy, "refs/checkpoints/7/before-restore-41^"),
+        work.commit_of_the_agent
+    );
+    assert_eq!(
+        files_of(&work.copy, "refs/checkpoints/7/before-restore-41"),
+        [
+            ".gitignore",
+            "README.md",
+            "scratch.txt",
+            "src/app.txt",
+            "src/feature.txt"
+        ]
+    );
+
+    work.copy
+        .restore(Checkpoint::BeforeRestore { event: 41 }, 45)
+        .unwrap();
+
+    assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_of_the_agent);
+    assert_eq!(read(&directory.join("src/app.txt")), "work of the agent\n");
+    assert_eq!(read(&directory.join("src/feature.txt")), "feature\n");
+    assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
+    assert!(!directory.join("notes").exists());
+    assert_eq!(git(directory, &["status", "--porcelain"]), "?? scratch.txt");
+    assert_eq!(
+        commit_under(&work.copy, "refs/checkpoints/7/before-restore-45^"),
+        work.commit_under_the_copy
+    );
+}
+
+#[test]
+fn restore_to_a_checkpoint_that_was_not_saved_is_refused_and_changes_nothing() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+
+    let refusal = work
+        .copy
+        .restore(Checkpoint::BeforeTurn { turn: 9 }, 41)
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            &refusal,
+            CopyError::CheckpointNotFound { reference } if reference == "refs/checkpoints/7/9"
+        ),
+        "{refusal}"
+    );
+    assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_of_the_agent);
+    assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
+    assert_eq!(
+        git(
+            directory,
+            &["for-each-ref", "--format=%(refname)", "refs/checkpoints"],
+        ),
+        REFERENCE_BEFORE_FIRST_TURN
+    );
+}

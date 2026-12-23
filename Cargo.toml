@@ -8,6 +8,7 @@ license = "MIT"
 repository = "https://github.com/supostat/artel"
 
 [workspace.dependencies]
+artel-core = { path = "crates/artel-core", version = "0.0.1" }
 artel-proto = { path = "crates/artel-proto", version = "0.0.1" }
 jiff = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

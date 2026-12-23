@@ -1,0 +1,50 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum CopyError {
+    #[error("working copy path {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("git could not be started: {source}")]
+    GitNotStarted {
+        #[source]
+        source: io::Error,
+    },
+    #[error("git {arguments} failed in {directory}: {output}")]
+    GitFailed {
+        arguments: String,
+        directory: PathBuf,
+        output: String,
+    },
+    #[error("directory of working copies {root} lies inside the repository {repository}")]
+    CopiesInsideRepository { root: PathBuf, repository: PathBuf },
+    #[error("`{path}` of `worktree.{key}` is missing in the repository {repository}")]
+    SourceMissing {
+        key: &'static str,
+        path: String,
+        repository: PathBuf,
+    },
+    #[error("`{path}` of `worktree.{key}` is tracked by the repository")]
+    PathTrackedByRepository { key: &'static str, path: String },
+    #[error("task {task} has no working copy")]
+    NoCopyOfTask { task: u64 },
+    #[error("working copy of task {task} has uncommitted changes")]
+    UncommittedChanges { task: u64 },
+    #[error("checkpoint {reference} does not exist")]
+    CheckpointNotFound { reference: String },
+}
+
+impl CopyError {
+    pub(crate) fn io(path: &Path) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
