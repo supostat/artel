@@ -6,6 +6,7 @@ mod scenario_error;
 mod scenario_state;
 mod scenario_table;
 mod scripted_agent;
+mod tool_servers;
 mod turn;
 mod turn_run;
 mod workspace_binary;

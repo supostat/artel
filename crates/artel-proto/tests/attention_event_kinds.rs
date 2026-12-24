@@ -183,6 +183,7 @@ fn message_mode_and_stop_kinds_carry_their_own_fields() {
             },
             json!({ "type": "tool_blocked", "reason": "Нет доступа к базе." }),
         ),
+        (EventKind::ToolStepDone, json!({ "type": "tool_step_done" })),
         (EventKind::TurnStopped, json!({ "type": "turn_stopped" })),
         (
             EventKind::GateCancelled,

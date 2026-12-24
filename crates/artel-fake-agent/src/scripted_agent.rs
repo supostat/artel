@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, Implementation,
-    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
     NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, SessionId,
     SessionNotification, SessionUpdate,
 };
@@ -17,6 +17,7 @@ use tokio::sync::watch;
 
 use super::exit_line::ExitLine;
 use super::open_session::OpenSession;
+use super::tool_servers::ToolServers;
 use super::turn::Turn;
 use super::turn_run::{TurnRun, failure_of};
 use super::{Scenario, ScenarioState};
@@ -56,7 +57,7 @@ impl ScriptedAgent {
                 {
                     let agent = self.clone();
                     async move |request: NewSessionRequest, responder, _connection| {
-                        responder.respond_with_result(agent.new_session(request))
+                        responder.respond_with_result(agent.new_session(request).await)
                     }
                 },
                 on_receive_request!(),
@@ -65,7 +66,8 @@ impl ScriptedAgent {
                 {
                     let agent = self.clone();
                     async move |request: LoadSessionRequest, responder, connection| {
-                        responder.respond_with_result(agent.load_session(request, &connection))
+                        responder
+                            .respond_with_result(agent.load_session(request, &connection).await)
                     }
                 },
                 on_receive_request!(),
@@ -106,17 +108,28 @@ impl ScriptedAgent {
             .agent_info(Implementation::new(NAME, env!("CARGO_PKG_VERSION")))
     }
 
-    fn new_session(&self, request: NewSessionRequest) -> Result<NewSessionResponse, Error> {
+    async fn new_session(&self, request: NewSessionRequest) -> Result<NewSessionResponse, Error> {
+        let tool_servers = self.tool_servers_of_session(&request.mcp_servers).await?;
         let session = self
             .state
             .open_session()
             .map_err(failure_of("new session"))?;
-        self.sessions()
-            .insert(session.clone(), OpenSession::in_directory(request.cwd));
+        self.sessions().insert(
+            session.clone(),
+            OpenSession::in_directory(request.cwd, tool_servers),
+        );
         Ok(NewSessionResponse::new(session))
     }
 
-    fn load_session(
+    async fn tool_servers_of_session(&self, offered: &[McpServer]) -> Result<ToolServers, Error> {
+        if self.scenario.starts_tool_servers() {
+            ToolServers::started(offered).await
+        } else {
+            Ok(ToolServers::none())
+        }
+    }
+
+    async fn load_session(
         &self,
         request: LoadSessionRequest,
         connection: &ConnectionTo<Client>,
@@ -133,8 +146,11 @@ impl ScriptedAgent {
             connection
                 .send_notification(SessionNotification::new(request.session_id.clone(), update))?;
         }
-        self.sessions()
-            .insert(request.session_id, OpenSession::in_directory(request.cwd));
+        let tool_servers = self.tool_servers_of_session(&request.mcp_servers).await?;
+        self.sessions().insert(
+            request.session_id,
+            OpenSession::in_directory(request.cwd, tool_servers),
+        );
         Ok(LoadSessionResponse::new())
     }
 
@@ -176,12 +192,13 @@ impl ScriptedAgent {
             }
         };
         let (cancel, cancellation) = watch::channel(false);
-        let directory = session.begin_turn(cancel);
+        let (directory, tool_servers) = session.begin_turn(cancel);
         let run = TurnRun {
             connection,
             state: Arc::clone(&self.state),
             session: request.session_id.clone(),
             directory,
+            tool_servers,
             number,
             cancellation,
         };

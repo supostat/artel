@@ -186,6 +186,20 @@ fn value_of_a_wrong_kind_refuses_to_start_naming_the_field() {
             "field `load_session` must be true or false",
         ),
         (
+            "load_session = false\ntool_servers = \"sometimes\"",
+            "field `tool_servers` must be one of start, ignore",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\n\
+             harness_tool = { arguments = { summary = \"Done\" } }",
+            "field `turn[1].action[1].harness_tool.tool` is missing",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\n\
+             harness_tool = { tool = \"ask\", arguments = \"why\" }",
+            "field `turn[1].action[1].harness_tool.arguments` must be a table",
+        ),
+        (
             "load_session = false\nturn = \"one\"",
             "field `turn` must be a list of tables",
         ),

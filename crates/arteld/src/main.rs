@@ -8,6 +8,7 @@ mod daemon_error;
 mod daemon_lock;
 mod feed_scope;
 mod gate_run;
+mod hidden_command;
 mod operator_server;
 mod operator_socket;
 mod project_repository;
@@ -24,6 +25,7 @@ mod work_report;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use artel_agents::harness_tools::ToolBridge;
 use artel_core::settings::DEFAULT_CONFIG_DIRECTORY_IN_HOME;
 use clap::Parser;
 use tokio::sync::mpsc;
@@ -31,12 +33,13 @@ use tokio::sync::mpsc;
 use command_line::CommandLine;
 use daemon::Daemon;
 use daemon_error::DaemonError;
+use hidden_command::HiddenCommand;
 use operator_socket::OperatorSocket;
 use stop_signals::StopSignals;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match serve_until_stopped(CommandLine::parse()).await {
+    match run(CommandLine::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("arteld: {error}");
@@ -45,11 +48,19 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn serve_until_stopped(command_line: CommandLine) -> Result<(), DaemonError> {
+async fn run(command_line: CommandLine) -> Result<(), DaemonError> {
+    match command_line.hidden_command {
+        Some(HiddenCommand::HarnessTools { socket }) => {
+            Ok(ToolBridge::serve_on_stdio(socket).await?)
+        }
+        None => serve_until_stopped(command_line.config_dir).await,
+    }
+}
+
+async fn serve_until_stopped(config_directory: Option<PathBuf>) -> Result<(), DaemonError> {
     let home_directory = PathBuf::from(std::env::var_os("HOME").ok_or(DaemonError::HomeNotSet)?);
-    let config_directory = command_line
-        .config_dir
-        .unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
+    let config_directory =
+        config_directory.unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
     let stop_signals = StopSignals::listen()?;
     let (reports, received_reports) = mpsc::unbounded_channel();
     let daemon = Daemon::start(&config_directory, &home_directory, reports)?;

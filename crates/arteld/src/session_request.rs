@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use artel_agents::Casting;
+use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_core::settings::Roles;
 
 pub struct SessionRequest {
@@ -9,5 +10,6 @@ pub struct SessionRequest {
     pub casting: Casting,
     pub copy_directory: PathBuf,
     pub share_targets: Vec<PathBuf>,
+    pub harness_tools: HarnessToolsSetup,
     pub agent_of_the_live_session: Option<String>,
 }

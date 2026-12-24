@@ -91,7 +91,7 @@ async fn open_session(
         process,
         SessionSetup {
             directory: copy.to_owned(),
-            tool_servers: Vec::new(),
+            harness_tools: None,
             previous_session,
             boundary: PermissionBoundary::around(copy, &[])?,
         },
@@ -134,6 +134,10 @@ async fn follow_the_turn(session: &mut AcpSession) -> Result<String, Failure> {
                 draft.occurrence.turn,
                 beginning_of(draft.body.as_deref().unwrap_or_default())
             ),
+            SessionEvent::ToolsConnected => println!("  the bridge of harness tools connected"),
+            SessionEvent::ToolCalled { turn, call } => {
+                println!("  harness tool in turn {turn}: {call:?}");
+            }
             SessionEvent::PermissionRequested { request, .. } => {
                 let option = option_a_probe_picks(&request)?;
                 println!(
@@ -194,7 +198,10 @@ async fn report_the_cancel(session: &mut AcpSession) -> Result<(), Failure> {
             SessionEvent::Closed { reason } => {
                 return Err(format!("the session closed: {reason}").into());
             }
-            SessionEvent::Draft(_) | SessionEvent::PermissionRequested { .. } => {
+            SessionEvent::Draft(_)
+            | SessionEvent::ToolsConnected
+            | SessionEvent::ToolCalled { .. }
+            | SessionEvent::PermissionRequested { .. } => {
                 events_after_the_cancel += 1;
             }
         }

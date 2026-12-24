@@ -80,7 +80,7 @@ impl AgentStage {
     pub fn setup(&self) -> SessionSetup {
         SessionSetup {
             directory: self.copy(),
-            tool_servers: Vec::new(),
+            harness_tools: None,
             previous_session: None,
             boundary: PermissionBoundary::around(&self.copy(), &[]).unwrap(),
         }

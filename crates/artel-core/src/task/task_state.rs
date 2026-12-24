@@ -274,7 +274,7 @@ impl TaskState {
             EventKind::CopyScriptFinished { script, exit_code } => {
                 self.finish_copy_script(*script, *exit_code, body);
             }
-            EventKind::SessionOpened { .. } => self.open_session(occurrence),
+            EventKind::SessionOpened { session } => self.open_session(session, occurrence),
             EventKind::ToolsConnected => self.connect_tools(),
             EventKind::TurnStarted => self.start_turn(occurrence),
             EventKind::TurnEnded { .. } => self.end_turn(occurrence),
@@ -356,6 +356,7 @@ impl TaskState {
             | EventKind::SessionLoaded { .. }
             | EventKind::AgentMessage
             | EventKind::ToolCall { .. }
+            | EventKind::ToolStepDone
             | EventKind::Unrecognized => {}
         }
     }
@@ -495,13 +496,18 @@ impl TaskState {
         };
     }
 
-    fn open_session(&mut self, occurrence: &Occurrence) {
+    fn open_session(&mut self, id: &str, occurrence: &Occurrence) {
         if let (true, Some(role)) = (self.is_open(), &occurrence.role) {
+            let keeps_the_connected_tools = self
+                .session
+                .as_ref()
+                .is_some_and(|live_session| live_session.id == id && live_session.tools_connected);
             self.session = Some(Session {
+                id: id.to_owned(),
                 role: role.clone(),
                 agent: occurrence.agent.clone(),
                 model: occurrence.model.clone(),
-                tools_connected: false,
+                tools_connected: keeps_the_connected_tools,
             });
         }
     }

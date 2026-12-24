@@ -4,6 +4,7 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema::{
     PermissionOption, PermissionOptionKind, ToolCallStatus, ToolKind,
 };
+use serde_json::Map;
 use toml::Value;
 
 use super::ScenarioError;
@@ -34,6 +35,10 @@ pub(crate) enum Action {
     Hold,
     Exit(i32),
     LateUpdate(String),
+    HarnessTool {
+        tool: String,
+        arguments: Map<String, serde_json::Value>,
+    },
 }
 
 impl Action {
@@ -61,6 +66,7 @@ impl Action {
             },
             "exit" => exit_code(field, value).map(Self::Exit),
             "late_update" => Ok(Self::LateUpdate(text_of(field, value)?)),
+            "harness_tool" => harness_tool(&ScenarioTable::of_value(field, value)?),
             _ => Err(ScenarioError::UnknownField { field }),
         }
     }
@@ -139,6 +145,14 @@ fn permission_option(table: &ScenarioTable<'_>) -> Result<PermissionOption, Scen
         table.text("name")?,
         kind,
     ))
+}
+
+fn harness_tool(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {
+    table.refuse_keys_other_than(&["tool", "arguments"])?;
+    Ok(Action::HarnessTool {
+        tool: table.text("tool")?,
+        arguments: table.json_object("arguments")?,
+    })
 }
 
 fn tool_kind(table: &ScenarioTable<'_>) -> Result<ToolKind, ScenarioError> {

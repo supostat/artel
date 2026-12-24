@@ -166,7 +166,7 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
     };
     let setup = SessionSetup {
         directory: request.copy_directory.clone(),
-        tool_servers: Vec::new(),
+        harness_tools: Some(request.harness_tools.clone()),
         previous_session: None,
         boundary,
     };

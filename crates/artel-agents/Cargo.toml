@@ -11,12 +11,13 @@ agent-client-protocol.workspace = true
 artel-core.workspace = true
 artel-proto.workspace = true
 jiff.workspace = true
+rmcp = { workspace = true, features = ["server", "transport-io"] }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util.workspace = true
 
 [dev-dependencies]

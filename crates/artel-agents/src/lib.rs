@@ -8,6 +8,7 @@ mod agent_router;
 mod casting;
 mod engagement;
 mod event_draft;
+pub mod harness_tools;
 mod incoming;
 mod permission_boundary;
 mod process_group;

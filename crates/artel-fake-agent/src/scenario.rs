@@ -11,6 +11,7 @@ use super::turn::Turn;
 #[derive(Debug)]
 pub struct Scenario {
     load_session: bool,
+    starts_tool_servers: bool,
     turns: Vec<Arc<Turn>>,
 }
 
@@ -22,9 +23,19 @@ impl Scenario {
             .parse::<Table>()
             .map_err(|source| ScenarioError::NotToml { source })?;
         let table = ScenarioTable::root(&document);
-        table.refuse_keys_other_than(&["load_session", "turn"])?;
+        table.refuse_keys_other_than(&["load_session", "tool_servers", "turn"])?;
         Ok(Self {
             load_session: table.flag("load_session")?,
+            starts_tool_servers: match table.optional_text("tool_servers")?.as_deref() {
+                None | Some("ignore") => false,
+                Some("start") => true,
+                Some(_) => {
+                    return Err(ScenarioError::InvalidValue {
+                        field: table.field("tool_servers"),
+                        expected: "one of start, ignore",
+                    });
+                }
+            },
             turns: table
                 .tables("turn")?
                 .iter()
@@ -35,6 +46,10 @@ impl Scenario {
 
     pub(crate) fn load_session(&self) -> bool {
         self.load_session
+    }
+
+    pub(crate) fn starts_tool_servers(&self) -> bool {
+        self.starts_tool_servers
     }
 
     pub(crate) fn turn(&self, number: u64) -> Option<Arc<Turn>> {

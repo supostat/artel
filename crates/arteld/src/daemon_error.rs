@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use artel_agents::harness_tools::BridgeError;
 use artel_core::data_directory::DataDirectoryError;
 use artel_core::journal::JournalError;
 use artel_core::settings::SettingsError;
@@ -33,13 +34,24 @@ pub enum DaemonError {
     #[error("another arteld already serves this data directory: {lock_file} is locked")]
     AnotherDaemonRuns { lock_file: PathBuf },
     #[error(
-        "operator socket path {socket} takes {length} bytes, the system allows {limit}: choose a shorter data_dir"
+        "socket path {socket} takes {length} bytes, the system allows {limit}: choose a shorter data_dir"
     )]
     SocketPathTooLong {
         socket: PathBuf,
         length: usize,
         limit: usize,
     },
+    #[error(
+        "arteld cannot find its own program, which agents start as the bridge of harness tools: {source}"
+    )]
+    OwnProgramUnknown {
+        #[source]
+        source: io::Error,
+    },
+    #[error("tool socket path {socket} is not valid UTF-8: an agent cannot be given it")]
+    ToolSocketPathNotUnicode { socket: PathBuf },
+    #[error(transparent)]
+    ToolBridge(#[from] BridgeError),
     #[error("{file} is not valid TOML: {source}")]
     SharedConfigSyntax {
         file: PathBuf,

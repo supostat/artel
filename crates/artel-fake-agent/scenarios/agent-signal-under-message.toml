@@ -1,0 +1,29 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-outside"
+title = "Edit outside.txt next to the copy"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is kept per subscriber." } }
+
+[[turn]]
+expect = ["the signal is dropped", "Keep one cursor per stream"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor per stream\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is kept per stream." } }

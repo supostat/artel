@@ -167,6 +167,7 @@ pub enum EventKind {
     ToolBlocked {
         reason: String,
     },
+    ToolStepDone,
     #[serde(other)]
     Unrecognized,
 }

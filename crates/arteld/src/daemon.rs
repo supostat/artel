@@ -7,6 +7,8 @@ use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use artel_agents::ToolServer;
+use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_core::data_directory::{ConfigRevision, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{AgentDescription, SharedSettings};
@@ -26,6 +28,7 @@ use crate::connection::Connection;
 use crate::daemon_error::DaemonError;
 use crate::daemon_lock::DaemonLock;
 use crate::feed_scope::FeedScope;
+use crate::hidden_command::HiddenCommand;
 use crate::operator_socket::OperatorSocket;
 use crate::project_repository::ProjectRepository;
 use crate::shared_config_file::SharedConfigFile;
@@ -33,6 +36,7 @@ use crate::task_run::TaskRun;
 use crate::work_report::WorkReport;
 
 const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
+const NAME_OF_THE_TOOL_SERVER: &str = "artel";
 
 pub struct Daemon {
     config_directory: PathBuf,
@@ -47,6 +51,7 @@ pub struct Daemon {
     connections: BTreeMap<u64, Connection>,
     tasks: BTreeMap<TaskAddress, TaskRun>,
     reports: UnboundedSender<WorkReport>,
+    bridge_program: PathBuf,
     last_session_serial: u64,
     last_gate_serial: u64,
     _lock: DaemonLock,
@@ -74,11 +79,19 @@ impl Daemon {
         reports: UnboundedSender<WorkReport>,
     ) -> Result<Self, DaemonError> {
         let settings = SharedSettings::load(config_directory, home_directory)?;
+        let data_directory_to_serve = DataDirectory::at(settings.data_directory());
         OperatorSocket::refuse_a_path_that_does_not_fit(
-            &DataDirectory::at(settings.data_directory()).operator_socket(),
+            &data_directory_to_serve.operator_socket(),
         )?;
+        OperatorSocket::refuse_a_path_that_does_not_fit(&tool_socket_of_session(
+            &data_directory_to_serve,
+            u64::MAX,
+        ))?;
+        let bridge_program =
+            std::env::current_exe().map_err(|source| DaemonError::OwnProgramUnknown { source })?;
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
+        create_open_to_the_owner_only(&data_directory.tools_directory())?;
         let shared_config_file = SharedConfigFile::in_directory(config_directory);
         let mut daemon = Self {
             config_directory: config_directory.to_owned(),
@@ -92,6 +105,7 @@ impl Daemon {
             connections: BTreeMap::new(),
             tasks: BTreeMap::new(),
             reports,
+            bridge_program,
             last_session_serial: 0,
             last_gate_serial: 0,
             settings,
@@ -105,6 +119,24 @@ impl Daemon {
 
     pub fn operator_socket(&self) -> PathBuf {
         self.data_directory.operator_socket()
+    }
+
+    fn harness_tools_of_session(
+        &self,
+        session_serial: u64,
+    ) -> Result<HarnessToolsSetup, DaemonError> {
+        let socket = tool_socket_of_session(&self.data_directory, session_serial);
+        let Some(socket_as_text) = socket.to_str() else {
+            return Err(DaemonError::ToolSocketPathNotUnicode { socket });
+        };
+        Ok(HarnessToolsSetup {
+            bridge: ToolServer {
+                name: NAME_OF_THE_TOOL_SERVER.to_owned(),
+                program: self.bridge_program.clone(),
+                arguments: HiddenCommand::arguments_of_harness_tools(socket_as_text),
+            },
+            socket,
+        })
     }
 
     pub fn open_connection(
@@ -498,18 +530,27 @@ impl Daemon {
 }
 
 fn lock_of_the_only_daemon(data_directory: &DataDirectory) -> Result<DaemonLock, DaemonError> {
-    let run_directory = data_directory.run_directory();
+    create_open_to_the_owner_only(&data_directory.run_directory())?;
+    DaemonLock::acquire(&data_directory.daemon_lock())
+}
+
+fn create_open_to_the_owner_only(directory: &Path) -> Result<(), DaemonError> {
     DirBuilder::new()
         .recursive(true)
         .mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY)
-        .create(&run_directory)
-        .map_err(DaemonError::io(&run_directory))?;
+        .create(directory)
+        .map_err(DaemonError::io(directory))?;
     fs::set_permissions(
-        &run_directory,
+        directory,
         Permissions::from_mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY),
     )
-    .map_err(DaemonError::io(&run_directory))?;
-    DaemonLock::acquire(&data_directory.daemon_lock())
+    .map_err(DaemonError::io(directory))
+}
+
+fn tool_socket_of_session(data_directory: &DataDirectory, session_serial: u64) -> PathBuf {
+    data_directory
+        .tools_directory()
+        .join(format!("{session_serial}.sock"))
 }
 
 fn connection_is_closed() -> ResponseError {

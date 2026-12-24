@@ -244,7 +244,7 @@ fn a_socket_path_longer_than_the_system_allows_stops_the_start() {
 
     assert!(!daemon.status.success());
     assert!(
-        daemon.printed_errors.contains("operator socket path"),
+        daemon.printed_errors.contains("run/operator.sock takes"),
         "{}",
         daemon.printed_errors
     );

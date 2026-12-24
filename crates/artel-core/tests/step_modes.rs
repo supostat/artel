@@ -47,6 +47,19 @@ id = "summary"
 instruction = "Подведи итог."
 "#;
 
+const IMPLEMENT_THEN_REVIEW_BY_ANOTHER_ROLE: &str = r#"
+name = "feature"
+
+[[step]]
+id = "implement"
+instruction = "Реализуй."
+
+[[step]]
+id = "review"
+role = "review"
+instruction = "Проверь."
+"#;
+
 const REMINDER: &str = "The turn ended without a ready signal. If the step is done, call \
                         `step_done`. If you cannot go on, call `blocked` with the reason. \
                         Otherwise continue the step.";
@@ -240,6 +253,37 @@ fn agent_without_connected_tools_is_not_reminded() {
     let turn = task.start_the_due_turn();
 
     let events = task.end_turn(turn);
+
+    assert_eq!(
+        kinds(&events)[1],
+        EventKind::AttentionRaised {
+            reason: AttentionReason::NoReadySignal
+        }
+    );
+    assert_eq!(task.effects(), []);
+}
+
+#[test]
+fn session_kept_for_a_step_of_another_role_keeps_its_connected_tools() {
+    let mut task = task_with_connected_tools(IMPLEMENT_THEN_REVIEW_BY_ANOTHER_ROLE);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.open_session_for("review", "claude");
+    let turn_of_the_review = task.start_the_due_turn();
+
+    task.end_turn(turn_of_the_review);
+
+    assert_eq!(task.state().attention_items(), []);
+    assert_eq!(task.due_prompt().notes, [HarnessNote::Reminder]);
+}
+
+#[test]
+fn session_of_another_agent_starts_without_connected_tools() {
+    let mut task = task_with_connected_tools(IMPLEMENT_THEN_REVIEW_BY_ANOTHER_ROLE);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.open_session_for("review", "codex");
+    let turn_of_the_review = task.start_the_due_turn();
+
+    let events = task.end_turn(turn_of_the_review);
 
     assert_eq!(
         kinds(&events)[1],

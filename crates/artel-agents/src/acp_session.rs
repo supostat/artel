@@ -16,6 +16,9 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::agent_connection::AgentConnection;
+use super::harness_tools::{
+    HarnessToolCall, HarnessToolsSetup, ToolAnswer, ToolRequest, ToolSocket, ToolSocketNews,
+};
 use super::incoming::Incoming;
 use super::permission_boundary::paths_named_by;
 use super::process_group::ProcessGroup;
@@ -26,6 +29,8 @@ use super::{
 };
 
 const CLIENT_NAME: &str = "artel";
+const NO_TURN_TAKES_THE_CALL: &str = "no turn of the step is running: the harness takes a call \
+                                      of its tools only during a turn";
 
 pub struct AcpSession {
     link: AgentConnection,
@@ -41,6 +46,7 @@ pub struct AcpSession {
     unfinished_message: String,
     usage_of_the_turn: Option<Value>,
     permission_requests_with_the_human: Vec<(String, Responder<RequestPermissionResponse>)>,
+    harness_tools: Option<ToolSocket>,
     ready_events: VecDeque<SessionEvent>,
 }
 
@@ -64,6 +70,21 @@ impl AcpSession {
             to_agent,
             from_agent,
         } = process;
+        let harness_tools = match setup
+            .harness_tools
+            .as_ref()
+            .map(listening_socket)
+            .transpose()
+        {
+            Ok(harness_tools) => harness_tools,
+            Err(failure) => {
+                return Err(SessionError::NotOpened {
+                    stage: "tool socket",
+                    failure,
+                    printed: group.stop().await,
+                });
+            }
+        };
         let mut link = match AgentConnection::over(to_agent, from_agent).await {
             Ok(link) => link,
             Err(failure) => {
@@ -89,6 +110,7 @@ impl AcpSession {
                 unfinished_message: String::new(),
                 usage_of_the_turn: None,
                 permission_requests_with_the_human: Vec::new(),
+                harness_tools,
                 ready_events: VecDeque::new(),
             }),
             Err(OpeningFailure { stage, failure }) => {
@@ -178,20 +200,53 @@ impl AcpSession {
             if let Some(event) = self.ready_events.pop_front() {
                 return event;
             }
-            match self.link.next().await {
-                Some(incoming) => self.take(incoming),
-                None => {
-                    let reason = self.link.closing_reason().await;
-                    self.finish_the_message();
-                    if let Some(turn) = self.open_turn.take() {
-                        self.ready_events.push_back(SessionEvent::TurnFailed {
-                            turn,
-                            failure: reason.clone(),
-                        });
+            tokio::select! {
+                biased;
+                incoming = self.link.next() => match incoming {
+                    Some(incoming) => self.take(incoming),
+                    None => {
+                        let reason = self.link.closing_reason().await;
+                        self.finish_the_message();
+                        if let Some(turn) = self.open_turn.take() {
+                            self.ready_events.push_back(SessionEvent::TurnFailed {
+                                turn,
+                                failure: reason.clone(),
+                            });
+                        }
+                        self.ready_events.push_back(SessionEvent::Closed { reason });
                     }
-                    self.ready_events.push_back(SessionEvent::Closed { reason });
-                }
+                },
+                news = news_of(&mut self.harness_tools) => self.take_news_of_the_tools(news),
             }
+        }
+    }
+
+    fn take_news_of_the_tools(&mut self, news: ToolSocketNews) {
+        match news {
+            ToolSocketNews::BridgeConnected => {
+                self.ready_events.push_back(SessionEvent::ToolsConnected);
+            }
+            ToolSocketNews::Called(pending_call) => {
+                let answer = self.take_tool_call(&pending_call.request);
+                pending_call.answer(answer);
+            }
+        }
+    }
+
+    fn take_tool_call(&mut self, request: &ToolRequest) -> ToolAnswer {
+        let turn = match self.open_turn {
+            Some(turn) if !self.cancel_requested => turn,
+            _ => return ToolAnswer::refused(NO_TURN_TAKES_THE_CALL),
+        };
+        match HarnessToolCall::read(request) {
+            Ok(call) => {
+                let answer = ToolAnswer::taken(call.tool().answer_to_a_taken_call());
+                self.finish_the_message();
+                self.ready_events
+                    .push_back(SessionEvent::ToolCalled { turn, call });
+                answer
+            }
+            Err(refusal) => ToolAnswer::refused(refusal),
         }
     }
 
@@ -392,12 +447,12 @@ async fn open_over(
             .collect(),
     };
     let tool_servers: Vec<McpServer> = setup
-        .tool_servers
+        .harness_tools
         .iter()
-        .map(|tool_server| {
+        .map(|harness_tools| {
+            let bridge = &harness_tools.bridge;
             McpServer::Stdio(
-                McpServerStdio::new(&tool_server.name, &tool_server.program)
-                    .args(tool_server.arguments.clone()),
+                McpServerStdio::new(&bridge.name, &bridge.program).args(bridge.arguments.clone()),
             )
         })
         .collect();
@@ -456,6 +511,18 @@ async fn open_over(
                 });
             }
         }
+    }
+}
+
+fn listening_socket(harness_tools: &HarnessToolsSetup) -> Result<ToolSocket, String> {
+    ToolSocket::bind(&harness_tools.socket)
+        .map_err(|failure| format!("{}: {failure}", harness_tools.socket.display()))
+}
+
+async fn news_of(harness_tools: &mut Option<ToolSocket>) -> ToolSocketNews {
+    match harness_tools {
+        Some(harness_tools) => harness_tools.next().await,
+        None => future::pending().await,
     }
 }
 

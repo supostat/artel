@@ -20,12 +20,14 @@ use tokio::sync::watch;
 use super::ScenarioState;
 use super::action::Action;
 use super::exit_line::ExitLine;
+use super::tool_servers::{ToolServers, text_of};
 
 pub(crate) struct TurnRun {
     pub(crate) connection: ConnectionTo<Client>,
     pub(crate) state: Arc<ScenarioState>,
     pub(crate) session: SessionId,
     pub(crate) directory: PathBuf,
+    pub(crate) tool_servers: Arc<ToolServers>,
     pub(crate) number: u64,
     pub(crate) cancellation: watch::Receiver<bool>,
 }
@@ -70,6 +72,15 @@ impl TurnRun {
                     }
                 }
                 Action::Hold => self.cancelled().await,
+                Action::HarnessTool { tool, arguments } => {
+                    let result = self.tool_servers.call(tool, arguments).await?;
+                    let outcome = if result.is_error == Some(true) {
+                        "refused"
+                    } else {
+                        "answered"
+                    };
+                    self.say(&format!("tool {tool} {outcome}: {}", text_of(&result)))?;
+                }
                 Action::Exit(code) => {
                     self.connection
                         .send_notification(ExitLine::notification(*code)?)?;

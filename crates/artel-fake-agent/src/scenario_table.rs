@@ -84,6 +84,19 @@ impl<'scenario> ScenarioTable<'scenario> {
             .collect()
     }
 
+    pub(crate) fn json_object(
+        &self,
+        key: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, ScenarioError> {
+        let Some(value) = self.table.get(key) else {
+            return Ok(serde_json::Map::new());
+        };
+        match serde_json::to_value(value) {
+            Ok(serde_json::Value::Object(object)) => Ok(object),
+            _ => Err(self.invalid(key, "a table")),
+        }
+    }
+
     pub(crate) fn tables(&self, key: &str) -> Result<Vec<ScenarioTable<'scenario>>, ScenarioError> {
         let Some(value) = self.table.get(key) else {
             return Ok(Vec::new());

@@ -1,0 +1,14 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+message = "Looked around"
+
+[[turn]]
+expect = ["The turn ended without a ready signal"]
+
+[[turn.action]]
+message = "Still looking"

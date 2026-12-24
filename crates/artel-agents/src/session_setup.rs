@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-use super::{PermissionBoundary, ToolServer};
+use super::PermissionBoundary;
+use super::harness_tools::HarnessToolsSetup;
 
 #[derive(Debug, Clone)]
 pub struct SessionSetup {
     pub directory: PathBuf,
-    pub tool_servers: Vec<ToolServer>,
+    pub harness_tools: Option<HarnessToolsSetup>,
     pub previous_session: Option<String>,
     pub boundary: PermissionBoundary,
 }

@@ -1,12 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use artel_agents::harness_tools::HarnessToolCall;
 use artel_agents::{Casting, EventDraft, SessionEvent};
 use artel_core::settings::ProjectSettings;
-use artel_core::task::{Effect, TaskCommand};
+use artel_core::task::{Effect, ReadySignal, TaskCommand};
 use artel_proto::{CopyScript, Event, EventKind, Occurrence, ShownCopy, TaskAddress};
 use artel_worktree::{Checkpoint, CopyError, CopySettings, ProjectCopies};
 use jiff::Timestamp;
+use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::Daemon;
@@ -205,6 +207,7 @@ impl Daemon {
         let share_targets = self.copies_of(&task.project)?.share_targets();
         self.last_session_serial += 1;
         let serial = self.last_session_serial;
+        let harness_tools = self.harness_tools_of_session(serial)?;
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let request = SessionRequest {
@@ -216,6 +219,7 @@ impl Daemon {
             },
             copy_directory: directory_of_the_copy(task, run)?,
             share_targets,
+            harness_tools,
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
         };
         let (commands, received_commands) = mpsc::unbounded_channel();
@@ -624,11 +628,11 @@ impl Daemon {
             let mut summaries_of_passed_steps = Vec::new();
             for passed_step in run.history.passed_steps() {
                 let summary = passed_step
-                    .last_message_of_the_agent
+                    .summary
                     .as_ref()
-                    .map(|message| journal.read_body(message))
+                    .map(|summary| journal.read_body(summary))
                     .transpose()?
-                    .map(|message| String::from_utf8_lossy(&message).into_owned());
+                    .map(|summary| String::from_utf8_lossy(&summary).into_owned());
                 summaries_of_passed_steps.push((passed_step.step.clone(), summary));
             }
             let briefing = SessionBriefing {
@@ -692,6 +696,11 @@ impl Daemon {
                 )?;
                 Ok(())
             }
+            SessionEvent::ToolsConnected => {
+                self.handle(task, TaskCommand::RecordToolsConnected, None)?;
+                Ok(())
+            }
+            SessionEvent::ToolCalled { turn, call } => self.take_tool_call(task, turn, call),
             SessionEvent::PermissionRequested { turn, request } => {
                 self.handle(task, TaskCommand::RequestPermission { turn, request }, None)?;
                 Ok(())
@@ -728,6 +737,54 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    fn take_tool_call(
+        &mut self,
+        task: &TaskAddress,
+        turn: u64,
+        call: HarnessToolCall,
+    ) -> Result<(), DaemonError> {
+        match call {
+            HarnessToolCall::StepDone { summary } => {
+                let run = self.run(task)?;
+                let Some(role) = run.state.current_step().map(|step| step.role.clone()) else {
+                    return Ok(());
+                };
+                let step_done = stamped(
+                    task,
+                    run,
+                    &role,
+                    run.session.as_ref(),
+                    Occurrence {
+                        turn: Some(turn),
+                        ..Occurrence::new(Timestamp::now(), EventKind::ToolStepDone)
+                    },
+                );
+                self.record(&task.project, step_done, Some(summary.as_bytes()))?;
+                self.handle(
+                    task,
+                    TaskCommand::SignalReady(ReadySignal::FromAgent { turn }),
+                    None,
+                )?;
+            }
+            HarnessToolCall::Ask {
+                question,
+                confidence,
+            } => {
+                let confidence_of_the_agent =
+                    confidence.map(|confidence| json!({ "confidence": confidence }).to_string());
+                self.handle(
+                    task,
+                    TaskCommand::AskHuman { turn, question },
+                    confidence_of_the_agent.as_deref().map(str::as_bytes),
+                )?;
+            }
+            HarnessToolCall::Blocked { reason } => {
+                self.handle(task, TaskCommand::ReportBlocked { turn, reason }, None)?;
+            }
+        }
+        Ok(())
     }
 
     fn record_failed_turn(

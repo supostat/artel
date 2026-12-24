@@ -10,13 +10,14 @@ pub struct TaskHistory {
     agents_of_roles: BTreeMap<String, String>,
     passed_steps: Vec<PassedStep>,
     last_messages_of_steps: BTreeMap<String, BodyReference>,
+    summaries_of_steps: BTreeMap<String, BodyReference>,
     gates_of_steps: BTreeMap<String, GateRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassedStep {
     pub step: String,
-    pub last_message_of_the_agent: Option<BodyReference>,
+    pub summary: Option<BodyReference>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ impl TaskHistory {
             agents_of_roles: BTreeMap::new(),
             passed_steps: Vec::new(),
             last_messages_of_steps: BTreeMap::new(),
+            summaries_of_steps: BTreeMap::new(),
             gates_of_steps: BTreeMap::new(),
         };
         for event in events {
@@ -107,6 +109,12 @@ impl TaskHistory {
                         .insert(step.clone(), message.clone());
                 }
             }
+            (EventKind::ToolStepDone, Some(step)) => {
+                if let Some(summary) = &event.body {
+                    self.summaries_of_steps
+                        .insert(step.clone(), summary.clone());
+                }
+            }
             (EventKind::StepEntered, Some(step)) => {
                 if let Some(position) = self
                     .passed_steps
@@ -116,11 +124,16 @@ impl TaskHistory {
                     self.passed_steps.truncate(position);
                 }
                 self.last_messages_of_steps.remove(step);
+                self.summaries_of_steps.remove(step);
                 self.gates_of_steps.remove(step);
             }
             (EventKind::StepPassed, Some(step)) => self.passed_steps.push(PassedStep {
                 step: step.clone(),
-                last_message_of_the_agent: self.last_messages_of_steps.get(step).cloned(),
+                summary: self
+                    .summaries_of_steps
+                    .get(step)
+                    .or_else(|| self.last_messages_of_steps.get(step))
+                    .cloned(),
             }),
             (EventKind::GateStarted { .. }, Some(step)) => {
                 self.record_gate(step, GateState::Running, occurrence.attempt);

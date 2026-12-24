@@ -1,0 +1,31 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+[turn.action.harness_tool]
+tool = "ask"
+
+[turn.action.harness_tool.arguments]
+question = "Where does the cursor live?"
+options = ["In the header", "In the body"]
+recommended = "In the header"
+rationale = "The neighbouring stream keeps it there."
+confidence = 0.8
+
+[[turn]]
+expect = ["In the body"]
+
+[[turn.action]]
+harness_tool = { tool = "blocked", arguments = { reason = "The database is not reachable." } }
+
+[[turn]]
+expect = ["The database is up again"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor lives in the body of the frame." } }
