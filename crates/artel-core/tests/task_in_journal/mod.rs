@@ -4,7 +4,8 @@ mod demo_project;
 
 use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::task::{
-    Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
+    Effect, HarnessNote, ReadySignal, SessionOpening, TaskCommand, TaskCommandRefusal, TaskState,
+    TurnPrompt,
 };
 use artel_proto::{
     BodyReference, CopyScript, Event, EventKind, MessageDelivery, Occurrence, ProviderFailure,
@@ -331,19 +332,19 @@ pub fn plain_interruption_of(turn: u64) -> TaskCommand {
 }
 
 pub fn session_for(role: &str) -> Effect {
-    Effect::OpenSession {
+    Effect::OpenSession(SessionOpening {
         role: role.to_owned(),
         agent_of_the_step: None,
         refused_agents: Vec::new(),
-    }
+    })
 }
 
 pub fn session_for_the_agent_of_the_step(role: &str, agent: &str) -> Effect {
-    Effect::OpenSession {
+    Effect::OpenSession(SessionOpening {
         role: role.to_owned(),
         agent_of_the_step: Some(agent.to_owned()),
         refused_agents: Vec::new(),
-    }
+    })
 }
 
 pub fn prompt_of(note: HarnessNote) -> TurnPrompt {

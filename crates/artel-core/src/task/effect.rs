@@ -1,15 +1,11 @@
 use jiff::Timestamp;
 
-use super::TurnPrompt;
+use super::{SessionOpening, TurnPrompt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     PrepareCopy,
-    OpenSession {
-        role: String,
-        agent_of_the_step: Option<String>,
-        refused_agents: Vec<String>,
-    },
+    OpenSession(SessionOpening),
     StartTurn {
         step: String,
         turn: u64,

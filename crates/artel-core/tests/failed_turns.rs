@@ -37,7 +37,7 @@ fn task_with_a_session(template: &str) -> TaskInJournal {
 }
 
 fn start_a_turn(task: &mut TaskInJournal) -> u64 {
-    if matches!(task.effects()[..], [Effect::OpenSession { .. }]) {
+    if matches!(task.effects()[..], [Effect::OpenSession(_)]) {
         task.open_session_for("implement", "claude");
     }
     task.start_the_due_turn()
@@ -323,7 +323,7 @@ fn message_of_the_human_closes_the_item_and_takes_the_waiting_note() {
             }
         );
         assert!(resolution.sequence_number > message);
-        if matches!(task.only_effect(), Effect::OpenSession { .. }) {
+        if matches!(task.only_effect(), Effect::OpenSession(_)) {
             task.open_session_for("implement", "claude");
         }
         let prompt = task.due_prompt();

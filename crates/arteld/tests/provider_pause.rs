@@ -1,18 +1,16 @@
 mod daemon_stage;
+mod journal_in_the_past;
 mod task_client;
 mod task_stage;
-
-use std::fs;
 
 use artel_proto::{
     AttentionReason, ChosenAnswer, Event, EventKind, ListedAttention, MessageDelivery,
     OperatorClient, ProviderFailure, RestorePoint, StepMode, TaskAddress,
 };
-use jiff::{SignedDuration, Timestamp};
-use task_client::{
-    client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
-};
-use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, name_of};
+use jiff::Timestamp;
+use journal_in_the_past::client_after_seconds_without_the_daemon;
+use task_client::{client_with_the_project, created_task, only_attention_item, soon};
+use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, name_of};
 
 const ONE_STEP: &str = r#"
 [[step]]
@@ -28,7 +26,6 @@ instruction = "Review the feature."
 "#;
 
 const SECONDS_OF_A_LASTING_OUTAGE: i64 = 360;
-const FIELDS_WITH_A_MOMENT: [&str; 2] = ["time", "next_turn_at"];
 
 struct LastingOutage {
     stage: TaskStage,
@@ -71,47 +68,6 @@ fn events_of(task: &TaskAddress, events: Vec<Event>) -> Vec<Event> {
         .into_iter()
         .filter(|event| event.occurrence.task == Some(task.task))
         .collect()
-}
-
-fn turn_the_journal_back_by(seconds: i64, stage: &TaskStage) {
-    let journal_directory = stage
-        .stage
-        .data_directory()
-        .join("projects")
-        .join(PROJECT)
-        .join("journal");
-    for entry in fs::read_dir(&journal_directory).unwrap() {
-        let day_file = entry.unwrap().path();
-        let earlier_lines: String = fs::read_to_string(&day_file)
-            .unwrap()
-            .lines()
-            .map(|line| line_written_earlier(line, seconds))
-            .collect();
-        fs::write(&day_file, earlier_lines).unwrap();
-    }
-}
-
-fn line_written_earlier(line: &str, seconds: i64) -> String {
-    let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
-    for field in FIELDS_WITH_A_MOMENT {
-        if let Some(moment) = event.get_mut(field) {
-            let written_at: Timestamp = moment.as_str().unwrap().parse().unwrap();
-            *moment = (written_at - SignedDuration::from_secs(seconds))
-                .to_string()
-                .into();
-        }
-    }
-    format!("{event}\n")
-}
-
-async fn client_after_seconds_without_the_daemon(
-    stage: &mut TaskStage,
-    seconds: i64,
-) -> OperatorClient {
-    stage.kill_daemon();
-    turn_the_journal_back_by(seconds, stage);
-    stage.start_daemon_again();
-    client_after_a_restart(stage).await
 }
 
 async fn task_in_a_lasting_outage() -> LastingOutage {

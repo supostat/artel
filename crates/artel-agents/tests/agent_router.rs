@@ -19,6 +19,7 @@ endpoint = "http://localhost:1/v1"
 [roles]
 implement = ["missing", "refusing", "working", "spare"]
 review = { candidates = ["working", "spare"], not_same_as = "implement" }
+check = { candidates = ["refusing", "working", "spare"], not_same_as = "implement" }
 triage = ["remote-model", "working"]
 "#;
 
@@ -223,6 +224,56 @@ async fn inside_a_step_only_its_agent_is_tried() {
             .collect::<Vec<_>>(),
         ["refusing"]
     );
+}
+
+#[test]
+fn refused_agents_are_passed_over_beside_the_agent_of_the_other_role() {
+    let stage = AgentStage::new();
+    let settings = settings_of(&stage);
+    let router = AgentRouter::new(settings.roles());
+    let casting = Casting {
+        refused_agents: vec!["refusing".to_owned()],
+        ..casting_with_implement_played_by("working")
+    };
+
+    let candidates = names_of_candidates(&router, "check", &casting);
+
+    assert_eq!(candidates, ["spare"]);
+}
+
+#[test]
+fn agent_of_the_step_is_kept_whoever_was_refused_but_not_beside_itself_in_the_other_role() {
+    let stage = AgentStage::new();
+    let settings = settings_of(&stage);
+    let router = AgentRouter::new(settings.roles());
+    let casting_of_a_begun_step = |agent_of_implement| Casting {
+        agent_of_the_step: Some("working".to_owned()),
+        refused_agents: vec!["refusing".to_owned(), "working".to_owned()],
+        ..casting_with_implement_played_by(agent_of_implement)
+    };
+
+    let kept = names_of_candidates(&router, "check", &casting_of_a_begun_step("spare"));
+    let taken_by_the_other_role =
+        names_of_candidates(&router, "check", &casting_of_a_begun_step("working"));
+
+    assert_eq!(kept, ["working"]);
+    assert_eq!(taken_by_the_other_role, Vec::<String>::new());
+}
+
+#[test]
+fn agent_of_the_step_that_left_the_role_does_not_hold_the_step() {
+    let stage = AgentStage::new();
+    let settings = settings_of(&stage);
+    let router = AgentRouter::new(settings.roles());
+    let casting = Casting {
+        agent_of_the_step: Some("missing".to_owned()),
+        refused_agents: vec!["refusing".to_owned()],
+        ..Casting::default()
+    };
+
+    let candidates = names_of_candidates(&router, "check", &casting);
+
+    assert_eq!(candidates, ["working", "spare"]);
 }
 
 #[tokio::test]

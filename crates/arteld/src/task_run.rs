@@ -1,7 +1,7 @@
 use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
-use artel_core::task::{Effect, TaskState};
+use artel_core::task::{Effect, SessionOpening, TaskState};
 use artel_proto::Event;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -25,7 +25,7 @@ pub enum Work {
     PreparingCopy(CopyScriptRun),
     OpeningSession {
         serial: u64,
-        role: String,
+        opening: SessionOpening,
         commands: UnboundedSender<SessionCommand>,
         thread_of_the_session: JoinHandle<()>,
     },
@@ -60,10 +60,9 @@ impl TaskRun {
     pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {
         let work_is_still_awaited = match (&self.work, awaited_effect) {
             (None | Some(Work::PreparingCopy(_) | Work::FoldingCopy { .. }), _) => true,
-            (
-                Some(Work::OpeningSession { role, .. }),
-                Some(Effect::OpenSession { role: awaited, .. }),
-            ) => role == awaited,
+            (Some(Work::OpeningSession { opening, .. }), Some(Effect::OpenSession(awaited))) => {
+                opening == awaited
+            }
             (Some(Work::OpeningSession { .. }), Some(Effect::StartTurn { .. })) => {
                 self.session.is_none()
             }

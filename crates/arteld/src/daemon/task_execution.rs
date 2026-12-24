@@ -3,9 +3,9 @@ use std::thread;
 use std::time::Duration;
 
 use artel_agents::harness_tools::HarnessToolCall;
-use artel_agents::{Casting, EventDraft, SessionEvent, SessionLimits};
-use artel_core::settings::ProjectSettings;
-use artel_core::task::{Effect, ReadySignal, TaskCommand};
+use artel_agents::{AgentRouter, Casting, EventDraft, SessionEvent, SessionLimits};
+use artel_core::settings::{AgentDescription, ProjectSettings};
+use artel_core::task::{Effect, ReadySignal, SessionOpening, TaskCommand};
 use artel_proto::{
     CopyScript, Event, EventKind, Occurrence, ProviderFailure, ShownCopy, TaskAddress,
 };
@@ -172,7 +172,7 @@ impl Daemon {
             None => Ok(()),
             Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
             Some(Effect::PrepareCopy) => self.prepare_copy(task),
-            Some(Effect::OpenSession { role, .. }) => self.open_session(task, role),
+            Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
             Some(Effect::RunGate {
@@ -239,7 +239,11 @@ impl Daemon {
         Ok(())
     }
 
-    fn open_session(&mut self, task: &TaskAddress, role: String) -> Result<(), DaemonError> {
+    fn open_session(
+        &mut self,
+        task: &TaskAddress,
+        opening: SessionOpening,
+    ) -> Result<(), DaemonError> {
         let project_settings = self.project_settings(&task.project)?;
         let share_targets = self.copies_of(&task.project)?.share_targets();
         self.last_session_serial += 1;
@@ -249,11 +253,8 @@ impl Daemon {
         let run = self.run_mut(task)?;
         let request = SessionRequest {
             roles: project_settings.roles().clone(),
-            role: role.clone(),
-            casting: Casting {
-                agent_of_the_step: None,
-                agents_of_roles: run.history.agents_of_roles().clone(),
-            },
+            role: opening.role.clone(),
+            casting: casting_of(&opening, run),
             copy_directory: directory_of_the_copy(task, run)?,
             share_targets,
             harness_tools,
@@ -264,7 +265,7 @@ impl Daemon {
         let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {
             serial,
-            role,
+            opening,
             commands,
             thread_of_the_session: engage_and_serve_on_its_own_thread(
                 request,
@@ -284,11 +285,10 @@ impl Daemon {
     ) -> Result<(), DaemonError> {
         let run = self.run(task)?;
         let Some(session) = &run.session else {
-            let Some(role_of_the_step) = run.state.current_step().map(|step| step.role.clone())
-            else {
+            let Some(opening) = run.state.session_opening() else {
                 return Ok(());
             };
-            return self.open_session(task, role_of_the_step);
+            return self.open_session(task, opening);
         };
         let base_of_the_changes_to_brief_on = if session.briefing_is_due {
             run.history.copy().map(|copy| copy.base.clone())
@@ -336,7 +336,7 @@ impl Daemon {
                 Ok(())
             }
             _ => {
-                self.handle(task, interruption_of_turn(turn, None), None)?;
+                self.handle(task, interruption_of_turn(turn, None, Vec::new()), None)?;
                 Ok(())
             }
         }
@@ -574,10 +574,10 @@ impl Daemon {
         let (role, commands, thread_of_the_session) = match run.work.take() {
             Some(Work::OpeningSession {
                 serial: awaited_serial,
-                role,
+                opening,
                 commands,
                 thread_of_the_session,
-            }) if awaited_serial == serial => (role, commands, thread_of_the_session),
+            }) if awaited_serial == serial => (opening.role, commands, thread_of_the_session),
             other_work => {
                 run.work = other_work;
                 return Ok(());
@@ -890,12 +890,42 @@ impl Daemon {
         provider_failure: Option<ProviderFailure>,
         failure: &str,
     ) -> Result<(), DaemonError> {
+        let candidates = match provider_failure {
+            Some(ProviderFailure::ProviderUnavailable) => self.agents_that_can_take_the_step(task),
+            Some(ProviderFailure::SignInRequired) | None => Ok(Vec::new()),
+        };
         self.handle(
             task,
-            interruption_of_turn(turn, provider_failure),
+            interruption_of_turn(
+                turn,
+                provider_failure,
+                candidates.as_deref().unwrap_or_default().to_vec(),
+            ),
             Some(failure.as_bytes()),
         )?;
+        candidates?;
         Ok(())
+    }
+
+    fn agents_that_can_take_the_step(
+        &self,
+        task: &TaskAddress,
+    ) -> Result<Vec<String>, DaemonError> {
+        let run = self.run(task)?;
+        let Some(opening) = run.state.session_opening() else {
+            return Ok(Vec::new());
+        };
+        let project_settings = self.project_settings(&task.project)?;
+        let Ok(candidates) = AgentRouter::new(project_settings.roles())
+            .candidates(&opening.role, &casting_of(&opening, run))
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(candidates
+            .into_iter()
+            .filter(|candidate| matches!(candidate, AgentDescription::Acp(_)))
+            .map(|candidate| candidate.name().to_owned())
+            .collect())
     }
 
     fn record_lost_engagement(
@@ -940,11 +970,23 @@ impl Daemon {
     }
 }
 
-fn interruption_of_turn(turn: u64, provider_failure: Option<ProviderFailure>) -> TaskCommand {
+fn casting_of(opening: &SessionOpening, run: &TaskRun) -> Casting {
+    Casting {
+        agent_of_the_step: opening.agent_of_the_step.clone(),
+        refused_agents: opening.refused_agents.clone(),
+        agents_of_roles: run.history.agents_of_roles().clone(),
+    }
+}
+
+fn interruption_of_turn(
+    turn: u64,
+    provider_failure: Option<ProviderFailure>,
+    candidates: Vec<String>,
+) -> TaskCommand {
     TaskCommand::RecordTurnInterrupted {
         turn,
         provider_failure,
-        candidates: Vec::new(),
+        candidates,
     }
 }
 

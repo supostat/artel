@@ -1,0 +1,13 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn]]
+expect = ["Document the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The feature is documented." } }

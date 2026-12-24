@@ -24,7 +24,7 @@ use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
     Effect, FailedGateCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
-    RemarkPlace, Rework, TaskCommand, TaskCommandRefusal, TurnPrompt,
+    RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
@@ -130,6 +130,10 @@ impl TaskState {
             consequences.push(consequence);
         }
         consequences
+    }
+
+    pub fn session_opening(&self) -> Option<SessionOpening> {
+        self.visit().map(|visit| self.session_opening_of(visit))
     }
 
     pub fn pending_effects(&self) -> Vec<Effect> {
@@ -555,6 +559,15 @@ impl TaskState {
                     .is_a_stand_in_on_this_step(occurrence.agent.as_deref()),
                 awaits_a_new_choice_of_the_agent: false,
             });
+            self.release_the_step_from_an_agent_other_than(occurrence.agent.as_deref());
+        }
+    }
+
+    fn release_the_step_from_an_agent_other_than(&mut self, engaged_agent: Option<&str>) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit
+                .agent_of_the_step
+                .take_if(|step_agent| engaged_agent != Some(step_agent.name.as_str()));
         }
     }
 
@@ -1998,6 +2011,17 @@ impl TaskState {
         }
     }
 
+    fn session_opening_of(&self, visit: &StepVisit) -> SessionOpening {
+        SessionOpening {
+            role: self.steps[visit.step].role.clone(),
+            agent_of_the_step: visit
+                .agent_of_the_step
+                .as_ref()
+                .map(|step_agent| step_agent.name.clone()),
+            refused_agents: refused_agents_of(visit).to_vec(),
+        }
+    }
+
     fn effects_of_visit(&self, visit: &StepVisit) -> Vec<Effect> {
         let step = &self.steps[visit.step];
         match &visit.phase {
@@ -2008,14 +2032,7 @@ impl TaskState {
                     turn: self.last_turn + 1,
                     prompt,
                 }],
-                Some(_) => vec![Effect::OpenSession {
-                    role: step.role.clone(),
-                    agent_of_the_step: visit
-                        .agent_of_the_step
-                        .as_ref()
-                        .map(|step_agent| step_agent.name.clone()),
-                    refused_agents: refused_agents_of(visit).to_vec(),
-                }],
+                Some(_) => vec![Effect::OpenSession(self.session_opening_of(visit))],
                 None => match visit.phase {
                     StepPhase::Standing {
                         cause: Standstill::ProviderPause { until },

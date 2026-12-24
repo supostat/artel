@@ -1,7 +1,9 @@
 mod task_in_journal;
 
 use artel_core::attention::{AgentQuestion, AttentionMatter, DecisionOption};
-use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal};
+use artel_core::task::{
+    Effect, HarnessNote, ReadySignal, SessionOpening, TaskCommand, TaskCommandRefusal,
+};
 use artel_proto::{
     AttentionReason, Event, EventKind, MessageDelivery, ProviderFailure, StepMode, TaskOutcome,
 };
@@ -53,7 +55,7 @@ fn task_on(template: &str) -> TaskInJournal {
 }
 
 fn start_a_turn_of(task: &mut TaskInJournal, agent: &str) -> u64 {
-    if matches!(task.effects()[..], [Effect::OpenSession { .. }]) {
+    if matches!(task.effects()[..], [Effect::OpenSession(_)]) {
         task.open_session_for("implement", agent);
     }
     task.start_the_due_turn()
@@ -293,11 +295,11 @@ fn next_candidate_takes_a_step_that_nobody_worked_on_and_a_pause_follows_the_las
     assert_eq!(seconds_of_the_pause(&refusal_of_the_first[0]), None);
     assert_eq!(
         effects_after_the_first,
-        [Effect::OpenSession {
+        [Effect::OpenSession(SessionOpening {
             role: "implement".to_owned(),
             agent_of_the_step: None,
             refused_agents: vec!["claude".to_owned()],
-        }]
+        })]
     );
     assert_eq!(next_agent_of(&refusal_of_the_last[0]), None);
     assert_eq!(seconds_of_the_pause(&refusal_of_the_last[0]), Some(30));
@@ -371,6 +373,23 @@ fn agent_of_the_step_that_cannot_be_engaged_again_is_shown_to_the_human() {
         reasons_of_open_items(&task),
         [AttentionReason::NoAgentEngaged]
     );
+}
+
+#[test]
+fn step_whose_agent_was_replaced_by_the_human_is_free_for_the_next_candidate() {
+    let mut task = task_on(IMPLEMENT_WITH_A_GATE);
+    let turn = start_a_turn_of(&mut task, "claude");
+    task.call_a_tool(turn);
+    task.interrupt_turn(turn, CONNECTION_LOST);
+    let turn_of_another_agent = start_a_turn_of(&mut task, "codex");
+
+    let events = task.refuse_the_turn(
+        turn_of_another_agent,
+        ProviderFailure::ProviderUnavailable,
+        &["codex", "gemini"],
+    );
+
+    assert_eq!(next_agent_of(&events[0]), Some("gemini"));
 }
 
 #[test]
@@ -559,7 +578,7 @@ fn stop_signal_and_timeout_win_over_the_failure_of_the_provider() {
         assert_eq!(seconds_of_the_pause(&events[0]), None);
         assert!(!matches!(
             task.effects()[..],
-            [Effect::WaitForTheProvider { .. } | Effect::OpenSession { .. }]
+            [Effect::WaitForTheProvider { .. } | Effect::OpenSession(_)]
         ));
     }
 }

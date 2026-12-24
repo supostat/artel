@@ -52,7 +52,7 @@ fn fail_the_due_turn(task: &mut TaskInJournal) {
 }
 
 fn text_of_the_due_turn(task: &mut TaskInJournal) -> String {
-    if matches!(task.only_effect(), Effect::OpenSession { .. }) {
+    if matches!(task.only_effect(), Effect::OpenSession(_)) {
         task.open_session_for("implement", "claude");
     }
     task.render(&task.due_prompt())

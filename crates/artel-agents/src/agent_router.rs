@@ -28,15 +28,22 @@ impl<'settings> AgentRouter<'settings> {
             .not_same_as()
             .and_then(|other_role| casting.agents_of_roles.get(other_role))
             .map(String::as_str);
+        let agent_of_the_step = casting.agent_of_the_step.as_deref().filter(|agent| {
+            declared_role
+                .candidates()
+                .iter()
+                .any(|candidate| candidate.name() == *agent)
+        });
         Ok(declared_role
             .candidates()
             .iter()
             .filter(|candidate| Some(candidate.name()) != agent_of_the_other_role)
-            .filter(|candidate| {
-                casting
-                    .agent_of_the_step
-                    .as_deref()
-                    .is_none_or(|agent_of_the_step| candidate.name() == agent_of_the_step)
+            .filter(|candidate| match agent_of_the_step {
+                Some(agent_of_the_step) => candidate.name() == agent_of_the_step,
+                None => !casting
+                    .refused_agents
+                    .iter()
+                    .any(|refused_agent| refused_agent == candidate.name()),
             })
             .collect())
     }

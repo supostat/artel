@@ -1,0 +1,16 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read README.md", kind = "read" }
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
