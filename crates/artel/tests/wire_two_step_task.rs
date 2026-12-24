@@ -24,6 +24,7 @@ approve = true
 id = "implement"
 instruction = "Implement the plan."
 gate = ["test -f PLAN.md", "sh check.sh"]
+base_gate = false
 "#;
 
 const CHECK_SCRIPT: &str = r#"if grep -q subscriber feature.txt; then

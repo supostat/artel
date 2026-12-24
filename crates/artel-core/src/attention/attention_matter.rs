@@ -2,6 +2,7 @@ use artel_proto::{AttentionReason, BodyReference};
 use jiff::Timestamp;
 
 use super::{DecisionPoint, PermissionRequest};
+use crate::task::FailedCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttentionMatter {
@@ -13,6 +14,10 @@ pub enum AttentionMatter {
     },
     ReturnCeiling(DecisionPoint),
     GateProtection(DecisionPoint),
+    BaseGateRed {
+        decision_point: DecisionPoint,
+        red_commands: Vec<FailedCommand>,
+    },
     PermissionRequest(PermissionRequest),
     Blocked {
         reason: String,
@@ -52,6 +57,7 @@ impl AttentionMatter {
             Self::AttemptCeiling { .. } => AttentionReason::AttemptCeiling,
             Self::ReturnCeiling(_) => AttentionReason::ReturnCeiling,
             Self::GateProtection(_) => AttentionReason::GateProtection,
+            Self::BaseGateRed { .. } => AttentionReason::BaseGateRed,
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
             Self::CopySetupFailed { .. } => AttentionReason::CopySetupFailed,
@@ -70,7 +76,8 @@ impl AttentionMatter {
             | Self::AgentQuestion(decision_point)
             | Self::AttemptCeiling { decision_point, .. }
             | Self::ReturnCeiling(decision_point)
-            | Self::GateProtection(decision_point) => Some(decision_point),
+            | Self::GateProtection(decision_point)
+            | Self::BaseGateRed { decision_point, .. } => Some(decision_point),
             Self::PermissionRequest(_)
             | Self::Blocked { .. }
             | Self::CopySetupFailed { .. }

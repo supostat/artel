@@ -228,6 +228,25 @@ fn feature_template_of_four_steps_parses() {
 }
 
 #[test]
+fn step_is_in_the_base_gate_unless_the_template_takes_it_out() {
+    for (step_fields, commands_of_the_base_gate) in [
+        ("gate = [\"cargo test\"]", vec!["cargo test".to_owned()]),
+        (
+            "gate = [\"cargo test\"]\nbase_gate = true",
+            vec!["cargo test".to_owned()],
+        ),
+        ("gate = [\"cargo test\"]\nbase_gate = false", Vec::new()),
+    ] {
+        let templates_on_disk = TemplatesOnDisk::new();
+        templates_on_disk.write_shared("feature.toml", &feature_with_step_fields(step_fields));
+
+        let feature = templates_on_disk.find("feature").unwrap();
+
+        assert_eq!(feature.base_gate(), commands_of_the_base_gate);
+    }
+}
+
+#[test]
 fn template_of_the_project_is_found_before_the_shared_one() {
     let templates_on_disk = TemplatesOnDisk::with_shared_feature(FEATURE_OF_TWO_STEPS);
     templates_on_disk.write_for_project(
@@ -490,6 +509,9 @@ fn value_outside_the_allowed_ones_is_refused_by_field_name() {
         ("max_attempts = 0", "step[2].max_attempts"),
         ("max_returns = -1", "step[2].max_returns"),
         ("gate = \"cargo test\"", "step[2].gate"),
+        ("base_gate = \"false\"", "step[2].base_gate"),
+        ("base_gate = 0", "step[2].base_gate"),
+        ("base_gate = [\"cargo test\"]", "step[2].base_gate"),
     ] {
         let refusal = feature_refusal(&feature_with_step_fields(step_fields));
 

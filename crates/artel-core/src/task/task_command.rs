@@ -62,6 +62,15 @@ pub enum TaskCommand {
         attempt: u64,
         passed: bool,
     },
+    RecordBaseGateCommand {
+        command: String,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        duration_milliseconds: u64,
+    },
+    RecordBaseGateFinished {
+        passed: bool,
+    },
     RecordQuickCheckCommand {
         turn: u64,
         command: String,

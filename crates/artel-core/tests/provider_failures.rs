@@ -19,6 +19,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 "#;
 
 const TWO_STEPS_OF_ONE_ROLE: &str = r#"

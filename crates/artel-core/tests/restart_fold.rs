@@ -20,6 +20,7 @@ approve = true
 id = "implement"
 instruction = "Реализуй утверждённый план."
 gate = ["cargo test"]
+base_gate = false
 max_attempts = 1
 "#;
 
@@ -30,6 +31,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 "#;
 
 const DIALOG_PLAN: &str = r#"

@@ -172,6 +172,7 @@ impl Daemon {
             None => Ok(()),
             Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
             Some(Effect::PrepareCopy) => self.prepare_copy(task),
+            Some(Effect::RunBaseGate { commands }) => self.run_base_gate(task, commands),
             Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),

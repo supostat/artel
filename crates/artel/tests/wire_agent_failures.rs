@@ -14,6 +14,7 @@ const STEP_WITH_A_GATE: &str = r#"
 id = "implement"
 instruction = "Implement the feature."
 gate = ["sh check.sh"]
+base_gate = false
 "#;
 
 const STEP_WITHOUT_A_GATE: &str = r#"

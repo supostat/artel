@@ -97,9 +97,15 @@ impl CommandListThread {
             });
             match self.purpose {
                 CommandPurpose::Gate { .. } if !is_green => break,
-                CommandPurpose::QuickCheck { .. } if self.stop.is_requested() => return,
+                CommandPurpose::BaseGate | CommandPurpose::QuickCheck { .. }
+                    if self.stop.is_requested() =>
+                {
+                    return;
+                }
                 CommandPurpose::QuickCheck { .. } if timed_out => break,
-                CommandPurpose::Gate { .. } | CommandPurpose::QuickCheck { .. } => {}
+                CommandPurpose::BaseGate
+                | CommandPurpose::Gate { .. }
+                | CommandPurpose::QuickCheck { .. } => {}
             }
         }
         self.report(WorkNews::CommandListFinished {

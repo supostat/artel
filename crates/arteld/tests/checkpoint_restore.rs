@@ -15,6 +15,7 @@ const STEP_WITH_A_RED_GATE: &str = r#"
 id = "implement"
 instruction = "Write the notes."
 gate = ["test -f done.txt"]
+base_gate = false
 "#;
 
 const STEP_WITHOUT_A_GATE: &str = r#"

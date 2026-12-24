@@ -17,6 +17,7 @@ const STEP_WITH_A_GATE: &str = r#"
 id = "implement"
 instruction = "Make the check pass."
 gate = ["test -f fixed.txt"]
+base_gate = false
 "#;
 
 const CHECK_SCRIPT: &str = r#"for part in 1 2 3 4 5; do echo "checked part $part"; done

@@ -24,6 +24,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 max_attempts = 1
 
 [[step]]
@@ -121,9 +122,10 @@ fn step_approval_asks_to_approve_or_reject_the_step() {
 
 #[test]
 fn approval_of_a_step_with_a_gate_names_the_green_gate() {
-    let mut task = TaskInJournal::created_from(
-        &PLAN_WITH_APPROVAL.replace("approve = true", "approve = true\ngate = [\"cargo test\"]"),
-    );
+    let mut task = TaskInJournal::created_from(&PLAN_WITH_APPROVAL.replace(
+        "approve = true",
+        "approve = true\ngate = [\"cargo test\"]\nbase_gate = false",
+    ));
     task.prepare_the_copy();
     task.open_session_for("implement", "claude");
     task.run_a_turn_with_the_ready_signal_of_the_agent();

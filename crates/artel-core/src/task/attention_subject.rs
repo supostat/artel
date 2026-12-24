@@ -14,6 +14,7 @@ pub(super) enum AttentionSubject {
     SignInRequired,
     ProviderUnavailable,
     GateProtection,
+    BaseGateRed,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -33,6 +34,7 @@ impl AttentionSubject {
             Self::SignInRequired => AttentionReason::SignInRequired,
             Self::ProviderUnavailable => AttentionReason::ProviderUnavailable,
             Self::GateProtection => AttentionReason::GateProtection,
+            Self::BaseGateRed => AttentionReason::BaseGateRed,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

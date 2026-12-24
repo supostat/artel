@@ -14,6 +14,7 @@ const IMPLEMENT_WITH_A_CHECK_THEN_REVIEW: &str = r#"
 id = "implement"
 instruction = "Implement the feature."
 gate = ["test -f feature.txt"]
+base_gate = false
 
 [[step]]
 id = "review"
@@ -26,6 +27,7 @@ const ONE_STEP_WITH_A_CHECK: &str = r#"
 id = "implement"
 instruction = "Implement the feature."
 gate = ["test -f feature.txt"]
+base_gate = false
 "#;
 
 const BUILDER: &str = "builder";

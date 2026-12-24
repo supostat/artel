@@ -14,6 +14,7 @@ const TWO_STEPS_WITH_A_GATE_ON_THE_FIRST: &str = r#"
 id = "implement"
 instruction = "Implement the feature."
 gate = ["grep -q cursor feature.txt"]
+base_gate = false
 
 [[step]]
 id = "document"

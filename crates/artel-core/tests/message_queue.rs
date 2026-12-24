@@ -31,6 +31,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 max_attempts = 1
 "#;
 

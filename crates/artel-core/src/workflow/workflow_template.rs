@@ -87,6 +87,18 @@ impl WorkflowTemplate {
     pub fn steps(&self) -> &[Step] {
         &self.steps
     }
+
+    pub fn base_gate(&self) -> Vec<String> {
+        let mut commands: Vec<String> = Vec::new();
+        for step in self.steps.iter().filter(|step| step.is_in_the_base_gate()) {
+            for command in step.gate() {
+                if !commands.contains(command) {
+                    commands.push(command.clone());
+                }
+            }
+        }
+        commands
+    }
 }
 
 fn is_single_file_name(name: &str) -> bool {

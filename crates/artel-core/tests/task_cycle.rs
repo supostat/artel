@@ -22,6 +22,7 @@ approve = true
 id = "implement"
 instruction = "Реализуй утверждённый план."
 gate = ["cargo build", "cargo test"]
+base_gate = false
 "#;
 
 const STEP_WITHOUT_CONDITIONS: &str = r#"

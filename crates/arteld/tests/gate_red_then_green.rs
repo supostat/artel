@@ -13,6 +13,7 @@ const STEP_WITH_A_CHECK: &str = r#"
 id = "implement"
 instruction = "Make the check pass."
 gate = ["sh check.sh"]
+base_gate = false
 "#;
 
 const CHECK_SCRIPT: &str = r#"for part in 1 2 3 4 5; do echo "checked part $part"; done
@@ -137,6 +138,7 @@ async fn gate_stops_at_its_first_failed_command() {
 id = "implement"
 instruction = "Make the gate pass."
 gate = ["echo first", "echo second; exit 3", "echo third"]
+base_gate = false
 "#,
     );
     let mut client = client_with_the_project(&stage).await;
@@ -186,6 +188,7 @@ async fn stopped_gate_loses_all_its_processes_and_the_step_stays_current() {
 id = "implement"
 instruction = "Make the gate pass."
 gate = ["bash -c 'set -m; sleep 300 & echo $! > {}; wait'"]
+base_gate = false
 "#,
             pid_file_of_the_child.display()
         ),

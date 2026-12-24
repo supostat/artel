@@ -16,6 +16,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["make test"]
+base_gate = false
 max_attempts = 2
 "#;
 
@@ -27,6 +28,7 @@ id = "implement"
 instruction = "Реализуй."
 mode = "dialog"
 gate = ["make test"]
+base_gate = false
 "#;
 
 const IMPLEMENT_THEN_DESCRIBE: &str = r#"

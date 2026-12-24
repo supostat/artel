@@ -23,6 +23,7 @@ id = "implement"
 instruction = "Реализуй."
 mode = "dialog"
 gate = ["cargo test"]
+base_gate = false
 "#;
 
 const IMPLEMENT_WITH_TWO_ATTEMPTS: &str = r#"
@@ -32,6 +33,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 max_attempts = 2
 "#;
 

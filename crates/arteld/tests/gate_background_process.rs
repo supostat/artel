@@ -31,7 +31,7 @@ async fn gate_ends_while_its_background_process_lives_and_the_next_command_sees_
     stage.write_workflow(
         "feature",
         &format!(
-            "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{START_THE_SERVER:?}, {ASK_THE_SERVER:?}]\n"
+            "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{START_THE_SERVER:?}, {ASK_THE_SERVER:?}]\nbase_gate = false\n"
         ),
     );
     let mut client = client_with_the_project(&stage).await;

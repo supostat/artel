@@ -1,6 +1,7 @@
 mod activity;
 mod asked_question;
 mod attention_subject;
+mod base_gate;
 mod copy_state;
 mod effect;
 mod failed_command;

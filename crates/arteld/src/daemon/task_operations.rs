@@ -314,6 +314,24 @@ impl Daemon {
                     listed.output = Some(last_lines(&output, output_tail_lines));
                 }
             }
+            AttentionMatter::BaseGateRed {
+                decision_point,
+                red_commands,
+            } => {
+                show_decision_point(&mut listed, decision_point);
+                let output_tail_lines = self.project_settings(&task.project)?.gate_output_tail();
+                let mut outputs = Vec::new();
+                for red_command in red_commands {
+                    let failure = red_command.failure();
+                    outputs.push(match self.text_of_body(task, red_command.output)? {
+                        Some(output) => {
+                            format!("{failure}\n{}", last_lines(&output, output_tail_lines))
+                        }
+                        None => failure,
+                    });
+                }
+                listed.output = Some(outputs.join("\n"));
+            }
             AttentionMatter::PermissionRequest(permission_request) => {
                 listed.question = permission_request.description;
                 listed.options = permission_request

@@ -5,6 +5,9 @@ use super::{SessionOpening, TurnPrompt};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     PrepareCopy,
+    RunBaseGate {
+        commands: Vec<String>,
+    },
     OpenSession(SessionOpening),
     StartTurn {
         step: String,

@@ -18,6 +18,7 @@ pub struct Step {
     mode: StepMode,
     role: String,
     gate: Vec<String>,
+    is_in_the_base_gate: bool,
     quick: Option<Vec<String>>,
     approval: Option<Approval>,
     on_fail: Option<String>,
@@ -58,6 +59,14 @@ impl Step {
             .unwrap_or_else(|| DEFAULT_ROLE.to_owned());
         refuse_role_without_acp_candidates(&role, section.location_of("role"), roles)?;
         let gate = section.take_texts("gate")?.unwrap_or_default();
+        let is_in_the_base_gate = match section
+            .take("base_gate")
+            .map(|declared| declared.into_value())
+        {
+            None => true,
+            Some(Value::Boolean(is_in_the_base_gate)) => is_in_the_base_gate,
+            Some(_) => return Err(section.invalid("base_gate", "true or false")),
+        };
         let quick = section.take_texts("quick")?;
         let approval = match section.take("approve").map(|approve| approve.into_value()) {
             None => None,
@@ -93,6 +102,7 @@ impl Step {
             mode,
             role,
             gate,
+            is_in_the_base_gate,
             quick,
             approval,
             on_fail,
@@ -120,6 +130,10 @@ impl Step {
 
     pub fn gate(&self) -> &[String] {
         &self.gate
+    }
+
+    pub fn is_in_the_base_gate(&self) -> bool {
+        self.is_in_the_base_gate
     }
 
     pub fn quick(&self) -> Option<&[String]> {

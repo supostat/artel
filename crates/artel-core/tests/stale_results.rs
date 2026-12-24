@@ -13,6 +13,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 "#;
 
 fn task_before_its_first_turn() -> TaskInJournal {

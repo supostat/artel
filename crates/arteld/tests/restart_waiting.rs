@@ -18,6 +18,7 @@ approve = true
 id = "implement"
 instruction = "Implement the plan."
 gate = ["test -f PLAN.md", "test -f feature.txt"]
+base_gate = false
 "#;
 
 const ONE_STEP: &str = r#"

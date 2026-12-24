@@ -74,6 +74,9 @@ impl TaskRun {
                 Some(Work::SavingCheckpoint { turn, .. }),
                 Some(Effect::StartTurn { turn: due, .. }),
             ) => turn == due,
+            (Some(Work::RunningCommands(command_list)), Some(Effect::RunBaseGate { .. })) => {
+                command_list.purpose() == CommandPurpose::BaseGate
+            }
             (Some(Work::RunningCommands(command_list)), Some(Effect::RunGate { attempt, .. })) => {
                 command_list.purpose() == CommandPurpose::Gate { attempt: *attempt }
             }

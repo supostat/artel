@@ -13,6 +13,7 @@ const STEP_WITH_A_QUICK_CHECK: &str = r#"
 id = "implement"
 instruction = "Make the check pass."
 gate = ["true"]
+base_gate = false
 "#;
 
 const STEP_WITH_A_CHECK_THAT_WAITS: &str = r#"
@@ -20,6 +21,7 @@ const STEP_WITH_A_CHECK_THAT_WAITS: &str = r#"
 id = "implement"
 instruction = "Make the check pass."
 gate = ["test -f released.txt || sleep 300"]
+base_gate = false
 "#;
 
 #[tokio::test]

@@ -2,6 +2,7 @@ use artel_proto::TaskStep;
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
+use crate::task::FailedCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionPoint {
@@ -39,6 +40,27 @@ impl DecisionPoint {
             ],
             recommended: None,
             rationale: Some(rationale.to_owned()),
+        }
+    }
+
+    pub(crate) fn base_gate_red(red_commands: &[FailedCommand]) -> Self {
+        let failures: Vec<String> = red_commands.iter().map(FailedCommand::failure).collect();
+        Self {
+            question: format!(
+                "The gate is red before the work starts: {}. \
+                 Start the work anyway, run the gate again or abandon the task?",
+                failures.join("; ")
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::CONTINUE, "Start the work with the red gate"),
+                DecisionOption::new(DecisionOption::RETRY, "Run the gate again"),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "No agent has touched the working copy yet, so the cause is not its work."
+                    .to_owned(),
+            ),
         }
     }
 

@@ -9,7 +9,7 @@ pub struct FailedCommand {
 }
 
 impl FailedCommand {
-    pub(crate) fn failure(&self) -> String {
+    pub fn failure(&self) -> String {
         if self.timed_out {
             return format!(
                 "`{}` was stopped because it ran longer than its time limit",

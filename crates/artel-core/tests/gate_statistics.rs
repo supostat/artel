@@ -16,6 +16,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 max_attempts = 2
 
 [[step]]
@@ -23,6 +24,7 @@ id = "review"
 role = "review"
 instruction = "Проверь."
 gate = ["cargo clippy"]
+base_gate = false
 approve = "always"
 on_fail = "implement"
 "#;

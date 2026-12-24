@@ -29,6 +29,8 @@ pub enum EventKind {
         steps: Vec<TaskStep>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         protect: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        base_gate: Vec<String>,
     },
     StepEntered,
     StepPassed,

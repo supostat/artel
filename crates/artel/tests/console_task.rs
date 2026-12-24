@@ -21,6 +21,7 @@ approve = true
 id = "implement"
 instruction = "Implement the plan."
 gate = ["test -f PLAN.md", "test -f feature.txt"]
+base_gate = false
 "#;
 
 const IMPLEMENT_THEN_DESCRIBE: &str = r#"
@@ -46,6 +47,7 @@ const STEP_WITH_A_RED_GATE: &str = r#"
 id = "implement"
 instruction = "Write the notes."
 gate = ["test -f done.txt"]
+base_gate = false
 "#;
 
 const DIALOG_WITH_A_QUICK_CHECK: &str = r#"

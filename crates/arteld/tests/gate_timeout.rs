@@ -21,7 +21,7 @@ fn command_that_hangs_with_its_child(stage: &TaskStage) -> String {
 
 fn step_with_the_gate(command: &str, more_fields: &str) -> String {
     format!(
-        "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{command:?}]\n{more_fields}\n"
+        "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{command:?}]\nbase_gate = false\n{more_fields}\n"
     )
 }
 
@@ -137,6 +137,7 @@ async fn limit_counts_for_each_command_of_the_gate_apart() {
 id = "implement"
 instruction = "Make the gate pass."
 gate = ["sleep 2", "sleep 2", "sleep 2"]
+base_gate = false
 "#,
     );
     let mut client = client_with_the_project(&stage).await;

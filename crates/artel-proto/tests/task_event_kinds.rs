@@ -64,6 +64,7 @@ fn task_created_carries_its_steps_whole() {
             },
         ],
         protect: vec!["tests/**".to_owned()],
+        base_gate: vec!["make test".to_owned()],
     });
 
     assert_eq!(
@@ -97,6 +98,7 @@ fn task_created_carries_its_steps_whole() {
                 },
             ],
             "protect": ["tests/**"],
+            "base_gate": ["make test"],
         })
     );
 }
@@ -338,6 +340,12 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
                 check: CheckKind::Quick,
             },
             json!({ "type": "check_cancelled", "check": "quick" }),
+        ),
+        (
+            EventKind::CheckCancelled {
+                check: CheckKind::BaseGate,
+            },
+            json!({ "type": "check_cancelled", "check": "base_gate" }),
         ),
     ];
 

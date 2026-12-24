@@ -26,7 +26,7 @@ async fn gate_interrupted_by_the_restart_runs_again_as_the_same_attempt() {
     stage.write_workflow(
         "feature",
         &format!(
-            "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{command:?}]\n"
+            "[[step]]\nid = \"implement\"\ninstruction = \"Make the gate pass.\"\ngate = [{command:?}]\nbase_gate = false\n"
         ),
     );
     let mut client = client_with_the_project(&stage).await;

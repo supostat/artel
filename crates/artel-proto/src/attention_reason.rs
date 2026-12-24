@@ -17,4 +17,5 @@ pub enum AttentionReason {
     SignInRequired,
     ProviderUnavailable,
     GateProtection,
+    BaseGateRed,
 }

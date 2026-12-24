@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use super::activity::Activity;
 use super::asked_question::AskedQuestion;
 use super::attention_subject::AttentionSubject;
+use super::base_gate::BaseGate;
 use super::copy_state::CopyState;
 use super::failed_engagement::FailedEngagement;
 use super::message_queue::MessageQueue;
@@ -44,8 +45,10 @@ pub struct TaskState {
     title: String,
     steps: Vec<TaskStep>,
     protected_paths: Vec<String>,
+    base_gate_commands: Vec<String>,
     comparison_point: Option<String>,
     copy: CopyState,
+    base_gate: BaseGate,
     session: Option<Session>,
     last_turn: u64,
     activity: Activity,
@@ -80,11 +83,13 @@ impl TaskState {
             .map(|step| step.task_step(project_settings.quick_check()))
             .collect();
         let protected_paths = project_settings.protected_paths().to_vec();
+        let base_gate_commands = template.base_gate();
         let state = Self::new(
             number,
             title.to_owned(),
             steps.clone(),
             protected_paths.clone(),
+            base_gate_commands.clone(),
         );
         let created = state.occurrence(
             time,
@@ -93,6 +98,7 @@ impl TaskState {
                 workflow: template.name().to_owned(),
                 steps,
                 protect: protected_paths,
+                base_gate: base_gate_commands,
             },
         );
         let mut occurrences = vec![created];
@@ -162,7 +168,13 @@ impl TaskState {
             (Activity::Entering { .. } | Activity::OnStep(_), CopyState::Unprepared) => {
                 vec![Effect::PrepareCopy]
             }
-            (Activity::OnStep(visit), CopyState::Ready) => self.effects_of_visit(visit),
+            (Activity::OnStep(visit), CopyState::Ready) => match self.base_gate {
+                BaseGate::Due { .. } => vec![Effect::RunBaseGate {
+                    commands: self.base_gate_commands.clone(),
+                }],
+                BaseGate::Red { .. } => Vec::new(),
+                BaseGate::Settled => self.effects_of_visit(visit),
+            },
             _ => Vec::new(),
         }
     }
@@ -225,7 +237,13 @@ impl TaskState {
         }
     }
 
-    fn new(number: u64, title: String, steps: Vec<TaskStep>, protected_paths: Vec<String>) -> Self {
+    fn new(
+        number: u64,
+        title: String,
+        steps: Vec<TaskStep>,
+        protected_paths: Vec<String>,
+        base_gate_commands: Vec<String>,
+    ) -> Self {
         let activity = if steps.is_empty() {
             Activity::Closing {
                 outcome: TaskOutcome::Done,
@@ -243,6 +261,8 @@ impl TaskState {
             protected_paths,
             comparison_point: None,
             copy: CopyState::Unprepared,
+            base_gate: BaseGate::of(&base_gate_commands),
+            base_gate_commands,
             session: None,
             last_turn: 0,
             activity,
@@ -273,12 +293,14 @@ impl TaskState {
                 title,
                 steps,
                 protect,
+                base_gate,
                 ..
             } => Some(Self::new(
                 number,
                 title.clone(),
                 steps.clone(),
                 protect.clone(),
+                base_gate.clone(),
             )),
             _ => None,
         }
@@ -415,6 +437,27 @@ impl TaskState {
             EventKind::CheckCancelled {
                 check: CheckKind::Quick,
             } => self.cancel_quick_check(occurrence),
+            EventKind::CheckCommandFinished {
+                check: CheckKind::BaseGate,
+                command,
+                exit_code,
+                timed_out,
+            } if *exit_code != Some(0) => self.fail_base_gate_command(
+                FailedCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: *timed_out,
+                    output: body.cloned(),
+                },
+                occurrence,
+            ),
+            EventKind::CheckFinished {
+                check: CheckKind::BaseGate,
+                passed,
+            } => self.finish_base_gate(*passed, occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::BaseGate,
+            } => self.skip_base_gate(occurrence),
             EventKind::CheckpointSaved {
                 commit: Some(commit),
                 ..
@@ -482,6 +525,9 @@ impl TaskState {
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
         self.session = None;
+        if let BaseGate::Due { red_commands } = &mut self.base_gate {
+            red_commands.clear();
+        }
         match self.phase().cloned() {
             Some(StepPhase::TurnRunning { turn, course, .. }) => {
                 self.move_to(StepPhase::TurnOrphaned { turn, course });
@@ -629,6 +675,35 @@ impl TaskState {
             }
             (_, copy_as_it_was) => copy_as_it_was,
         };
+    }
+
+    fn fail_base_gate_command(&mut self, red_command: FailedCommand, occurrence: &Occurrence) {
+        if self.runs_the_base_gate_of(occurrence)
+            && let BaseGate::Due { red_commands } = &mut self.base_gate
+        {
+            red_commands.push(red_command);
+        }
+    }
+
+    fn finish_base_gate(&mut self, passed: bool, occurrence: &Occurrence) {
+        if !self.runs_the_base_gate_of(occurrence) {
+            return;
+        }
+        if let BaseGate::Due { red_commands } = &mut self.base_gate {
+            self.base_gate = if passed {
+                BaseGate::Settled
+            } else {
+                BaseGate::Red {
+                    red_commands: std::mem::take(red_commands),
+                }
+            };
+        }
+    }
+
+    fn skip_base_gate(&mut self, occurrence: &Occurrence) {
+        if self.runs_the_base_gate_of(occurrence) {
+            self.base_gate = BaseGate::Settled;
+        }
     }
 
     fn open_session(&mut self, id: &str, occurrence: &Occurrence) {
@@ -1308,6 +1383,12 @@ impl TaskState {
             (AttentionSubject::GateProtection, Some(DecisionOption::REJECT)) => {
                 self.send_the_protected_files_back();
             }
+            (AttentionSubject::BaseGateRed, Some(DecisionOption::CONTINUE)) => {
+                self.base_gate = BaseGate::Settled;
+            }
+            (AttentionSubject::BaseGateRed, Some(DecisionOption::RETRY)) => {
+                self.base_gate = BaseGate::NOT_RUN_YET;
+            }
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
             }
@@ -1338,7 +1419,8 @@ impl TaskState {
                 | AttentionSubject::TurnsKeepFailing
                 | AttentionSubject::SignInRequired
                 | AttentionSubject::ProviderUnavailable
-                | AttentionSubject::GateProtection,
+                | AttentionSubject::GateProtection
+                | AttentionSubject::BaseGateRed,
                 Some(DecisionOption::ABANDON),
             ) => {
                 self.agent_milliseconds = self.agent_milliseconds_until(resolved_at);
@@ -1553,6 +1635,9 @@ impl TaskState {
         if matches!(self.copy, CopyState::SetupFailed { .. }) {
             awaited.push(AttentionSubject::CopySetupFailed);
         }
+        if matches!(self.base_gate, BaseGate::Red { .. }) {
+            awaited.push(AttentionSubject::BaseGateRed);
+        }
         if self.failed_engagement().is_some() {
             awaited.push(AttentionSubject::NoAgentEngaged);
         }
@@ -1630,6 +1715,15 @@ impl TaskState {
                     self.current_step()?,
                     &step_check.protected_files,
                 ))
+            }
+            AttentionSubject::BaseGateRed => {
+                let BaseGate::Red { red_commands } = &self.base_gate else {
+                    return None;
+                };
+                AttentionMatter::BaseGateRed {
+                    decision_point: DecisionPoint::base_gate_red(red_commands),
+                    red_commands: red_commands.clone(),
+                }
             }
             AttentionSubject::AttemptCeiling => {
                 let visit = self.visit()?;
@@ -1997,6 +2091,30 @@ impl TaskState {
             TaskCommand::RecordGateFinished { attempt, passed } => {
                 self.occurrence_of_gate_attempt(time, attempt, EventKind::GateFinished { passed })
             }
+            TaskCommand::RecordBaseGateCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+            } => Occurrence {
+                duration_milliseconds: Some(duration_milliseconds),
+                ..self.occurrence_on_current_step(
+                    time,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::BaseGate,
+                        command,
+                        exit_code,
+                        timed_out,
+                    },
+                )
+            },
+            TaskCommand::RecordBaseGateFinished { passed } => self.occurrence_on_current_step(
+                time,
+                EventKind::CheckFinished {
+                    check: CheckKind::BaseGate,
+                    passed,
+                },
+            ),
             TaskCommand::RecordQuickCheckCommand {
                 turn,
                 command,
@@ -2098,6 +2216,12 @@ impl TaskState {
             TaskCommand::Stop => {
                 self.refuse_when_closed()?;
                 match self.visit() {
+                    _ if self.runs_the_base_gate() => self.occurrence_on_current_step(
+                        time,
+                        EventKind::CheckCancelled {
+                            check: CheckKind::BaseGate,
+                        },
+                    ),
                     Some(StepVisit {
                         phase: StepPhase::TurnRunning { turn, .. },
                         ..
@@ -2209,6 +2333,16 @@ impl TaskState {
             ) if option == DecisionOption::CONTINUE || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
+            (AttentionSubject::BaseGateRed, AttentionAnswer::Option(option))
+                if [
+                    DecisionOption::CONTINUE,
+                    DecisionOption::RETRY,
+                    DecisionOption::ABANDON,
+                ]
+                .contains(&option.as_str()) =>
+            {
+                resolved_by_choice(option)
+            }
             (AttentionSubject::GateProtection, AttentionAnswer::Option(option))
                 if option == DecisionOption::ACCEPT =>
             {
@@ -2262,6 +2396,7 @@ impl TaskState {
                 | AttentionSubject::SignInRequired
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
+                | AttentionSubject::BaseGateRed
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),
@@ -2416,6 +2551,7 @@ impl TaskState {
 
     fn turn_is_due(&self) -> bool {
         self.copy == CopyState::Ready
+            && self.base_gate == BaseGate::Settled
             && self
                 .visit()
                 .is_some_and(|visit| self.due_prompt(visit).is_some())
@@ -2545,6 +2681,16 @@ impl TaskState {
     fn runs_the_quick_check_of(&self, occurrence: &Occurrence) -> bool {
         self.is_written_on_the_current_step(occurrence)
             && self.runs_quick_check_after(occurrence.turn)
+    }
+
+    fn runs_the_base_gate(&self) -> bool {
+        self.is_open()
+            && self.copy == CopyState::Ready
+            && matches!(self.base_gate, BaseGate::Due { .. })
+    }
+
+    fn runs_the_base_gate_of(&self, occurrence: &Occurrence) -> bool {
+        self.is_written_on_the_current_step(occurrence) && self.runs_the_base_gate()
     }
 
     fn runs_the_step_check(&self) -> bool {

@@ -15,6 +15,7 @@ name = "feature"
 id = "implement"
 instruction = "Реализуй."
 gate = ["cargo test"]
+base_gate = false
 "#;
 
 const DIALOG_PLAN: &str = r#"
