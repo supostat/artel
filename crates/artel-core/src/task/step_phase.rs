@@ -1,12 +1,12 @@
 use jiff::Timestamp;
 
-use super::FailedCommand;
 use super::attention_subject::AttentionSubject;
 use super::quick_check::QuickCheck;
 use super::standstill::Standstill;
 use super::step_check::StepCheck;
 use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
+use super::{FailedCommand, UnreadyBranch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StepPhase {
@@ -23,6 +23,11 @@ pub(super) enum StepPhase {
         course: TurnCourse,
     },
     QuickCheckRunning(QuickCheck),
+    BranchCheckRunning,
+    AtBranchNotReady {
+        unready_branch: UnreadyBranch,
+        step_check: Option<StepCheck>,
+    },
     GateRunning {
         failed_command: Option<FailedCommand>,
     },
@@ -49,6 +54,7 @@ impl StepPhase {
 
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
+            Self::AtBranchNotReady { .. } => Some(AttentionSubject::BranchNotReady),
             Self::AtGateProtection(_) => Some(AttentionSubject::GateProtection),
             Self::AwaitingApproval(_) => Some(AttentionSubject::StepApproval),
             Self::AtAttemptCeiling { .. } => Some(AttentionSubject::AttemptCeiling),
@@ -79,6 +85,7 @@ impl StepPhase {
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }
             | Self::QuickCheckRunning(_)
+            | Self::BranchCheckRunning
             | Self::GateRunning { .. }
             | Self::CountingTests { .. }
             | Self::StepCheckRunning { .. }

@@ -1,5 +1,5 @@
 use artel_agents::SessionEvent;
-use artel_proto::TaskAddress;
+use artel_proto::{CheckedBranch, TaskAddress};
 use artel_worktree::ScriptOutcome;
 use jiff::Timestamp;
 
@@ -42,6 +42,10 @@ pub enum WorkNews {
         command_list: u64,
         purpose: CommandPurpose,
         passed: bool,
+    },
+    BranchChecked {
+        after_event: u64,
+        checked_branch: Result<CheckedBranch, String>,
     },
     StepChecked {
         after_event: u64,

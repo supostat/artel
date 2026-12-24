@@ -1,7 +1,10 @@
 use artel_proto::BodyReference;
 
 use super::words_of_the_human::words_of_the_human;
-use super::{FailedCommand, QuestionAnswer, Remark, Rework, TestCountProblem, last_lines};
+use super::{
+    FailedCommand, MisplacedCopy, QuestionAnswer, Remark, Rework, TestCountProblem, UnreadyBranch,
+    last_lines,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessNote {
@@ -15,6 +18,9 @@ pub enum HarnessNote {
     GateFailure {
         attempt: u64,
         failed_command: Option<FailedCommand>,
+    },
+    BranchNotReady {
+        unready_branch: UnreadyBranch,
     },
     ProtectedFilesRejected {
         files: Vec<String>,
@@ -68,6 +74,7 @@ impl HarnessNote {
                     output_tail_lines,
                 )
             }
+            Self::BranchNotReady { unready_branch } => branch_not_ready_text(unready_branch),
             Self::ProtectedFilesRejected { files } => protected_files_text(files),
             Self::TestCountRejected { problem } => {
                 test_count_text(problem, read_body, output_tail_lines)?
@@ -142,6 +149,39 @@ fn gate_failure_text(
         text.push_str(&end_of_the_output(output, output_tail_lines));
     }
     text.push_str("\n\nFix the cause and signal again that the step is ready.");
+    text
+}
+
+fn branch_not_ready_text(unready_branch: &UnreadyBranch) -> String {
+    let branch_of_the_task = &unready_branch.branch_of_the_task;
+    let mut text = format!(
+        "The task ends when all its work is committed on branch `{branch_of_the_task}`. \
+         This is not so yet."
+    );
+    if let Some(operation) = &unready_branch.unfinished_operation {
+        text.push_str(&format!(
+            "\n\n`git {operation}` is not finished in the working copy. Finish it or abort it."
+        ));
+    }
+    match &unready_branch.misplaced_copy {
+        Some(MisplacedCopy::OnAnotherBranch(branch)) => text.push_str(&format!(
+            "\n\nThe working copy is on branch `{branch}`. \
+             Bring the work to `{branch_of_the_task}` and stay on it."
+        )),
+        Some(MisplacedCopy::OnNoBranch) => text.push_str(&format!(
+            "\n\nThe working copy is on no branch. \
+             Bring the work to `{branch_of_the_task}` and stay on it."
+        )),
+        None => {}
+    }
+    if !unready_branch.uncommitted.is_empty() {
+        text.push_str(&format!(
+            "\n\nThese files are not committed:\n- {}\n\n\
+             Commit what belongs to the task and remove what does not.",
+            unready_branch.uncommitted.join("\n- ")
+        ));
+    }
+    text.push_str("\n\nAfter that signal again that the step is ready.");
     text
 }
 

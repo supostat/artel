@@ -1,4 +1,6 @@
-use artel_proto::{ListedTask, Restoration, ShownStep, ShownTask, TaskOutcome};
+use artel_proto::{
+    CheckedBranch, ListedTask, Restoration, ShownBranch, ShownStep, ShownTask, TaskOutcome,
+};
 
 use crate::wire_name::wire_name;
 
@@ -30,6 +32,9 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
             copy.directory, copy.branch, copy.base
         ));
     }
+    if let Some(branch) = &task.branch {
+        lines.extend(branch_lines(branch));
+    }
     if let Some(reason) = &task.stalled {
         lines.push(format!("stands still\t{reason}"));
     }
@@ -37,6 +42,49 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
         lines.push(step_line(step)?);
     }
     Ok(lines)
+}
+
+fn branch_lines(branch: &ShownBranch) -> Vec<String> {
+    let Some(last_check) = &branch.last_check else {
+        return vec![format!("branch\t{}\tnot checked", branch.name)];
+    };
+    let mut branch_line = format!(
+        "branch\t{}\tcommits {}",
+        branch.name,
+        last_check.commits.len()
+    );
+    if let Some(place_of_the_copy) = place_of_a_misplaced_copy(&branch.name, last_check) {
+        branch_line.push_str(&format!("\t{place_of_the_copy}"));
+    }
+    if let Some(operation) = &last_check.unfinished_operation {
+        branch_line.push_str(&format!("\tgit {operation} not finished"));
+    }
+    let commits = last_check.commits.iter().map(|commit| {
+        format!(
+            "commit\t{}\t{}\t{}",
+            commit.commit, commit.author, commit.subject
+        )
+    });
+    let uncommitted = last_check
+        .uncommitted
+        .iter()
+        .map(|file| format!("uncommitted\t{file}"));
+    [branch_line]
+        .into_iter()
+        .chain(commits)
+        .chain(uncommitted)
+        .collect()
+}
+
+fn place_of_a_misplaced_copy(
+    branch_of_the_task: &str,
+    last_check: &CheckedBranch,
+) -> Option<String> {
+    match &last_check.current_branch {
+        Some(current_branch) if current_branch == branch_of_the_task => None,
+        Some(current_branch) => Some(format!("copy on branch {current_branch}")),
+        None => Some("copy on no branch".to_owned()),
+    }
 }
 
 pub fn restoration_line(restoration: &Restoration) -> String {

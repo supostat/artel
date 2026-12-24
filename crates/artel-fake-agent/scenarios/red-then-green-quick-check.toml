@@ -13,4 +13,7 @@ expect = ["The quick check after the previous turn failed", "checked part 5\nfix
 write_file = { path = "fixed.txt", content = "fixed\n" }
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Fix the check'"
+
+[[turn.action]]
 message = "Second try"

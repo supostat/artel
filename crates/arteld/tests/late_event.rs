@@ -16,13 +16,17 @@ gate = ["true"]
 base_gate = false
 "#;
 
-const STEP_WITH_A_CHECK_THAT_WAITS: &str = r#"
+fn step_with_the_gate(command: &str) -> String {
+    format!(
+        r#"
 [[step]]
 id = "implement"
 instruction = "Make the check pass."
-gate = ["test -f released.txt || sleep 300"]
+gate = [{command:?}]
 base_gate = false
-"#;
+"#
+    )
+}
 
 #[tokio::test]
 async fn update_of_a_cancelled_turn_is_written_with_the_number_of_that_turn_and_moves_nothing() {
@@ -98,7 +102,9 @@ async fn update_of_a_cancelled_turn_is_written_with_the_number_of_that_turn_and_
 #[tokio::test]
 async fn result_of_a_stopped_gate_is_written_with_its_attempt_and_moves_nothing() {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "three_turns");
-    stage.write_workflow("feature", STEP_WITH_A_CHECK_THAT_WAITS);
+    let release_of_the_gate = stage.root().join("released.txt");
+    let gate_that_waits = format!("test -f {} || sleep 300", release_of_the_gate.display());
+    stage.write_workflow("feature", &step_with_the_gate(&gate_that_waits));
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
     stage.events_with_attention(1, "no_ready_signal");
@@ -108,7 +114,7 @@ async fn result_of_a_stopped_gate_is_written_with_its_attempt_and_moves_nothing(
     soon(client.stop_task(&task)).await.unwrap();
     let events = stage.events_with(1, "gate_finished");
     let shown_after_the_late_result = soon(client.show_task(&task)).await.unwrap();
-    fs::write(stage.copy_directory().join("released.txt"), "released\n").unwrap();
+    fs::write(release_of_the_gate, "released\n").unwrap();
     soon(client.signal_ready(&task)).await.unwrap();
     let events_of_the_closed_task = stage.events_with(1, "task_closed");
 
@@ -137,7 +143,7 @@ async fn result_of_a_stopped_gate_is_written_with_its_attempt_and_moves_nothing(
         [
             (
                 &EventKind::GateCommandFinished {
-                    command: "test -f released.txt || sleep 300".to_owned(),
+                    command: gate_that_waits.clone(),
                     exit_code: None,
                     timed_out: false,
                 },

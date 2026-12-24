@@ -23,6 +23,9 @@ hold = true
 expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
 harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
 
 [[turn]]
@@ -33,6 +36,9 @@ expect = [
 
 [[turn.action]]
 write_file = { path = "feature.txt", content = "cursor of the subscriber\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the subscriber'"
 
 [[turn.action]]
 harness_tool = { tool = "step_done", arguments = { summary = "The cursor names its subscriber." } }

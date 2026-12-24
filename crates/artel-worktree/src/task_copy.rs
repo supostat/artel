@@ -1,14 +1,20 @@
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use tempfile::TempDir;
+
 use super::git::Git;
-use super::{Checkpoint, CommandOutput, CopyError, ScriptOutcome, ScriptWatch};
+use super::{
+    BranchCommit, BranchState, Checkpoint, CommandOutput, CopyError, ScriptOutcome, ScriptWatch,
+    UnfinishedOperation,
+};
 
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
+const LENGTH_OF_THE_STATUS_BEFORE_A_FILE: usize = 3;
 const OWN_PROCESS_GROUP: i32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,10 +46,39 @@ impl TaskCopy {
     }
 
     pub fn has_uncommitted_changes(&self) -> Result<bool, CopyError> {
-        let changes =
-            self.git()
-                .output_of(&["status", "--porcelain", "--untracked-files=normal"])?;
-        Ok(!changes.is_empty())
+        Ok(!self.uncommitted_files()?.is_empty())
+    }
+
+    pub fn uncommitted_files(&self) -> Result<Vec<String>, CopyError> {
+        let scratch_directory = scratch_directory()?;
+        let changes = self
+            .git_on_a_copy_of_the_index_in(&scratch_directory)?
+            .output_of(&[
+                "status",
+                "--porcelain",
+                "-z",
+                "--no-renames",
+                "--untracked-files=normal",
+            ])?;
+        Ok(changes
+            .split_terminator('\0')
+            .filter_map(|change| change.get(LENGTH_OF_THE_STATUS_BEFORE_A_FILE..))
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn branch_state(
+        &self,
+        branch_of_the_task: &str,
+        base: &str,
+    ) -> Result<BranchState, CopyError> {
+        let current_branch = self.git().output_of(&["branch", "--show-current"])?;
+        Ok(BranchState {
+            current_branch: Some(current_branch).filter(|branch| !branch.is_empty()),
+            unfinished_operation: UnfinishedOperation::found_in(&self.git())?,
+            uncommitted_files: self.uncommitted_files()?,
+            commits: self.commits_of_branch(branch_of_the_task, base)?,
+        })
     }
 
     pub fn run_script(
@@ -221,9 +256,36 @@ impl TaskCopy {
         Ok(())
     }
 
+    fn commits_of_branch(&self, branch: &str, base: &str) -> Result<Vec<BranchCommit>, CopyError> {
+        let branch_reference = reference_of_branch(branch);
+        if !self.reference_exists(&branch_reference)? {
+            return Ok(Vec::new());
+        }
+        let commits = self.git().output_of(&[
+            "log",
+            "--no-show-signature",
+            "--reverse",
+            BranchCommit::LOG_FORMAT,
+            &format!("{base}..{branch_reference}"),
+            "--",
+        ])?;
+        Ok(commits
+            .lines()
+            .filter_map(BranchCommit::from_log_line)
+            .collect())
+    }
+
     fn tree_of_the_files_as_they_are(&self) -> Result<String, CopyError> {
-        let scratch_directory =
-            tempfile::tempdir().map_err(CopyError::io(&std::env::temp_dir()))?;
+        let scratch_directory = scratch_directory()?;
+        let git_on_scratch_index = self.git_on_a_copy_of_the_index_in(&scratch_directory)?;
+        git_on_scratch_index.output_of(&["add", "--all"])?;
+        git_on_scratch_index.output_of(&["write-tree"])
+    }
+
+    fn git_on_a_copy_of_the_index_in(
+        &self,
+        scratch_directory: &TempDir,
+    ) -> Result<Git<'_>, CopyError> {
         let scratch_index = scratch_directory.path().join("index");
         let index_of_the_copy = PathBuf::from(self.git().output_of(&[
             "rev-parse",
@@ -231,11 +293,11 @@ impl TaskCopy {
             "--git-path",
             "index",
         ])?);
-        fs::copy(&index_of_the_copy, &scratch_index).map_err(CopyError::io(&index_of_the_copy))?;
+        copy_with_its_modification_time(&index_of_the_copy, &scratch_index)
+            .map_err(CopyError::io(&index_of_the_copy))?;
         let git_on_scratch_index = self.git().with_variable("GIT_INDEX_FILE", &scratch_index);
         self.reveal_files_hidden_from_git(&git_on_scratch_index)?;
-        git_on_scratch_index.output_of(&["add", "--all"])?;
-        git_on_scratch_index.output_of(&["write-tree"])
+        Ok(git_on_scratch_index)
     }
 
     fn reveal_files_hidden_from_git(
@@ -290,6 +352,18 @@ impl TaskCopy {
         watch.command_ended();
         Ok((exit_status?.code(), output.written_so_far()?))
     }
+}
+
+fn scratch_directory() -> Result<TempDir, CopyError> {
+    tempfile::tempdir().map_err(CopyError::io(&std::env::temp_dir()))
+}
+
+fn copy_with_its_modification_time(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::copy(source, destination)?;
+    File::options()
+        .write(true)
+        .open(destination)?
+        .set_modified(fs::metadata(source)?.modified()?)
 }
 
 fn reference_of_branch(branch: &str) -> String {

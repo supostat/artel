@@ -16,4 +16,7 @@ expect = ["Task: Add the cursor", "Implement the plan."]
 write_file = { path = "feature.txt", content = "cursor\n" }
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
 message = "Implemented the plan"

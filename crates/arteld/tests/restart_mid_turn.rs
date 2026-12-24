@@ -125,7 +125,7 @@ async fn agent_that_loads_sessions_continues_its_session_after_the_interrupted_t
         turns_of(events, "turn_started"),
         [Some(1), Some(2), Some(3)]
     );
-    assert_eq!(turns_of(events, "tool_call"), [Some(1), Some(2)]);
+    assert_eq!(turns_of(events, "tool_call"), [Some(1), Some(1), Some(2)]);
     assert_eq!(
         stage.prompt_of_turn(SCRIPTED_AGENT, 3),
         NOTE_ABOUT_THE_INTERRUPTION

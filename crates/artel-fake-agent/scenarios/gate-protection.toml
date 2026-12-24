@@ -44,4 +44,7 @@ expect = ["Tighten the tests."]
 write_file = { path = "tests/login.txt", content = "stricter\n" }
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Tighten the tests'"
+
+[[turn.action]]
 harness_tool = { tool = "step_done", arguments = { summary = "The test is stricter." } }

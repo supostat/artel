@@ -6,7 +6,7 @@ mod task_stage;
 
 use artel_proto::{CheckKind, Event, EventKind, TaskOutcome};
 use daemon_stage::git;
-use task_console::{arteld, printed_by};
+use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named};
 
 const THREE_STEPS: &str = r#"
@@ -213,6 +213,7 @@ fn task_passes_every_stop_of_the_gate_protection_and_is_done() {
              state\tdone\n\
              turns\t5\n\
              copy\t{}\tbranch task/1-add-the-cursor\tbase {}\n\
+             {}\
              step\timplement\tpassed\tauto\trole implement\t\
              gate passed on attempt 2: sh check.sh\n\
              step\tclean-up\tpassed\tauto\trole implement\t\
@@ -220,7 +221,8 @@ fn task_passes_every_stop_of_the_gate_protection_and_is_done() {
              step\ttighten\tpassed\tauto\trole implement\t\
              gate passed on attempt 1: sh check.sh\n",
             stage.copy_directory().display(),
-            git(&stage.repository(), &["rev-parse", "main"])
+            git(&stage.repository(), &["rev-parse", "main"]),
+            lines_of_the_branch_with_commits(&stage, &["Tighten the tests"])
         )
     );
     let lines_with_a_number: Vec<&str> = feed

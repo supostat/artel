@@ -1,8 +1,10 @@
+mod branch_check;
+
 use std::collections::BTreeMap;
 
 use artel_proto::{
     AttentionReason, BodyReference, CheckKind, CopyScript, Event, EventKind, Occurrence,
-    ProviderFailure, SignalSource, StepMode, TaskOutcome, TaskStep,
+    ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 
@@ -10,6 +12,7 @@ use super::activity::Activity;
 use super::asked_question::AskedQuestion;
 use super::attention_subject::AttentionSubject;
 use super::base_gate::BaseGate;
+use super::branch_returns::BranchReturns;
 use super::copy_state::CopyState;
 use super::failed_engagement::FailedEngagement;
 use super::message_queue::MessageQueue;
@@ -49,6 +52,9 @@ pub struct TaskState {
     protected_paths: Vec<String>,
     base_gate_commands: Vec<String>,
     test_count_command: Option<String>,
+    finish: Option<TaskFinish>,
+    branch: Option<String>,
+    accepted_files: Vec<String>,
     comparison_point: Option<String>,
     last_known_test_count: Option<u64>,
     copy: CopyState,
@@ -92,6 +98,7 @@ impl TaskState {
             .test_count_command()
             .filter(|_| template.has_a_gate())
             .map(str::to_owned);
+        let finish = Some(project_settings.finish());
         let state = Self::new(
             number,
             title.to_owned(),
@@ -99,6 +106,7 @@ impl TaskState {
             protected_paths.clone(),
             base_gate_commands.clone(),
             test_count_command.clone(),
+            finish,
         );
         let created = state.occurrence(
             time,
@@ -109,6 +117,7 @@ impl TaskState {
                 protect: protected_paths,
                 base_gate: base_gate_commands,
                 count: test_count_command,
+                finish,
             },
         );
         let mut occurrences = vec![created];
@@ -255,6 +264,7 @@ impl TaskState {
         protected_paths: Vec<String>,
         base_gate_commands: Vec<String>,
         test_count_command: Option<String>,
+        finish: Option<TaskFinish>,
     ) -> Self {
         let activity = if steps.is_empty() {
             Activity::Closing {
@@ -271,6 +281,9 @@ impl TaskState {
             title,
             steps,
             protected_paths,
+            finish,
+            branch: None,
+            accepted_files: Vec::new(),
             comparison_point: None,
             last_known_test_count: None,
             copy: CopyState::Unprepared,
@@ -309,6 +322,7 @@ impl TaskState {
                 protect,
                 base_gate,
                 count,
+                finish,
                 ..
             } => Some(Self::new(
                 number,
@@ -317,6 +331,7 @@ impl TaskState {
                 protect.clone(),
                 base_gate.clone(),
                 count.clone(),
+                *finish,
             )),
             _ => None,
         }
@@ -348,6 +363,7 @@ impl TaskState {
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
+            EventKind::CopyCreated { branch, .. } => self.branch = Some(branch.clone()),
             EventKind::CopyScriptFinished {
                 script,
                 exit_code,
@@ -505,10 +521,19 @@ impl TaskState {
                 commit: Some(commit),
                 ..
             } => self.set_the_first_comparison_point(commit),
+            EventKind::BranchChecked(checked_branch) => {
+                self.finish_branch_check(checked_branch, occurrence);
+            }
             EventKind::StepChecked {
                 commit,
                 protected_files,
-            } => self.finish_step_check(commit, protected_files, occurrence),
+                uncommitted,
+            } => self.finish_step_check(
+                commit,
+                protected_files,
+                uncommitted.as_deref().unwrap_or_default(),
+                occurrence,
+            ),
             EventKind::MessageQueued { delivery } => {
                 self.messages
                     .queue(sequence_number, *delivery, body.cloned());
@@ -540,7 +565,6 @@ impl TaskState {
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
-            | EventKind::CopyCreated { .. }
             | EventKind::CopyRemoved { .. }
             | EventKind::CheckpointSaved { .. }
             | EventKind::CheckpointRestored { .. }
@@ -612,6 +636,7 @@ impl TaskState {
             failed_engagement: None,
             agent_of_the_step: None,
             provider_outage: None,
+            branch_returns: BranchReturns::default(),
         }));
         if let Some(session) = &mut self.session {
             session.awaits_a_new_choice_of_the_agent = session.stands_in_for_a_refused_agent;
@@ -1252,6 +1277,7 @@ impl TaskState {
         &mut self,
         commit: &str,
         protected_files: &[String],
+        uncommitted: &[String],
         occurrence: &Occurrence,
     ) {
         if !self.is_written_on_the_current_step(occurrence) {
@@ -1263,11 +1289,12 @@ impl TaskState {
         if self.holds_unsent_messages() {
             self.set_the_end_of_the_step_aside();
         } else {
-            let phase = self.phase_after_step_check(StepCheck {
+            let step_check = StepCheck {
                 commit: Some(commit.to_owned()),
                 protected_files: protected_files.to_vec(),
                 test_count,
-            });
+            };
+            let phase = self.phase_after_the_files_are_checked_again(step_check, uncommitted);
             self.move_to(phase);
         }
     }
@@ -1494,6 +1521,12 @@ impl TaskState {
             (AttentionSubject::GateProtection, Some(DecisionOption::REJECT)) => {
                 self.send_the_findings_of_the_check_back();
             }
+            (AttentionSubject::BranchNotReady, Some(DecisionOption::ACCEPT)) => {
+                self.accept_the_branch_as_it_is();
+            }
+            (AttentionSubject::BranchNotReady, Some(DecisionOption::REJECT)) => {
+                self.reject_the_branch_as_it_is();
+            }
             (AttentionSubject::BaseGateRed, Some(DecisionOption::CONTINUE)) => {
                 self.base_gate = BaseGate::Settled;
             }
@@ -1534,7 +1567,8 @@ impl TaskState {
                 | AttentionSubject::SignInRequired
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
-                | AttentionSubject::BaseGateRed,
+                | AttentionSubject::BaseGateRed
+                | AttentionSubject::BranchNotReady,
                 Some(DecisionOption::ABANDON),
             ) => {
                 self.agent_milliseconds = self.agent_milliseconds_until(resolved_at);
@@ -1644,11 +1678,10 @@ impl TaskState {
         if self.holds_unsent_messages() {
             return self.standstill_until_the_messages_are_read();
         }
-        match self.current_step() {
-            Some(step) if !step.gate.is_empty() => StepPhase::GateRunning {
-                failed_command: None,
-            },
-            _ => self.phase_at_the_end_of_the_step(None),
+        if self.branch_the_step_has_to_leave_ready().is_some() {
+            StepPhase::BranchCheckRunning
+        } else {
+            self.phase_with_a_ready_branch()
         }
     }
 
@@ -1662,7 +1695,9 @@ impl TaskState {
     }
 
     fn phase_at_the_end_of_the_step(&self, test_count: Option<TestCount>) -> StepPhase {
-        if self.protected_paths.is_empty() {
+        let nothing_to_check =
+            self.protected_paths.is_empty() && self.branch_the_step_has_to_leave_ready().is_none();
+        if nothing_to_check {
             self.phase_after_step_check(StepCheck {
                 test_count,
                 ..StepCheck::default()
@@ -1847,6 +1882,17 @@ impl TaskState {
                     ),
                     failed_count: test_count_problem.and_then(TestCountProblem::failed_count),
                 }
+            }
+            AttentionSubject::BranchNotReady => {
+                let visit = self.visit()?;
+                let StepPhase::AtBranchNotReady { unready_branch, .. } = &visit.phase else {
+                    return None;
+                };
+                AttentionMatter::BranchNotReady(DecisionPoint::branch_not_ready(
+                    &self.steps[visit.step],
+                    unready_branch,
+                    visit.branch_returns.used_up(),
+                ))
             }
             AttentionSubject::BaseGateRed => {
                 let BaseGate::Red {
@@ -2312,13 +2358,23 @@ impl TaskState {
                     passed,
                 },
             ),
+            TaskCommand::RecordBranchCheck(checked_branch) => {
+                let branch_checked = EventKind::BranchChecked(checked_branch);
+                if self.runs_the_branch_check() {
+                    self.occurrence_on_current_step(time, branch_checked)
+                } else {
+                    self.occurrence(time, branch_checked)
+                }
+            }
             TaskCommand::RecordStepCheck {
                 commit,
                 protected_files,
+                uncommitted,
             } => {
                 let step_checked = EventKind::StepChecked {
                     commit,
                     protected_files,
+                    uncommitted,
                 };
                 if self.runs_the_step_check() {
                     self.occurrence_on_current_step(time, step_checked)
@@ -2517,15 +2573,17 @@ impl TaskState {
             {
                 resolved_by_choice(option)
             }
-            (AttentionSubject::GateProtection, AttentionAnswer::Option(option))
-                if option == DecisionOption::ACCEPT =>
-            {
+            (
+                AttentionSubject::GateProtection | AttentionSubject::BranchNotReady,
+                AttentionAnswer::Option(option),
+            ) if option == DecisionOption::ACCEPT => {
                 self.refuse_while_messages_wait()?;
                 resolved_by_choice(option)
             }
-            (AttentionSubject::GateProtection, AttentionAnswer::Option(option))
-                if option == DecisionOption::REJECT || option == DecisionOption::ABANDON =>
-            {
+            (
+                AttentionSubject::GateProtection | AttentionSubject::BranchNotReady,
+                AttentionAnswer::Option(option),
+            ) if option == DecisionOption::REJECT || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
             (
@@ -2571,6 +2629,7 @@ impl TaskState {
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
+                | AttentionSubject::BranchNotReady
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),
@@ -2678,10 +2737,14 @@ impl TaskState {
                 commands: step.gate.clone(),
             }],
             StepPhase::CountingTests { .. } => self.count_of_tests_to_run().into_iter().collect(),
+            StepPhase::BranchCheckRunning => vec![Effect::CheckBranch {
+                step: step.id.clone(),
+            }],
             StepPhase::StepCheckRunning { .. } => vec![Effect::CheckStep {
                 step: step.id.clone(),
                 comparison_point: self.comparison_point.clone(),
                 protected_paths: self.protected_paths.clone(),
+                looks_for_uncommitted_files: self.branch_the_step_has_to_leave_ready().is_some(),
             }],
             _ => Vec::new(),
         }

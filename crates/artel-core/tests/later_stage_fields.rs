@@ -7,6 +7,7 @@ use artel_core::settings::{
     SharedSettings,
 };
 use artel_core::workflow::WorkflowTemplate;
+use artel_proto::TaskFinish;
 use tempfile::TempDir;
 
 const SHARED_CONFIG: &str = r#"
@@ -82,9 +83,11 @@ fn declare(later_stage_field: &LaterStageField) -> DeclaredLaterStageField {
     let name = later_stage_field.name();
     let value = value_of(later_stage_field.form());
     match later_stage_field.place() {
-        FieldPlace::TopLevel => {
-            declare_in_project_config(&settings_on_disk, &format!("[{name}]"), name.to_owned())
-        }
+        FieldPlace::TopLevel => declare_in_project_config(
+            &settings_on_disk,
+            &top_level_declaration(later_stage_field),
+            name.to_owned(),
+        ),
         FieldPlace::Gate => declare_in_project_config(
             &settings_on_disk,
             &format!("[gate]\n{name} = {value}"),
@@ -102,7 +105,7 @@ fn declare(later_stage_field: &LaterStageField) -> DeclaredLaterStageField {
         ),
         FieldPlace::RegisteredProject => declare_in_shared_config(
             &settings_on_disk,
-            &format!("[projects.demo]\npath = \"/work/demo\"\n{name} = {value}"),
+            &format!("{SHARED_CONFIG}\n[projects.demo]\npath = \"/work/demo\"\n{name} = {value}"),
             format!("projects.demo.{name}"),
         ),
         FieldPlace::Step => {
@@ -136,17 +139,22 @@ fn declare_in_project_config(
 
 fn declare_in_shared_config(
     settings_on_disk: &SettingsOnDisk,
-    addition_to_shared_config: &str,
+    shared_config: &str,
     field: String,
 ) -> DeclaredLaterStageField {
-    settings_on_disk.write(
-        "config/config.toml",
-        &format!("{SHARED_CONFIG}\n{addition_to_shared_config}"),
-    );
+    settings_on_disk.write("config/config.toml", shared_config);
     DeclaredLaterStageField {
         field,
         file: settings_on_disk.path("config/config.toml"),
         refusal: settings_on_disk.load_shared().unwrap_err(),
+    }
+}
+
+fn top_level_declaration(later_stage_field: &LaterStageField) -> String {
+    let name = later_stage_field.name();
+    match later_stage_field.form() {
+        FieldForm::Text(text) => format!("{name} = \"{text}\"\n"),
+        _ => format!("[{name}]\n"),
     }
 }
 
@@ -196,17 +204,18 @@ fn every_row_of_the_table_is_refused_with_its_field_and_its_stage() {
 }
 
 #[test]
-fn top_level_section_of_a_later_stage_is_refused_in_the_shared_config_too() {
-    let top_level_sections = LATER_STAGE_FIELDS
+fn top_level_field_of_a_later_stage_is_refused_in_the_shared_config_too() {
+    let top_level_fields = LATER_STAGE_FIELDS
         .iter()
         .filter(|later_stage_field| later_stage_field.place() == FieldPlace::TopLevel);
-    for later_stage_field in top_level_sections {
-        let name = later_stage_field.name();
-
+    for later_stage_field in top_level_fields {
         let declared = declare_in_shared_config(
             &SettingsOnDisk::new(),
-            &format!("[{name}]"),
-            name.to_owned(),
+            &format!(
+                "{}{SHARED_CONFIG}",
+                top_level_declaration(later_stage_field)
+            ),
+            later_stage_field.name().to_owned(),
         );
 
         assert_refused_as(
@@ -216,6 +225,50 @@ fn top_level_section_of_a_later_stage_is_refused_in_the_shared_config_too() {
             &declared.file,
         );
     }
+}
+
+#[test]
+fn task_finishes_with_a_branch_whether_the_project_says_so_or_not() {
+    for project_config in ["", "finish = \"branch\""] {
+        let settings_on_disk = SettingsOnDisk::new();
+        settings_on_disk.write("data/projects/demo/config.toml", project_config);
+
+        assert_eq!(
+            settings_on_disk.load_project().unwrap().finish(),
+            TaskFinish::Branch
+        );
+    }
+}
+
+#[test]
+fn finish_that_no_stage_knows_is_refused_with_the_accepted_value() {
+    let declared = declare_in_project_config(
+        &SettingsOnDisk::new(),
+        "finish = \"rebase\"",
+        "finish".to_owned(),
+    );
+
+    let SettingsError::InvalidValue { location, expected } = &declared.refusal else {
+        panic!("{}", declared.refusal);
+    };
+    assert_eq!(location.field(), declared.field);
+    assert_eq!(location.file(), declared.file);
+    assert_eq!(*expected, "\"branch\"");
+}
+
+#[test]
+fn finish_belongs_to_the_config_of_a_project() {
+    let declared = declare_in_shared_config(
+        &SettingsOnDisk::new(),
+        &format!("finish = \"branch\"\n{SHARED_CONFIG}"),
+        "finish".to_owned(),
+    );
+
+    assert!(
+        matches!(declared.refusal, SettingsError::UnknownField { .. }),
+        "{}",
+        declared.refusal
+    );
 }
 
 #[test]

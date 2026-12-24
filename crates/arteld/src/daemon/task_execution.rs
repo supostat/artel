@@ -183,11 +183,18 @@ impl Daemon {
             Some(Effect::RunGate {
                 attempt, commands, ..
             }) => self.run_gate(task, attempt, commands),
+            Some(Effect::CheckBranch { .. }) => self.check_branch(task),
             Some(Effect::CheckStep {
                 comparison_point,
                 protected_paths,
+                looks_for_uncommitted_files,
                 ..
-            }) => self.check_step(task, comparison_point, protected_paths),
+            }) => self.check_step(
+                task,
+                comparison_point,
+                protected_paths,
+                looks_for_uncommitted_files,
+            ),
             Some(Effect::FoldCopy) => self.fold_copy(task),
         }
     }
@@ -407,6 +414,10 @@ impl Daemon {
                 purpose,
                 passed,
             } => self.take_finished_command_list(task, command_list, purpose, passed),
+            WorkNews::BranchChecked {
+                after_event,
+                checked_branch,
+            } => self.take_checked_branch(task, after_event, checked_branch),
             WorkNews::StepChecked {
                 after_event,
                 checked_step,

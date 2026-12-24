@@ -4,6 +4,8 @@ mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
+use std::fs;
+
 use task_console::{artel, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named};
 
@@ -149,6 +151,11 @@ fn gate_statistics_and_the_copies_are_shown_and_a_copy_is_removed_with_the_comma
     printed_by(&stage, &["task", "signal-ready", "web/1"]);
     stage.events_with(2, "copy_script_finished");
     let copy_directory = stage.copy_directory();
+    fs::write(
+        copy_directory.join("fixed.txt"),
+        "changed after the closing\n",
+    )
+    .unwrap();
 
     let statistics = printed_by(&stage, &["stats", "gates"]);
     let statistics_of_the_project = printed_by(&stage, &["stats", "gates", "--project", "web"]);
@@ -180,9 +187,7 @@ fn gate_statistics_and_the_copies_are_shown_and_a_copy_is_removed_with_the_comma
     let directory = copy_directory.display();
     assert_eq!(
         copy_of_the_open_task,
-        format!(
-            "web/1\t{directory}\tbranch task/1-add-the-cursor\tuncommitted changes\ttask open\n"
-        )
+        format!("web/1\t{directory}\tbranch task/1-add-the-cursor\tclean\ttask open\n")
     );
     let copy_of_the_closed_task = format!(
         "web/1\t{directory}\tbranch task/1-add-the-cursor\tuncommitted changes\ttask done\n"

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use artel_proto::{Event, EventKind, SCHEMA_VERSION, TaskOutcome};
 use daemon_stage::git;
-use task_console::{arteld, printed_by};
+use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, name_of, names_of};
 
 const PLAN_IN_A_DIALOG_THEN_IMPLEMENT: &str = r#"
@@ -290,10 +290,12 @@ fn task_of_two_steps_is_led_from_the_terminal_to_done_and_leaves_no_traces_of_th
              state\tdone\n\
              turns\t8\n\
              copy\t{}\tbranch {BRANCH_OF_THE_TASK}\tbase {main_before_the_task}\n\
+             {}\
              step\tplan\tpassed\tdialog\trole implement\tno gate\n\
              step\timplement\tpassed\tauto\trole implement\t\
              gate passed on attempt 2: test -f PLAN.md; sh check.sh\n",
-            stage.copy_directory().display()
+            stage.copy_directory().display(),
+            lines_of_the_branch_with_commits(&stage, &["Add the cursor", "Name the subscriber"])
         )
     );
     assert_eq!(turns_of(&events, "turn_stopped"), [Some(5)]);

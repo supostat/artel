@@ -36,6 +36,7 @@ impl TurnPrompt {
             match note {
                 HarnessNote::RedQuickCheck { .. }
                 | HarnessNote::GateFailure { .. }
+                | HarnessNote::BranchNotReady { .. }
                 | HarnessNote::ProtectedFilesRejected { .. }
                 | HarnessNote::TestCountRejected { .. }
                 | HarnessNote::Rework { .. } => {

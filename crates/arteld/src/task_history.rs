@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use artel_proto::{BodyReference, Event, EventKind, GateState, ShownCopy};
+use artel_proto::{BodyReference, Event, EventKind, GateState, ShownBranch, ShownCopy};
 
 use crate::earlier_session::EarlierSession;
 
@@ -9,6 +9,7 @@ pub struct TaskHistory {
     task: u64,
     workflow: String,
     copy: Option<ShownCopy>,
+    branch: Option<ShownBranch>,
     agents_of_roles: BTreeMap<String, String>,
     last_session: Option<EarlierSession>,
     passed_steps: Vec<PassedStep>,
@@ -35,6 +36,7 @@ impl TaskHistory {
             task,
             workflow: String::new(),
             copy: None,
+            branch: None,
             agents_of_roles: BTreeMap::new(),
             last_session: None,
             passed_steps: Vec::new(),
@@ -54,6 +56,10 @@ impl TaskHistory {
 
     pub fn copy(&self) -> Option<&ShownCopy> {
         self.copy.as_ref()
+    }
+
+    pub fn branch(&self) -> Option<&ShownBranch> {
+        self.branch.as_ref()
     }
 
     pub fn agents_of_roles(&self) -> &BTreeMap<String, String> {
@@ -104,6 +110,30 @@ impl TaskHistory {
                     branch: branch.clone(),
                     base: base.clone(),
                 });
+                self.branch = Some(ShownBranch {
+                    name: branch.clone(),
+                    last_check: None,
+                });
+            }
+            (EventKind::BranchChecked(checked_branch), Some(_)) => {
+                if let Some(branch) = &mut self.branch {
+                    branch.last_check = Some(checked_branch.clone());
+                }
+            }
+            (
+                EventKind::StepChecked {
+                    uncommitted: Some(uncommitted),
+                    ..
+                },
+                Some(_),
+            ) => {
+                if let Some(ShownBranch {
+                    last_check: Some(last_check),
+                    ..
+                }) = &mut self.branch
+                {
+                    last_check.uncommitted = uncommitted.clone();
+                }
             }
             (EventKind::CopyRemoved { .. }, _) => self.copy = None,
             (EventKind::SessionOpened { session }, _) => {

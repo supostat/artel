@@ -1,3 +1,4 @@
+mod branch_check;
 mod command_lists;
 mod dialogue_operations;
 mod step_check;

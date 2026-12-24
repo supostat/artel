@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CheckKind, CopyScript, MessageDelivery, PermissionOption, ProviderFailure,
-    SignalSource, StepMode, TaskOutcome, TaskStep,
+    AttentionReason, CheckKind, CheckedBranch, CopyScript, MessageDelivery, PermissionOption,
+    ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome, TaskStep,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub enum EventKind {
         base_gate: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finish: Option<TaskFinish>,
     },
     StepEntered,
     StepPassed,
@@ -172,10 +174,13 @@ pub enum EventKind {
     CheckCancelled {
         check: CheckKind,
     },
+    BranchChecked(CheckedBranch),
     StepChecked {
         commit: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         protected_files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uncommitted: Option<Vec<String>>,
     },
     MessageQueued {
         delivery: MessageDelivery,

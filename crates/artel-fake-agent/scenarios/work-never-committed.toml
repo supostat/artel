@@ -1,0 +1,23 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["These files are not committed:\n- feature.txt"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is there." } }
+
+[[turn]]
+expect = ["These files are not committed:\n- feature.txt"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is still there." } }

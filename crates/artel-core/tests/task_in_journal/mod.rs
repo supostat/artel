@@ -8,7 +8,8 @@ use artel_core::task::{
     TurnPrompt,
 };
 use artel_proto::{
-    BodyReference, CopyScript, Event, EventKind, MessageDelivery, Occurrence, ProviderFailure,
+    BodyReference, CheckedBranch, CopyScript, Event, EventKind, MessageDelivery, Occurrence,
+    ProviderFailure,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -38,15 +39,33 @@ impl TaskInJournal {
         Self::created_in(DemoProject::with_feature_template(feature_template))
     }
 
-    pub fn created_in(mut project: DemoProject) -> Self {
-        let now = project.opened_at;
-        let creation = TaskState::creation(
+    pub fn created_in(project: DemoProject) -> Self {
+        let creation = Self::creation_in(&project);
+        Self::recorded_in(project, creation)
+    }
+
+    pub fn created_before_the_finish_was_recorded(feature_template: &str) -> Self {
+        let project = DemoProject::with_feature_template(feature_template);
+        let mut creation = Self::creation_in(&project);
+        let EventKind::TaskCreated { finish, .. } = &mut creation[0].kind else {
+            panic!("first occurrence: {:?}", creation[0]);
+        };
+        *finish = None;
+        Self::recorded_in(project, creation)
+    }
+
+    fn creation_in(project: &DemoProject) -> Vec<Occurrence> {
+        TaskState::creation(
             TASK_NUMBER,
             TASK_TITLE,
             &project.feature_template,
             &project.settings,
-            now,
-        );
+            project.opened_at,
+        )
+    }
+
+    fn recorded_in(mut project: DemoProject, creation: Vec<Occurrence>) -> Self {
+        let now = project.opened_at;
         for occurrence in creation {
             project.journal.append(occurrence).unwrap();
         }
@@ -128,6 +147,22 @@ impl TaskInJournal {
                 OUTPUT_TAIL_LINES,
             )
             .unwrap()
+    }
+
+    pub fn prepare_the_copy_on_branch(&mut self, branch: &str) {
+        let copy_created = Occurrence {
+            task: Some(TASK_NUMBER),
+            ..Occurrence::new(
+                self.next_moment(),
+                EventKind::CopyCreated {
+                    directory: "/copies/demo-1".to_owned(),
+                    branch: branch.to_owned(),
+                    base: "0a1b2c".to_owned(),
+                },
+            )
+        };
+        self.record(vec![copy_created], None);
+        self.prepare_the_copy();
     }
 
     pub fn prepare_the_copy(&mut self) {
@@ -325,16 +360,44 @@ impl TaskInJournal {
     }
 
     pub fn finish_the_step_check(&mut self, commit: &str, protected_files: &[&str]) -> Vec<Event> {
-        let Effect::CheckStep { .. } = self.only_effect() else {
+        self.end_the_step_check(commit, protected_files, None)
+    }
+
+    pub fn finish_the_last_step_check(
+        &mut self,
+        commit: &str,
+        protected_files: &[&str],
+        uncommitted: &[&str],
+    ) -> Vec<Event> {
+        self.end_the_step_check(commit, protected_files, Some(owned(uncommitted)))
+    }
+
+    fn end_the_step_check(
+        &mut self,
+        commit: &str,
+        protected_files: &[&str],
+        uncommitted: Option<Vec<String>>,
+    ) -> Vec<Event> {
+        let Effect::CheckStep {
+            looks_for_uncommitted_files,
+            ..
+        } = self.only_effect()
+        else {
             panic!("no step check is due: {:?}", self.effects());
         };
+        assert_eq!(looks_for_uncommitted_files, uncommitted.is_some());
         self.handle(TaskCommand::RecordStepCheck {
             commit: commit.to_owned(),
-            protected_files: protected_files
-                .iter()
-                .map(|file| (*file).to_owned())
-                .collect(),
+            protected_files: owned(protected_files),
+            uncommitted,
         })
+    }
+
+    pub fn finish_the_branch_check(&mut self, checked_branch: CheckedBranch) -> Vec<Event> {
+        let Effect::CheckBranch { .. } = self.only_effect() else {
+            panic!("no branch check is due: {:?}", self.effects());
+        };
+        self.handle(TaskCommand::RecordBranchCheck(checked_branch))
     }
 
     pub fn count_the_tests(&mut self, tests: u64) -> Vec<Event> {
@@ -431,6 +494,10 @@ impl TaskInJournal {
         );
         recorded
     }
+}
+
+pub fn owned(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|text| (*text).to_owned()).collect()
 }
 
 pub fn plain_interruption_of(turn: u64) -> TaskCommand {

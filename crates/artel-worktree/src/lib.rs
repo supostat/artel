@@ -1,4 +1,6 @@
+mod branch_commit;
 mod branch_scheme;
+mod branch_state;
 mod checkpoint;
 mod command_output;
 mod copy_error;
@@ -11,7 +13,10 @@ mod script_watch;
 mod task_copy;
 mod title_slug;
 mod uncommitted_changes;
+mod unfinished_operation;
 
+pub use branch_commit::BranchCommit;
+pub use branch_state::BranchState;
 pub use checkpoint::Checkpoint;
 pub use command_output::CommandOutput;
 pub use copy_error::CopyError;
@@ -22,3 +27,4 @@ pub use script_outcome::ScriptOutcome;
 pub use script_watch::ScriptWatch;
 pub use task_copy::TaskCopy;
 pub use uncommitted_changes::UncommittedChanges;
+pub use unfinished_operation::UnfinishedOperation;

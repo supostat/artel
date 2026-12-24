@@ -18,6 +18,7 @@ impl Daemon {
         task: &TaskAddress,
         comparison_point: Option<String>,
         protected_paths: Vec<String>,
+        looks_for_uncommitted_files: bool,
     ) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
         let after_event = self.journal(&task.project)?.last_sequence_number();
@@ -27,12 +28,20 @@ impl Daemon {
         thread::spawn(move || {
             let checked_step = copy_of_task(&copies, task.task)
                 .and_then(|copy| {
-                    compare(
+                    let (commit, protected_files) = compare(
                         &copy,
                         Checkpoint::OfStepCheck { after_event },
                         comparison_point.as_deref(),
                         &protected_paths,
-                    )
+                    )?;
+                    let uncommitted = looks_for_uncommitted_files
+                        .then(|| copy.uncommitted_files())
+                        .transpose()?;
+                    Ok(CheckedStep {
+                        commit,
+                        protected_files,
+                        uncommitted,
+                    })
                 })
                 .map_err(|failure| failure.to_string());
             let _daemon_may_be_stopping = reports.send(WorkReport {
@@ -62,6 +71,7 @@ impl Daemon {
             let CheckedStep {
                 commit,
                 protected_files,
+                uncommitted,
             } = checked_step.map_err(|failure| DaemonError::StepNotChecked {
                 task: task.clone(),
                 failure,
@@ -71,12 +81,14 @@ impl Daemon {
                 TaskCommand::RecordStepCheck {
                     commit,
                     protected_files,
+                    uncommitted,
                 },
                 None,
             )?;
         } else if let Ok(CheckedStep {
             commit,
             protected_files,
+            uncommitted,
         }) = checked_step
         {
             self.record(
@@ -86,6 +98,7 @@ impl Daemon {
                     EventKind::StepChecked {
                         commit,
                         protected_files,
+                        uncommitted,
                     },
                 ),
                 None,
@@ -100,7 +113,7 @@ fn compare(
     checkpoint: Checkpoint,
     comparison_point: Option<&str>,
     protected_paths: &[String],
-) -> Result<CheckedStep, CopyError> {
+) -> Result<(String, Vec<String>), CopyError> {
     let commit = copy.save_checkpoint(checkpoint)?;
     let protected_files = match comparison_point {
         Some(comparison_point) => {
@@ -108,8 +121,5 @@ fn compare(
         }
         None => Vec::new(),
     };
-    Ok(CheckedStep {
-        commit,
-        protected_files,
-    })
+    Ok((commit, protected_files))
 }

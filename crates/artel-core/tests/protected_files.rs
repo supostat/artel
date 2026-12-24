@@ -80,6 +80,7 @@ fn check_of(step: &str, comparison_point: &str) -> Effect {
         step: step.to_owned(),
         comparison_point: Some(comparison_point.to_owned()),
         protected_paths: vec!["tests/**".to_owned(), "Makefile".to_owned()],
+        looks_for_uncommitted_files: false,
     }
 }
 
@@ -90,6 +91,7 @@ fn step_checked(commit: &str, protected_files: &[&str]) -> EventKind {
             .iter()
             .map(|file| (*file).to_owned())
             .collect(),
+        uncommitted: None,
     }
 }
 
@@ -396,6 +398,7 @@ fn step_that_ends_before_any_turn_has_nothing_to_be_compared_with() {
             step: "implement".to_owned(),
             comparison_point: None,
             protected_paths: vec!["tests/**".to_owned(), "Makefile".to_owned()],
+            looks_for_uncommitted_files: false,
         }
     );
 }
@@ -482,6 +485,7 @@ fn result_of_a_check_the_task_no_longer_waits_for_is_written_without_a_step_and_
     let events = task.handle(TaskCommand::RecordStepCheck {
         commit: SECOND_CHECK.to_owned(),
         protected_files: Vec::new(),
+        uncommitted: None,
     });
 
     assert_eq!(kinds(&events), [step_checked(SECOND_CHECK, &[])]);

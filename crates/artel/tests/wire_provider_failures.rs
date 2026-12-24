@@ -6,7 +6,7 @@ mod task_stage;
 
 use artel_proto::{Event, EventKind};
 use daemon_stage::git;
-use task_console::{arteld, printed_by};
+use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named};
 
 const TWO_STEPS_WITH_A_GATE_ON_THE_FIRST: &str = r#"
@@ -144,11 +144,13 @@ fn task_survives_a_signed_out_agent_and_two_outages_of_its_provider_and_is_done(
              state\tdone\n\
              turns\t5\n\
              copy\t{}\tbranch task/1-add-the-cursor\tbase {}\n\
+             {}\
              step\timplement\tpassed\tauto\trole implement\t\
              gate passed on attempt 1: grep -q cursor feature.txt\n\
              step\tdocument\tpassed\tauto\trole implement\tno gate\n",
             stage.copy_directory().display(),
-            git(&stage.repository(), &["rev-parse", "main"])
+            git(&stage.repository(), &["rev-parse", "main"]),
+            lines_of_the_branch_with_commits(&stage, &["Add the cursor"])
         )
     );
 

@@ -1,6 +1,7 @@
 use artel_proto::StepMode;
 
 use super::HarnessNote;
+use super::branch_returns::BranchReturns;
 use super::failed_engagement::FailedEngagement;
 use super::provider_outage::ProviderOutage;
 use super::step_agent::StepAgent;
@@ -19,4 +20,12 @@ pub(super) struct StepVisit {
     pub(super) failed_engagement: Option<FailedEngagement>,
     pub(super) agent_of_the_step: Option<StepAgent>,
     pub(super) provider_outage: Option<ProviderOutage>,
+    pub(super) branch_returns: BranchReturns,
+}
+
+impl StepVisit {
+    pub(super) fn drop_the_note_about_the_branch(&mut self) {
+        self.notes
+            .retain(|note| !matches!(note, HarnessNote::BranchNotReady { .. }));
+    }
 }

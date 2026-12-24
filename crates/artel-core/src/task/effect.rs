@@ -33,10 +33,14 @@ pub enum Effect {
         attempt: u64,
         commands: Vec<String>,
     },
+    CheckBranch {
+        step: String,
+    },
     CheckStep {
         step: String,
         comparison_point: Option<String>,
         protected_paths: Vec<String>,
+        looks_for_uncommitted_files: bool,
     },
     FoldCopy,
 }

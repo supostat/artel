@@ -6,7 +6,7 @@ mod task_stage;
 
 use artel_proto::{Event, EventKind, TaskOutcome};
 use daemon_stage::git;
-use task_console::{arteld, printed_by};
+use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named};
 
 const STEP_WITH_A_GATE: &str = r#"
@@ -128,10 +128,12 @@ fn task_survives_a_crash_a_hanging_turn_and_a_hanging_gate_and_is_done() {
              state\tdone\n\
              turns\t4\n\
              copy\t{}\tbranch task/1-add-the-cursor\tbase {}\n\
+             {}\
              step\timplement\tpassed\tauto\trole implement\t\
              gate passed on attempt 2: sh check.sh\n",
             stage.copy_directory().display(),
-            git(&stage.repository(), &["rev-parse", "main"])
+            git(&stage.repository(), &["rev-parse", "main"]),
+            lines_of_the_branch_with_commits(&stage, &["Add the cursor", "Name the subscriber"])
         )
     );
     assert_eq!(stage.state_of(SCRIPTED_AGENT).turns_taken().unwrap(), 4);

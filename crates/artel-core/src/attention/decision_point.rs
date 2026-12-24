@@ -2,7 +2,7 @@ use artel_proto::TaskStep;
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
-use crate::task::{FailedCommand, TestCountProblem};
+use crate::task::{FailedCommand, MisplacedCopy, TestCountProblem, UnreadyBranch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionPoint {
@@ -107,6 +107,37 @@ impl DecisionPoint {
         }
     }
 
+    pub(crate) fn branch_not_ready(
+        step: &TaskStep,
+        unready_branch: &UnreadyBranch,
+        used_up_returns: Option<u64>,
+    ) -> Self {
+        let rationale = match used_up_returns {
+            Some(returns) => {
+                format!("The agent was sent back {returns} times in a row and it did not help.")
+            }
+            None => "The step is a dialog, so the harness does not send the agent back by itself."
+                .to_owned(),
+        };
+        Self {
+            question: format!(
+                "{}Accept this and go on with step `{}`?",
+                findings_about_the_branch(unready_branch),
+                step.id
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::ACCEPT, "Accept this, the step goes on"),
+                DecisionOption::new(
+                    DecisionOption::REJECT,
+                    "Reject this, the agent has to put it right",
+                ),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(rationale),
+        }
+    }
+
     pub(crate) fn attempt_ceiling(
         step: &TaskStep,
         last_attempt: u64,
@@ -155,6 +186,32 @@ impl DecisionPoint {
             )),
         }
     }
+}
+
+fn findings_about_the_branch(unready_branch: &UnreadyBranch) -> String {
+    let branch_of_the_task = &unready_branch.branch_of_the_task;
+    let mut findings = String::new();
+    if let Some(operation) = &unready_branch.unfinished_operation {
+        findings.push_str(&format!(
+            "`git {operation}` is not finished in the working copy. "
+        ));
+    }
+    match &unready_branch.misplaced_copy {
+        Some(MisplacedCopy::OnAnotherBranch(branch)) => findings.push_str(&format!(
+            "The working copy is on branch `{branch}`, not on `{branch_of_the_task}`. "
+        )),
+        Some(MisplacedCopy::OnNoBranch) => findings.push_str(&format!(
+            "The working copy is on no branch, not on `{branch_of_the_task}`. "
+        )),
+        None => {}
+    }
+    if !unready_branch.uncommitted.is_empty() {
+        findings.push_str(&format!(
+            "Files not committed: {}. ",
+            unready_branch.uncommitted.join(", ")
+        ));
+    }
+    findings
 }
 
 fn findings_of_the_check(

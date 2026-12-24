@@ -1,6 +1,7 @@
 use artel_proto::{
-    Approval, AttentionReason, CheckKind, CopyScript, Event, EventKind, Occurrence,
-    ProviderFailure, SignalSource, StepMode, TaskOutcome, TaskStep,
+    Approval, AttentionReason, BranchCommit, CheckKind, CheckedBranch, CopyScript, Event,
+    EventKind, Occurrence, ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome,
+    TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -66,6 +67,7 @@ fn task_created_carries_its_steps_whole() {
         protect: vec!["tests/**".to_owned()],
         base_gate: vec!["make test".to_owned()],
         count: Some("make count".to_owned()),
+        finish: Some(TaskFinish::Branch),
     });
 
     assert_eq!(
@@ -101,6 +103,7 @@ fn task_created_carries_its_steps_whole() {
             "protect": ["tests/**"],
             "base_gate": ["make test"],
             "count": "make count",
+            "finish": "branch",
         })
     );
 }
@@ -420,6 +423,7 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
             EventKind::StepChecked {
                 commit: "0a1b2c".to_owned(),
                 protected_files: Vec::new(),
+                uncommitted: None,
             },
             json!({ "type": "step_checked", "commit": "0a1b2c" }),
         ),
@@ -427,12 +431,47 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
             EventKind::StepChecked {
                 commit: "0a1b2c".to_owned(),
                 protected_files: vec!["tests/login.rs".to_owned()],
+                uncommitted: Some(vec!["report.txt".to_owned()]),
             },
             json!({
                 "type": "step_checked",
                 "commit": "0a1b2c",
                 "protected_files": ["tests/login.rs"],
+                "uncommitted": ["report.txt"],
             }),
+        ),
+        (
+            EventKind::StepChecked {
+                commit: "0a1b2c".to_owned(),
+                protected_files: Vec::new(),
+                uncommitted: Some(Vec::new()),
+            },
+            json!({ "type": "step_checked", "commit": "0a1b2c", "uncommitted": [] }),
+        ),
+        (
+            EventKind::BranchChecked(CheckedBranch {
+                current_branch: Some("task/7-cursor".to_owned()),
+                unfinished_operation: Some("rebase".to_owned()),
+                uncommitted: vec!["src/app.rs".to_owned(), "notes/".to_owned()],
+                commits: vec![BranchCommit {
+                    commit: "0a1b2c".to_owned(),
+                    author: "Agent".to_owned(),
+                    subject: "Add the cursor".to_owned(),
+                }],
+            }),
+            json!({
+                "type": "branch_checked",
+                "current_branch": "task/7-cursor",
+                "unfinished_operation": "rebase",
+                "uncommitted": ["src/app.rs", "notes/"],
+                "commits": [
+                    { "commit": "0a1b2c", "author": "Agent", "subject": "Add the cursor" },
+                ],
+            }),
+        ),
+        (
+            EventKind::BranchChecked(CheckedBranch::default()),
+            json!({ "type": "branch_checked" }),
         ),
         (
             EventKind::CheckpointRestored {

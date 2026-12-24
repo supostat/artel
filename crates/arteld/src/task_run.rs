@@ -36,6 +36,9 @@ pub enum Work {
         limits: SessionLimits,
     },
     RunningCommands(CommandListRun),
+    CheckingBranch {
+        after_event: u64,
+    },
     CheckingStep {
         after_event: u64,
     },
@@ -87,7 +90,8 @@ impl TaskRun {
             (Some(Work::RunningCommands(command_list)), Some(Effect::CountTests { .. })) => {
                 command_list.purpose() == CommandPurpose::TestCount
             }
-            (Some(Work::CheckingStep { .. }), Some(Effect::CheckStep { .. })) => true,
+            (Some(Work::CheckingBranch { .. }), Some(Effect::CheckBranch { .. }))
+            | (Some(Work::CheckingStep { .. }), Some(Effect::CheckStep { .. })) => true,
             _ => false,
         };
         if !work_is_still_awaited {

@@ -6,6 +6,9 @@ load_session = false
 run = "rm tests/logout.txt"
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Remove a test'"
+
+[[turn.action]]
 message = "The gate is green"
 
 [[turn]]
@@ -13,6 +16,9 @@ expect = ["The number of tests went down: 2 before, 1 now."]
 
 [[turn.action]]
 write_file = { path = "tests/logout.txt", content = "strict\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Bring the test back'"
 
 [[turn.action]]
 message = "The test is back"

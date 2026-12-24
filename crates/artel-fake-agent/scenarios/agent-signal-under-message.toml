@@ -26,4 +26,7 @@ expect = ["the signal is dropped", "Keep one cursor per stream"]
 write_file = { path = "feature.txt", content = "cursor per stream\n" }
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
 harness_tool = { tool = "step_done", arguments = { summary = "The cursor is kept per stream." } }

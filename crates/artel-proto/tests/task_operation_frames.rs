@@ -1,8 +1,8 @@
 use artel_proto::{
-    AttentionAnswer, AttentionOption, AttentionReason, ChosenAnswer, GateState, ListedAttention,
-    ListedTask, Operation, Request, Restoration, RestorePoint, ReviewRemark, ShownCopy, ShownGate,
-    ShownStep, ShownTask, StepMode, StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome,
-    TaskRestore,
+    AttentionAnswer, AttentionOption, AttentionReason, CheckedBranch, ChosenAnswer, GateState,
+    ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint, ReviewRemark,
+    ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode, StepProgress, TaskAddress,
+    TaskCreate, TaskList, TaskOutcome, TaskRestore,
 };
 use serde_json::{Value, json};
 
@@ -265,6 +265,14 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             branch: "task/1-add-the-cursor".to_owned(),
             base: "0a1b2c".to_owned(),
         }),
+        branch: Some(ShownBranch {
+            name: "task/1-add-the-cursor".to_owned(),
+            last_check: Some(CheckedBranch {
+                current_branch: Some("task/1-add-the-cursor".to_owned()),
+                uncommitted: vec!["notes.txt".to_owned()],
+                ..CheckedBranch::default()
+            }),
+        }),
         steps: vec![
             ShownStep {
                 id: "plan".to_owned(),
@@ -313,6 +321,13 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 "directory": "/copies/demo-1",
                 "branch": "task/1-add-the-cursor",
                 "base": "0a1b2c",
+            },
+            "branch": {
+                "name": "task/1-add-the-cursor",
+                "last_check": {
+                    "current_branch": "task/1-add-the-cursor",
+                    "uncommitted": ["notes.txt"],
+                },
             },
             "steps": [
                 {"id": "plan", "mode": "dialog", "role": "implement", "progress": "passed"},

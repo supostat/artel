@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use toml::Table;
+use artel_proto::TaskFinish;
+use toml::{Table, Value};
 
 use super::gate_settings::GateSettings;
 use super::{DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader};
@@ -8,6 +9,7 @@ use crate::data_directory::ProjectDirectory;
 
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const FINISH_WITH_A_BRANCH: &str = "branch";
 const DEFAULT_COPY_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +21,7 @@ pub struct ProjectSettings {
     gate: GateSettings,
     roles: Roles,
     decision_mode: DecisionMode,
+    finish: TaskFinish,
 }
 
 impl ProjectSettings {
@@ -34,6 +37,7 @@ impl ProjectSettings {
         let idle_timeout = document
             .take_time_limit("idle_timeout")?
             .unwrap_or(DEFAULT_IDLE_TIMEOUT);
+        let finish = read_finish(&mut document)?;
         let (worktree_section, copy_script_timeout) =
             match document.take_section("worktree", Some(FieldPlace::Worktree))? {
                 Some(mut worktree_section) => {
@@ -63,6 +67,7 @@ impl ProjectSettings {
             gate,
             roles,
             decision_mode,
+            finish,
         })
     }
 
@@ -112,5 +117,18 @@ impl ProjectSettings {
 
     pub fn decision_mode(&self) -> DecisionMode {
         self.decision_mode
+    }
+
+    pub fn finish(&self) -> TaskFinish {
+        self.finish
+    }
+}
+
+fn read_finish(document: &mut TableReader<'_>) -> Result<TaskFinish, SettingsError> {
+    match document.take_text("finish")? {
+        Some(finish) if finish != FINISH_WITH_A_BRANCH => Err(document
+            .later_stage_refusal("finish", &Value::String(finish))
+            .unwrap_or_else(|| document.invalid("finish", "\"branch\""))),
+        _ => Ok(TaskFinish::Branch),
     }
 }

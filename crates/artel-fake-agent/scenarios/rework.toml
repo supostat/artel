@@ -7,6 +7,9 @@ expect = ["Implement the feature."]
 write_file = { path = "feature.txt", content = "draft\n" }
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Draft the cursor'"
+
+[[turn.action]]
 message = "Implemented"
 
 [[turn]]
@@ -26,6 +29,9 @@ expect = [
 
 [[turn.action]]
 write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the cursor'"
 
 [[turn.action]]
 message = "Reworked"

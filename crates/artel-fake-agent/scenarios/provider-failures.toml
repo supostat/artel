@@ -23,6 +23,9 @@ fail = { code = -32603, message = "API Error: Connection refused", error_kind = 
 expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
 
 [[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
 harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
 
 [[turn]]

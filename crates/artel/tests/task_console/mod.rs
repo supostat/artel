@@ -7,7 +7,10 @@ use std::sync::OnceLock;
 use artel_fake_agent::workspace_binary;
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 
+use crate::daemon_stage::git;
 use crate::task_stage::TaskStage;
+
+const BRANCH_OF_THE_TASK: &str = "task/1-add-the-cursor";
 
 pub struct Printed {
     pub exit_code: Option<i32>,
@@ -50,4 +53,26 @@ pub fn printed_by(stage: &TaskStage, arguments: &[&str]) -> String {
         "artel {arguments:?} failed"
     );
     printed.output
+}
+
+pub fn lines_of_the_branch_with_commits(stage: &TaskStage, subjects: &[&str]) -> String {
+    let commits = git(
+        &stage.repository(),
+        &[
+            "rev-list",
+            "--reverse",
+            &format!("main..{BRANCH_OF_THE_TASK}"),
+        ],
+    );
+    let commits: Vec<&str> = commits.lines().collect();
+    assert_eq!(commits.len(), subjects.len(), "commits: {commits:#?}");
+    let lines_of_the_commits: String = commits
+        .iter()
+        .zip(subjects)
+        .map(|(commit, subject)| format!("commit\t{commit}\tAgent\t{subject}\n"))
+        .collect();
+    format!(
+        "branch\t{BRANCH_OF_THE_TASK}\tcommits {}\n{lines_of_the_commits}",
+        commits.len()
+    )
 }

@@ -8,7 +8,7 @@ use std::fs;
 
 use artel_proto::Event;
 use daemon_stage::git;
-use task_console::{artel, arteld, printed_by};
+use task_console::{artel, arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, wait_until};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
@@ -40,6 +40,12 @@ const STEP_WITHOUT_A_GATE: &str = r#"
 [[step]]
 id = "implement"
 instruction = "Edit the file next to the copy."
+"#;
+
+const STEP_WITHOUT_A_GATE_FOR_THE_FEATURE: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
 "#;
 
 const STEP_WITH_A_RED_GATE: &str = r#"
@@ -139,11 +145,13 @@ fn task_of_two_steps_is_led_to_done_with_the_commands_of_artel() {
              state\tdone\n\
              turns\t2\n\
              copy\t{}\tbranch task/1-add-the-cursor\tbase {}\n\
+             {}\
              step\tplan\tpassed\tauto\trole implement\tno gate\n\
              step\timplement\tpassed\tauto\trole implement\t\
              gate passed on attempt 1: test -f PLAN.md; test -f feature.txt\n",
             stage.copy_directory().display(),
-            git(&stage.repository(), &["rev-parse", "main"])
+            git(&stage.repository(), &["rev-parse", "main"]),
+            lines_of_the_branch_with_commits(&stage, &["Add the cursor"])
         )
     );
     assert_eq!(listed, "web/1\tdone\tAdd the cursor\n");
@@ -387,6 +395,7 @@ fn running_turn_is_stopped_and_the_task_is_abandoned() {
     let abandoned = printed_by(&stage, &["task", "abandon", "web/1"]);
     stage.events_with(2, "copy_script_finished");
     let listed = printed_by(&stage, &["task", "list"]);
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
 
     assert_eq!(stopped, "web/1\ton step implement\tAdd the cursor\n");
     assert_eq!(
@@ -398,6 +407,54 @@ fn running_turn_is_stopped_and_the_task_is_abandoned() {
     );
     assert_eq!(abandoned, "web/1\tabandoned\tAdd the cursor\n");
     assert_eq!(listed, abandoned);
+    assert!(
+        shown
+            .lines()
+            .any(|line| line == "branch\ttask/1-add-the-cursor\tnot checked"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn uncommitted_work_is_named_to_the_human_and_by_the_task_that_was_abandoned_with_it() {
+    let stage = stage_with_a_task("work-never-committed", STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    let events = stage.events_with_attention(1, "branch_not_ready");
+    let unready_branch = number_of_the_last_attention(&events, "branch_not_ready");
+
+    let waiting_for_the_human = printed_by(&stage, &["attention", "list"]);
+    let abandoned = printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            "web/1",
+            &unready_branch.to_string(),
+            "--option",
+            "abandon",
+        ],
+    );
+    stage.events_with(2, "copy_script_finished");
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
+
+    assert_eq!(
+        waiting_for_the_human,
+        format!(
+            "web/1\titem {unready_branch}\tbranch_not_ready\tstep implement\t\
+             Files not committed: feature.txt. Accept this and go on with step `implement`?\n\
+             \trationale\tThe agent was sent back 2 times in a row and it did not help.\n\
+             \toption accept\tAccept this, the step goes on\n\
+             \toption reject\tReject this, the agent has to put it right\n\
+             \toption abandon\tAbandon the task\n"
+        )
+    );
+    assert_eq!(abandoned, "web/1\tabandoned\tAdd the cursor\n");
+    assert!(
+        shown.contains(
+            "\nbranch\ttask/1-add-the-cursor\tcommits 0\n\
+             uncommitted\tfeature.txt\n"
+        ),
+        "{shown}"
+    );
 }
 
 #[test]
