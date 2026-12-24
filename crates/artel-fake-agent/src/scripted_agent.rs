@@ -5,8 +5,9 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, Implementation,
     InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
-    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, SessionId,
-    SessionNotification, SessionUpdate,
+    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionMode,
+    SessionModeState, SessionNotification, SessionUpdate, SetSessionModeRequest,
+    SetSessionModeResponse,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{
@@ -75,6 +76,15 @@ impl ScriptedAgent {
             .on_receive_request(
                 {
                     let agent = self.clone();
+                    async move |request: SetSessionModeRequest, responder, _connection| {
+                        responder.respond_with_result(agent.set_mode(&request))
+                    }
+                },
+                on_receive_request!(),
+            )
+            .on_receive_request(
+                {
+                    let agent = self.clone();
                     async move |request: PromptRequest,
                                 responder,
                                 connection: ConnectionTo<Client>| {
@@ -118,7 +128,36 @@ impl ScriptedAgent {
             session.clone(),
             OpenSession::in_directory(request.cwd, tool_servers),
         );
-        Ok(NewSessionResponse::new(session))
+        Ok(NewSessionResponse::new(session).modes(self.modes()))
+    }
+
+    fn modes(&self) -> Option<SessionModeState> {
+        let declared = self.scenario.modes();
+        let mode_at_the_start = declared.first()?;
+        Some(SessionModeState::new(
+            mode_at_the_start.clone(),
+            declared
+                .iter()
+                .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
+                .collect(),
+        ))
+    }
+
+    fn set_mode(&self, request: &SetSessionModeRequest) -> Result<SetSessionModeResponse, Error> {
+        let mode = &request.mode_id.0;
+        if !self.sessions().contains_key(&request.session_id) {
+            return Err(session_not_open(&request.session_id));
+        }
+        if !self.scenario.takes_mode(mode) {
+            return Err(Error::new(
+                ErrorCode::INVALID_PARAMS,
+                format!("mode {mode} is not available"),
+            ));
+        }
+        self.state
+            .record_mode(mode)
+            .map_err(failure_of("mode record"))?;
+        Ok(SetSessionModeResponse::new())
     }
 
     async fn tool_servers_of_session(&self, offered: &[McpServer]) -> Result<ToolServers, Error> {
@@ -151,7 +190,7 @@ impl ScriptedAgent {
             request.session_id,
             OpenSession::in_directory(request.cwd, tool_servers),
         );
-        Ok(LoadSessionResponse::new())
+        Ok(LoadSessionResponse::new().modes(self.modes()))
     }
 
     fn begin_turn(

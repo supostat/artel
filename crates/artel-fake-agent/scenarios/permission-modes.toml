@@ -1,0 +1,13 @@
+load_session = true
+modes = ["auto", "default", "plan"]
+refused_modes = ["plan"]
+
+[[turn]]
+
+[[turn.action]]
+message = "First turn"
+
+[[turn]]
+
+[[turn.action]]
+message = "Second turn"

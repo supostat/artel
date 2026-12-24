@@ -12,6 +12,8 @@ use super::turn::Turn;
 pub struct Scenario {
     load_session: bool,
     starts_tool_servers: bool,
+    modes: Vec<String>,
+    refused_modes: Vec<String>,
     turns: Vec<Arc<Turn>>,
 }
 
@@ -23,7 +25,13 @@ impl Scenario {
             .parse::<Table>()
             .map_err(|source| ScenarioError::NotToml { source })?;
         let table = ScenarioTable::root(&document);
-        table.refuse_keys_other_than(&["load_session", "tool_servers", "turn"])?;
+        table.refuse_keys_other_than(&[
+            "load_session",
+            "tool_servers",
+            "modes",
+            "refused_modes",
+            "turn",
+        ])?;
         Ok(Self {
             load_session: table.flag("load_session")?,
             starts_tool_servers: match table.optional_text("tool_servers")?.as_deref() {
@@ -36,6 +44,8 @@ impl Scenario {
                     });
                 }
             },
+            modes: table.texts("modes")?,
+            refused_modes: table.texts("refused_modes")?,
             turns: table
                 .tables("turn")?
                 .iter()
@@ -50,6 +60,15 @@ impl Scenario {
 
     pub(crate) fn starts_tool_servers(&self) -> bool {
         self.starts_tool_servers
+    }
+
+    pub(crate) fn modes(&self) -> &[String] {
+        &self.modes
+    }
+
+    pub(crate) fn takes_mode(&self, mode: &str) -> bool {
+        let names_the_mode = |known: &String| known == mode;
+        self.modes.iter().any(names_the_mode) && !self.refused_modes.iter().any(names_the_mode)
     }
 
     pub(crate) fn turn(&self, number: u64) -> Option<Arc<Turn>> {

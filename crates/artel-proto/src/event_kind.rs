@@ -69,6 +69,9 @@ pub enum EventKind {
         mcp_sse: bool,
         modes: Vec<String>,
     },
+    PermissionModeSet {
+        mode: String,
+    },
     AgentRejected {
         reason: String,
     },

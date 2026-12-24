@@ -168,6 +168,7 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
         directory: request.copy_directory.clone(),
         harness_tools: Some(request.harness_tools.clone()),
         previous_session: None,
+        permission_mode: None,
         boundary,
     };
     let launch = async |agent: &AcpAgent| -> Result<Launched, String> {
@@ -186,6 +187,7 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
             process,
             SessionSetup {
                 previous_session: session_of_this_agent_to_continue,
+                permission_mode: agent.permission_mode().map(str::to_owned),
                 ..setup.clone()
             },
         )

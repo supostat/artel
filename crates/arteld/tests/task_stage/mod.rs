@@ -23,6 +23,12 @@ pub struct TaskStage {
     pub stage: DaemonStage,
 }
 
+pub struct ScriptedAgent<'names> {
+    pub name: &'names str,
+    pub scenario: &'names str,
+    pub permission_mode: Option<&'names str>,
+}
+
 impl TaskStage {
     pub fn with_one_agent(arteld: impl Into<PathBuf>, scenario: &str) -> Self {
         Self::with_agents(
@@ -37,15 +43,39 @@ impl TaskStage {
         agents_and_scenarios: &[(&str, &str)],
         roles: &str,
     ) -> Self {
+        let agents: Vec<ScriptedAgent<'_>> = agents_and_scenarios
+            .iter()
+            .map(|&(name, scenario)| ScriptedAgent {
+                name,
+                scenario,
+                permission_mode: None,
+            })
+            .collect();
+        Self::with_described_agents(arteld, &agents, roles)
+    }
+
+    pub fn with_described_agents(
+        arteld: impl Into<PathBuf>,
+        agents: &[ScriptedAgent<'_>],
+        roles: &str,
+    ) -> Self {
         let stage = DaemonStage::new(arteld);
         let mut shared_config = String::new();
-        for (agent, scenario) in agents_and_scenarios {
+        for ScriptedAgent {
+            name,
+            scenario,
+            permission_mode,
+        } in agents
+        {
             shared_config.push_str(&format!(
-                "[agents.{agent}]\nkind = \"acp\"\ncommand = [{:?}, \"--scenario\", {:?}, \"--state\", {:?}]\nenv = [\"PATH\"]\n",
+                "[agents.{name}]\nkind = \"acp\"\ncommand = [{:?}, \"--scenario\", {:?}, \"--state\", {:?}]\nenv = [\"PATH\"]\n",
                 fake_agent(),
                 scenario_file(scenario),
-                state_directory_of(&stage, agent),
+                state_directory_of(&stage, name),
             ));
+            if let Some(permission_mode) = permission_mode {
+                shared_config.push_str(&format!("permission_mode = {permission_mode:?}\n"));
+            }
         }
         shared_config.push_str(&format!("[roles]\n{roles}\n"));
         stage.write_shared_config(&shared_config);

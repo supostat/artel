@@ -82,6 +82,7 @@ impl AgentStage {
             directory: self.copy(),
             harness_tools: None,
             previous_session: None,
+            permission_mode: None,
             boundary: PermissionBoundary::around(&self.copy(), &[]).unwrap(),
         }
     }

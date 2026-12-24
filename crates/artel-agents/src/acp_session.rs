@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema::{
     LoadSessionResponse, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId,
     PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionModeState,
-    SessionUpdate, ToolCallUpdateFields,
+    SessionUpdate, SetSessionModeRequest, ToolCallUpdateFields,
 };
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
@@ -22,6 +22,7 @@ use super::harness_tools::{
 };
 use super::incoming::Incoming;
 use super::permission_boundary::paths_named_by;
+use super::permission_mode::mode_to_set;
 use super::process_group::ProcessGroup;
 use super::wire_form::{wire_json, wire_name, wire_value};
 use super::{
@@ -30,6 +31,7 @@ use super::{
 };
 
 const CLIENT_NAME: &str = "artel";
+const STAGE_OF_THE_MODE: &str = "session/set_mode";
 const NO_TURN_TAKES_THE_CALL: &str = "no turn of the step is running: the harness takes a call \
                                       of its tools only during a turn";
 
@@ -54,6 +56,13 @@ pub struct AcpSession {
 struct OpenedSession {
     session: SessionId,
     capabilities: AgentCapabilities,
+    permission_mode: Option<String>,
+    loaded: bool,
+}
+
+struct Conversation {
+    session: SessionId,
+    modes: Option<SessionModeState>,
     loaded: bool,
 }
 
@@ -403,6 +412,9 @@ fn opening_drafts(pid: u32, started_at: Timestamp, opened: &OpenedSession) -> Ve
         EventKind::AgentStarted { pid, started_at },
         opened.capabilities.event_kind(),
     ];
+    if let Some(mode) = &opened.permission_mode {
+        kinds.push(EventKind::PermissionModeSet { mode: mode.clone() });
+    }
     if opened.loaded {
         kinds.push(EventKind::SessionLoaded {
             session: opened.session.0.to_string(),
@@ -437,16 +449,34 @@ async fn open_over(
         });
     }
     let agent = initialized.agent_capabilities;
-    let capabilities_with = |modes: Option<SessionModeState>| AgentCapabilities {
-        load_session: agent.load_session,
-        mcp_http: agent.mcp_capabilities.http,
-        mcp_sse: agent.mcp_capabilities.sse,
-        modes: modes
-            .into_iter()
-            .flat_map(|modes| modes.available_modes)
-            .map(|mode| mode.id.0.to_string())
-            .collect(),
-    };
+    let Conversation {
+        session,
+        modes,
+        loaded,
+    } = conversation_over(link, setup, agent.load_session).await?;
+    let permission_mode = permission_mode_set_over(link, setup, &session, modes.as_ref()).await?;
+    Ok(OpenedSession {
+        session,
+        capabilities: AgentCapabilities {
+            load_session: agent.load_session,
+            mcp_http: agent.mcp_capabilities.http,
+            mcp_sse: agent.mcp_capabilities.sse,
+            modes: modes
+                .into_iter()
+                .flat_map(|modes| modes.available_modes)
+                .map(|mode| mode.id.0.to_string())
+                .collect(),
+        },
+        permission_mode,
+        loaded,
+    })
+}
+
+async fn conversation_over(
+    link: &mut AgentConnection,
+    setup: &SessionSetup,
+    agent_loads_sessions: bool,
+) -> Result<Conversation, OpeningFailure> {
     let tool_servers: Vec<McpServer> = setup
         .harness_tools
         .iter()
@@ -460,13 +490,13 @@ async fn open_over(
     let session_to_load = setup
         .previous_session
         .as_ref()
-        .filter(|_| agent.load_session);
+        .filter(|_| agent_loads_sessions);
     if let Some(session_to_load) = session_to_load {
         let session = SessionId::new(session_to_load.as_str());
         if let Some(loaded) = loaded_over(link, setup, &session, tool_servers.clone()).await? {
-            return Ok(OpenedSession {
+            return Ok(Conversation {
                 session,
-                capabilities: capabilities_with(loaded.modes),
+                modes: loaded.modes,
                 loaded: true,
             });
         }
@@ -477,11 +507,35 @@ async fn open_over(
         .block_task()
         .await
         .map_err(failure_at("session/new"))?;
-    Ok(OpenedSession {
+    Ok(Conversation {
         session: opened.session_id,
-        capabilities: capabilities_with(opened.modes),
+        modes: opened.modes,
         loaded: false,
     })
+}
+
+async fn permission_mode_set_over(
+    link: &AgentConnection,
+    setup: &SessionSetup,
+    session: &SessionId,
+    declared_modes: Option<&SessionModeState>,
+) -> Result<Option<String>, OpeningFailure> {
+    let mode_to_set =
+        mode_to_set(setup.permission_mode.as_deref(), declared_modes).map_err(|failure| {
+            OpeningFailure {
+                stage: STAGE_OF_THE_MODE,
+                failure,
+            }
+        })?;
+    let Some(mode) = mode_to_set else {
+        return Ok(None);
+    };
+    link.connection
+        .send_request(SetSessionModeRequest::new(session.clone(), mode.clone()))
+        .block_task()
+        .await
+        .map_err(failure_at(STAGE_OF_THE_MODE))?;
+    Ok(Some(mode.0.to_string()))
 }
 
 async fn loaded_over(

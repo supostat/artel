@@ -8,12 +8,13 @@ pub struct AcpAgent {
     program: String,
     arguments: Vec<String>,
     model: Option<String>,
+    permission_mode: Option<String>,
     environment_variables: Vec<String>,
 }
 
 impl AcpAgent {
     pub(super) const KIND: &'static str = "acp";
-    pub(super) const FIELDS: [&'static str; 3] = ["command", "args", "env"];
+    pub(super) const FIELDS: [&'static str; 4] = ["command", "args", "env", "permission_mode"];
 
     pub(super) fn read(name: String, mut section: TableReader<'_>) -> Result<Self, SettingsError> {
         let mut command = section.take_required("command")?.into_texts()?.into_iter();
@@ -25,6 +26,7 @@ impl AcpAgent {
         let mut arguments: Vec<String> = command.collect();
         arguments.extend(section.take_texts("args")?.unwrap_or_default());
         let model = section.take_text("model")?;
+        let permission_mode = section.take_text("permission_mode")?;
         let environment_variables = section.take_texts("env")?.unwrap_or_default();
         if let Some(variable) = environment_variables
             .iter()
@@ -41,6 +43,7 @@ impl AcpAgent {
             program,
             arguments,
             model,
+            permission_mode,
             environment_variables,
         })
     }
@@ -59,6 +62,10 @@ impl AcpAgent {
 
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
+    }
+
+    pub fn permission_mode(&self) -> Option<&str> {
+        self.permission_mode.as_deref()
     }
 
     pub fn environment_variables(&self) -> &[String] {

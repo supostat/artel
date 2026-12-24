@@ -35,6 +35,23 @@ impl ScenarioState {
         read_if_present(&self.mismatch_file(turn))
     }
 
+    pub fn modes_set(&self) -> io::Result<Vec<String>> {
+        let set = read_if_present(&self.modes_file())?;
+        Ok(set
+            .iter()
+            .flat_map(|modes| modes.lines())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub(crate) fn record_mode(&self, mode: &str) -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.modes_file())?;
+        writeln!(file, "{mode}")
+    }
+
     pub(crate) fn take_turn(&self, prompt: &str) -> io::Result<u64> {
         let (turn, mut file) = self.claim_next(|turn| self.prompt_file(turn))?;
         file.write_all(prompt.as_bytes())?;
@@ -92,6 +109,10 @@ impl ScenarioState {
                 Err(failure) => return Err(failure),
             }
         }
+    }
+
+    fn modes_file(&self) -> PathBuf {
+        self.directory.join("modes-set")
     }
 
     fn prompt_file(&self, turn: u64) -> PathBuf {

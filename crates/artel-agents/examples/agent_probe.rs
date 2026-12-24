@@ -93,6 +93,7 @@ async fn open_session(
             directory: copy.to_owned(),
             harness_tools: None,
             previous_session,
+            permission_mode: agent.permission_mode().map(str::to_owned),
             boundary: PermissionBoundary::around(copy, &[])?,
         },
     )

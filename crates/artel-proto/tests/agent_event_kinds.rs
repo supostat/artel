@@ -66,6 +66,18 @@ fn agent_capabilities_carry_session_loading_mcp_transports_and_modes() {
 }
 
 #[test]
+fn permission_mode_set_carries_the_mode() {
+    let json = written_and_read_back(EventKind::PermissionModeSet {
+        mode: "default".to_owned(),
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({ "type": "permission_mode_set", "mode": "default" })
+    );
+}
+
+#[test]
 fn agent_rejected_and_session_loaded_carry_their_own_fields() {
     let kinds_and_fields = [
         (

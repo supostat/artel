@@ -116,6 +116,7 @@ kind = "acp"
 command = ["claude-acp", "--stdio"]
 args = ["--no-memory"]
 model = "opus"
+permission_mode = "default"
 env = ["HOME", "PATH"]
 
 [agents.local-small]
@@ -144,6 +145,7 @@ path = "/work/demo"
     assert_eq!(claude.program(), "claude-acp");
     assert_eq!(claude.arguments(), ["--stdio", "--no-memory"]);
     assert_eq!(claude.model(), Some("opus"));
+    assert_eq!(claude.permission_mode(), Some("default"));
     assert_eq!(claude.environment_variables(), ["HOME", "PATH"]);
     let Some(AgentDescription::Model(local_small)) = shared_settings.agent("local-small") else {
         panic!("local-small is not a model agent");
@@ -435,6 +437,20 @@ fn field_of_the_other_agent_kind_is_refused() {
         "{model_with_command}"
     );
     assert_names_field(&model_with_command, "agents.local-small.command");
+    let model_with_permission_mode = shared_refusal(
+        "[agents.local-small]\nkind = \"model\"\nendpoint = \"http://localhost\"\npermission_mode = \"default\"",
+    );
+    assert!(
+        matches!(
+            model_with_permission_mode,
+            SettingsError::FieldOfAnotherAgentKind { kind: "model", .. }
+        ),
+        "{model_with_permission_mode}"
+    );
+    assert_names_field(
+        &model_with_permission_mode,
+        "agents.local-small.permission_mode",
+    );
 }
 
 #[test]

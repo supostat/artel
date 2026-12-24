@@ -11,6 +11,7 @@ mod event_draft;
 pub mod harness_tools;
 mod incoming;
 mod permission_boundary;
+mod permission_mode;
 mod process_group;
 mod process_start_time;
 mod process_tree;
