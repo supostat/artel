@@ -1,16 +1,14 @@
 #[path = "../../arteld/tests/daemon_stage/mod.rs"]
 mod daemon_stage;
+mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
 
-use artel_fake_agent::workspace_binary;
 use artel_proto::Event;
 use daemon_stage::git;
+use task_console::{artel, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, wait_until};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
@@ -53,17 +51,6 @@ gate = ["test -f done.txt"]
 const NO_READY_SIGNAL_QUESTION: &str = "The turn ended without a ready signal: \
                                         signal that the step is ready or tell the agent how to go on.";
 
-struct Printed {
-    exit_code: Option<i32>,
-    output: String,
-    errors: String,
-}
-
-fn arteld() -> &'static Path {
-    static ARTELD: OnceLock<PathBuf> = OnceLock::new();
-    ARTELD.get_or_init(|| workspace_binary("arteld", "arteld").unwrap())
-}
-
 fn stage_with_a_task(scenario: &str, steps: &str) -> TaskStage {
     let stage = TaskStage::with_one_agent(arteld(), scenario);
     stage.write_workflow("feature", steps);
@@ -85,37 +72,6 @@ fn first_step_of(steps: &str) -> &str {
         .find_map(|line| line.strip_prefix("id = \""))
         .and_then(|rest_of_the_line| rest_of_the_line.strip_suffix('"'))
         .unwrap()
-}
-
-fn artel(stage: &TaskStage, arguments: &[&str]) -> Printed {
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = Command::new(env!("CARGO_BIN_EXE_artel"))
-        .arg("--config-dir")
-        .arg(stage.stage.config_directory())
-        .args(arguments)
-        .env("HOME", stage.stage.home_directory())
-        .current_dir(stage.root())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    Printed {
-        exit_code: status.code(),
-        output: String::from_utf8(stdout).unwrap(),
-        errors: String::from_utf8(stderr).unwrap(),
-    }
-}
-
-fn printed_by(stage: &TaskStage, arguments: &[&str]) -> String {
-    let printed = artel(stage, arguments);
-    assert_eq!(
-        (printed.exit_code, printed.errors.as_str()),
-        (Some(0), ""),
-        "artel {arguments:?} failed"
-    );
-    printed.output
 }
 
 fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {

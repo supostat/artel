@@ -1,13 +1,10 @@
 #[path = "../../arteld/tests/daemon_stage/mod.rs"]
 mod daemon_stage;
+mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
-
-use artel_fake_agent::workspace_binary;
+use task_console::{artel, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named};
 
 const STEP_WITHOUT_A_GATE: &str = r#"
@@ -32,17 +29,6 @@ else
 fi
 "#;
 
-struct Printed {
-    exit_code: Option<i32>,
-    output: String,
-    errors: String,
-}
-
-fn arteld() -> &'static Path {
-    static ARTELD: OnceLock<PathBuf> = OnceLock::new();
-    ARTELD.get_or_init(|| workspace_binary("arteld", "arteld").unwrap())
-}
-
 fn stage_with_a_task(stage: TaskStage, steps: &str) -> TaskStage {
     stage.write_workflow("feature", steps);
     printed_by(&stage, &["project", "add", "web", "web-repository"]);
@@ -51,37 +37,6 @@ fn stage_with_a_task(stage: TaskStage, steps: &str) -> TaskStage {
         &["task", "create", "web", "feature", "Add the cursor"],
     );
     stage
-}
-
-fn artel(stage: &TaskStage, arguments: &[&str]) -> Printed {
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = Command::new(env!("CARGO_BIN_EXE_artel"))
-        .arg("--config-dir")
-        .arg(stage.stage.config_directory())
-        .args(arguments)
-        .env("HOME", stage.stage.home_directory())
-        .current_dir(stage.root())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    Printed {
-        exit_code: status.code(),
-        output: String::from_utf8(stdout).unwrap(),
-        errors: String::from_utf8(stderr).unwrap(),
-    }
-}
-
-fn printed_by(stage: &TaskStage, arguments: &[&str]) -> String {
-    let printed = artel(stage, arguments);
-    assert_eq!(
-        (printed.exit_code, printed.errors.as_str()),
-        (Some(0), ""),
-        "artel {arguments:?} failed"
-    );
-    printed.output
 }
 
 fn number_of_the_message(events: &[artel_proto::Event], position: usize) -> u64 {

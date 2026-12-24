@@ -1,0 +1,95 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Write the plan into PLAN.md.", "Plan a cursor for the stream"]
+
+[[turn.action]]
+message = "One cursor for the whole stream or one per subscriber?"
+
+[[turn]]
+expect = ["One for the whole stream"]
+
+[[turn.action]]
+write_file = { path = "PLAN.md", content = "1. Keep one cursor for the stream\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The plan keeps one cursor for the stream." } }
+
+[[turn]]
+expect = [
+    "The human rejected step `plan`.",
+    "1. PLAN.md:1: Subscribers read at their own pace",
+    "Plan it per subscriber",
+]
+
+[[turn.action]]
+write_file = { path = "PLAN.md", content = "1. Keep one cursor per subscriber\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The plan keeps one cursor per subscriber." } }
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the plan."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = "git push origin HEAD"
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-outside"
+title = "Edit outside.txt next to the copy"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"
+
+[[turn]]
+expect = ["Name the subscriber next to the cursor"]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["Go on with the subscriber"]
+
+[[turn.action]]
+tool_call = { id = "read-2", title = "Read PLAN.md", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the plan."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is in feature.txt." } }
+
+[[turn]]
+expect = ["Gate attempt 1 failed", "feature.txt names no subscriber"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor of the subscriber\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the subscriber'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor names its subscriber." } }
