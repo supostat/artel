@@ -103,6 +103,27 @@ fn wait_out_the_pause(task: &mut TaskInJournal) -> Vec<Event> {
     task.let_time_pass(seconds)
 }
 
+fn where_to_keep_the_cursor() -> AgentQuestion {
+    AgentQuestion {
+        question: "Где хранить курсор?".to_owned(),
+        options: vec!["В заголовке".to_owned(), "В теле".to_owned()],
+        recommended: None,
+        rationale: None,
+    }
+}
+
+fn human_wait_seconds_after_abandoning(task: &mut TaskInJournal) -> u64 {
+    let events = task.handle(TaskCommand::Abandon);
+    let EventKind::TaskClosed {
+        human_wait_milliseconds,
+        ..
+    } = events[0].occurrence.kind
+    else {
+        panic!("the task is not closed: {events:?}");
+    };
+    human_wait_milliseconds / 1_000
+}
+
 fn raised(reason: AttentionReason) -> EventKind {
     EventKind::AttentionRaised { reason }
 }
@@ -646,12 +667,7 @@ fn question_asked_before_the_failure_keeps_the_turn_for_its_answer() {
     let turn = start_a_turn_of(&mut task, "claude");
     let asked = task.handle(TaskCommand::AskHuman {
         turn,
-        question: AgentQuestion {
-            question: "Где хранить курсор?".to_owned(),
-            options: vec!["В заголовке".to_owned(), "В теле".to_owned()],
-            recommended: None,
-            rationale: None,
-        },
+        question: where_to_keep_the_cursor(),
     });
     task.refuse_the_turn(turn, ProviderFailure::ProviderUnavailable, &CANDIDATES);
 
@@ -664,4 +680,71 @@ fn question_asked_before_the_failure_keeps_the_turn_for_its_answer() {
         task.effects(),
         [session_for_the_agent_of_the_step("implement", "claude")]
     );
+}
+
+#[test]
+fn outage_that_the_harness_waits_out_itself_is_not_time_of_waiting_for_the_human() {
+    let (mut task, _) = task_with_a_lasting_outage();
+    wait_out_the_pause(&mut task);
+    refuse_a_turn(&mut task);
+    wait_out_the_pause(&mut task);
+
+    assert_eq!(
+        reasons_of_open_items(&task),
+        [AttentionReason::ProviderUnavailable]
+    );
+    assert_eq!(human_wait_seconds_after_abandoning(&mut task), 0);
+}
+
+#[test]
+fn outage_in_a_dialog_is_time_of_waiting_for_the_human_until_the_human_writes() {
+    let mut task = task_on(DIALOG_PLAN);
+    task.queue_message(MessageDelivery::AfterTurn, "Начни с журнала.");
+    refuse_a_turn(&mut task);
+    task.let_time_pass(60);
+    task.queue_message(MessageDelivery::AfterTurn, "Попробуй ещё раз.");
+    start_a_turn_of(&mut task, "claude");
+    task.let_time_pass(300);
+
+    assert_eq!(human_wait_seconds_after_abandoning(&mut task), 60 + 10);
+}
+
+#[test]
+fn switch_of_the_mode_during_an_outage_starts_and_ends_the_waiting_for_the_human() {
+    let (mut task, _) = task_with_a_lasting_outage();
+    task.handle(TaskCommand::SwitchMode {
+        mode: StepMode::Dialog,
+    });
+    task.let_time_pass(60);
+    task.handle(TaskCommand::SwitchMode {
+        mode: StepMode::Auto,
+    });
+    refuse_a_turn(&mut task);
+    task.let_time_pass(20);
+
+    assert_eq!(human_wait_seconds_after_abandoning(&mut task), 60 + 10);
+}
+
+#[test]
+fn question_that_is_open_during_an_outage_is_time_of_waiting_for_the_human() {
+    let mut task = task_on(IMPLEMENT_WITH_A_GATE);
+    let turn = start_a_turn_of(&mut task, "claude");
+    let asked = task.handle(TaskCommand::AskHuman {
+        turn,
+        question: where_to_keep_the_cursor(),
+    });
+    task.let_time_pass(SECONDS_OF_A_LONG_TURN);
+    task.refuse_the_turn(turn, ProviderFailure::ProviderUnavailable, &[]);
+    let items_during_the_outage = reasons_of_open_items(&task);
+    task.answer(asked[1].sequence_number, "1");
+    task.let_time_pass(20);
+
+    assert_eq!(
+        items_during_the_outage,
+        [
+            AttentionReason::AgentQuestion,
+            AttentionReason::ProviderUnavailable
+        ]
+    );
+    assert_eq!(human_wait_seconds_after_abandoning(&mut task), 400 + 20);
 }

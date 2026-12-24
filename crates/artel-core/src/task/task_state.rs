@@ -377,7 +377,7 @@ impl TaskState {
             EventKind::StepApproved => self.approve_step(),
             EventKind::StepRejected => self.reject_step(),
             EventKind::AttentionRaised { reason } => {
-                self.raise_attention(*reason, sequence_number, occurrence.time);
+                self.raise_attention(*reason, sequence_number);
             }
             EventKind::AttentionResolved {
                 raised,
@@ -411,6 +411,7 @@ impl TaskState {
             | EventKind::Unrecognized => {}
         }
         self.forget_the_failed_engagement_unless_a_turn_is_due();
+        self.count_the_wait_for_the_human(occurrence.time);
     }
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
@@ -505,10 +506,8 @@ impl TaskState {
             return;
         }
         self.agent_milliseconds = self.agent_milliseconds_until(closed_at);
-        self.human_wait_milliseconds = self.human_wait_milliseconds_until(closed_at);
         self.activity = Activity::Closed { outcome };
         self.attentions.clear();
-        self.waiting_for_the_human_since = None;
         self.questions.clear();
         self.permission_requests.clear();
     }
@@ -1056,7 +1055,7 @@ impl TaskState {
         }
     }
 
-    fn raise_attention(&mut self, reason: AttentionReason, raised_by: u64, raised_at: Timestamp) {
+    fn raise_attention(&mut self, reason: AttentionReason, raised_by: u64) {
         let Some(subject) = self
             .awaited_subjects()
             .into_iter()
@@ -1064,9 +1063,6 @@ impl TaskState {
         else {
             return;
         };
-        if self.attentions.is_empty() {
-            self.waiting_for_the_human_since = Some(raised_at);
-        }
         self.attentions.push(OpenAttention { raised_by, subject });
     }
 
@@ -1085,11 +1081,6 @@ impl TaskState {
             return;
         };
         let resolved = self.attentions.remove(position);
-        if self.attentions.is_empty()
-            && let Some(waiting_since) = self.waiting_for_the_human_since.take()
-        {
-            self.human_wait_milliseconds += milliseconds_between(waiting_since, resolved_at);
-        }
         match (resolved.subject, choice) {
             (AttentionSubject::AttemptCeiling, Some(DecisionOption::CONTINUE)) => {
                 self.give_more_attempts();
@@ -2239,6 +2230,35 @@ impl TaskState {
             _ => 0,
         };
         self.agent_milliseconds + milliseconds_of_running_turn
+    }
+
+    fn count_the_wait_for_the_human(&mut self, moment: Timestamp) {
+        if !self.waits_for_the_human() {
+            self.human_wait_milliseconds = self.human_wait_milliseconds_until(moment);
+            self.waiting_for_the_human_since = None;
+        } else if self.waiting_for_the_human_since.is_none() {
+            self.waiting_for_the_human_since = Some(moment);
+        }
+    }
+
+    fn waits_for_the_human(&self) -> bool {
+        self.attentions
+            .iter()
+            .any(|open_attention| match open_attention.subject {
+                AttentionSubject::ProviderUnavailable => {
+                    self.only_the_human_can_repeat_the_turn_after_an_outage()
+                }
+                _ => true,
+            })
+    }
+
+    fn only_the_human_can_repeat_the_turn_after_an_outage(&self) -> bool {
+        matches!(
+            self.phase(),
+            Some(StepPhase::Standing {
+                cause: Standstill::ProviderUnavailable,
+            })
+        ) && !self.turn_is_due()
     }
 
     fn human_wait_milliseconds_until(&self, moment: Timestamp) -> u64 {
