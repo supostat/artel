@@ -26,6 +26,7 @@ impl Daemon {
         if title.is_empty() {
             return Err(DaemonError::EmptyTitle.into());
         }
+        self.copies_of(&project)?;
         let project_directory = self
             .data_directory
             .project_directory(&project)

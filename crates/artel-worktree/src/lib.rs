@@ -7,6 +7,7 @@ mod git;
 mod project_copies;
 mod script_outcome;
 mod task_copy;
+mod title_slug;
 mod uncommitted_changes;
 
 pub use checkpoint::Checkpoint;

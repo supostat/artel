@@ -8,8 +8,8 @@ use artel_proto::{
     AttentionOption, AttentionReason, ChosenAnswer, CopyScript, EventKind, StepProgress,
     TaskOutcome,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, soon};
-use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, names_of};
+use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
+use task_stage::{PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of};
 
 const ONE_STEP: &str = r#"
 [[step]]
@@ -126,6 +126,21 @@ async fn answer_retry_runs_setup_again_in_the_same_copy_and_the_first_turn_start
         "installed\n"
     );
     assert_eq!(stage.state_of(SCRIPTED_AGENT).turns_taken().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn task_is_refused_while_the_settings_of_its_copy_are_wrong() {
+    let stage = stage();
+    stage.write_project_config("[worktree]\nbranch = \"task/{slug}\"\n");
+    let mut client = client_with_the_project(&stage).await;
+
+    let refusal = refusal_of(soon(client.create_task(PROJECT, "feature", TASK_TITLE)).await);
+
+    assert!(
+        refusal.contains("field `worktree.branch` must be a branch name with {number} in it"),
+        "the refusal does not name the field: {refusal}"
+    );
+    assert_eq!(names_of(&stage.events_of_the_task()), Vec::<String>::new());
 }
 
 #[tokio::test]

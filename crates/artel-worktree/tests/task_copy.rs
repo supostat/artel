@@ -14,7 +14,7 @@ use toml::Table;
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login: 2FA & вход";
-const BRANCH: &str = "task/7-fix-login-2fa";
+const BRANCH: &str = "task/7-fix-login-2fa-vhod";
 
 fn exclusions_added_to(repository: &DemoRepository) -> Vec<String> {
     read(&repository.main_copy().join(".git/info/exclude"))
@@ -62,7 +62,7 @@ fn section_of_a_real_project_config_gives_the_scripts_and_a_copy_in_the_data_dir
         copy.directory(),
         project_directory.worktrees_directory().join("demo-7")
     );
-    assert_eq!(copy.branch(), Some("work/fix-login-2fa/7"));
+    assert_eq!(copy.branch(), Some("work/fix-login-2fa-vhod/7"));
 }
 
 #[test]
@@ -91,6 +91,7 @@ fn value_of_a_wrong_form_is_refused_with_its_key() {
         ("root = \"copies\"", "root"),
         ("branch = \"task/{id}\"", "branch"),
         ("branch = \"\"", "branch"),
+        ("branch = \"task/{slug}\"", "branch"),
         ("base = 3", "base"),
         ("setup = \"make deps\"", "setup"),
         ("teardown = [1]", "teardown"),
@@ -125,6 +126,62 @@ fn copy_is_created_outside_the_repository_on_a_branch_named_by_number_and_slug()
     assert_eq!(
         read(&copy.directory().join("src/app.txt")),
         "first version\n"
+    );
+}
+
+fn branch_of_a_task_titled(title: &str, worktree_section: &str) -> String {
+    let repository = DemoRepository::new();
+    let copy = repository
+        .copies(worktree_section)
+        .create(TASK, title)
+        .unwrap();
+    copy.branch().unwrap().to_owned()
+}
+
+#[test]
+fn russian_letters_of_the_title_are_written_in_latin() {
+    let titles_and_branches = [
+        ("Починить вход по паролю", "task/7-pochinit-vhod-po-parolyu"),
+        (
+            "Съешь ЕЩЁ этих мягких французских булок",
+            "task/7-sesh-eshche-etih-myagkih-frantsuzskih-bulok",
+        ),
+        ("Жёлтый цвет; объём", "task/7-zheltyy-tsvet-obem"),
+    ];
+    for (title, branch) in titles_and_branches {
+        assert_eq!(branch_of_a_task_titled(title, ""), branch);
+    }
+}
+
+#[test]
+fn title_without_letters_and_digits_leaves_no_separator_in_the_branch() {
+    let schemes_and_branches = [
+        ("task/{number}-{slug}", "task/7"),
+        ("work/{slug}/{number}", "work/7"),
+        ("{slug}-{number}", "7"),
+        ("task/{number}.{slug}", "task/7"),
+        ("task/{slug}{number}", "task/7"),
+        ("{slug}/{slug}/{number}", "7"),
+    ];
+    for (scheme, branch) in schemes_and_branches {
+        assert_eq!(
+            branch_of_a_task_titled("?!", &format!("branch = {scheme:?}")),
+            branch,
+            "scheme {scheme}"
+        );
+    }
+}
+
+#[test]
+fn scheme_without_the_number_is_refused_with_the_reason() {
+    let section: Table = "branch = \"task/{slug}\"".parse().unwrap();
+
+    let refusal = CopySettings::from_section(&section).unwrap_err();
+
+    assert_eq!(
+        refusal.to_string(),
+        "field `worktree.branch` must be a branch name with {number} in it, \
+         because tasks with the same title would share one branch without it"
     );
 }
 
