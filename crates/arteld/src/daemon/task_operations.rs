@@ -364,6 +364,32 @@ impl Daemon {
                 listed.options = retry_or_abandon("Give the step another turn");
                 listed.output = self.text_of_body(task, last_failure)?;
             }
+            AttentionMatter::SignInRequired { agent, failure } => {
+                listed.question = format!(
+                    "{} is signed out of its account. Sign in with its own command line, \
+                     then give the step another turn, or abandon the task?",
+                    shown_agent(agent)
+                );
+                listed.options = retry_or_abandon("Give the step another turn");
+                listed.output = self.text_of_body(task, failure)?;
+            }
+            AttentionMatter::ProviderUnavailable {
+                agent,
+                began_at,
+                next_turn_at,
+                last_failure,
+            } => {
+                let next_turn = next_turn_at
+                    .map(|moment| format!(" The next turn starts at {moment}."))
+                    .unwrap_or_default();
+                listed.question = format!(
+                    "{} cannot reach its provider since {began_at}.{next_turn} \
+                     Give the step a turn now or abandon the task?",
+                    shown_agent(agent)
+                );
+                listed.options = retry_or_abandon("Give the step a turn now");
+                listed.output = self.text_of_body(task, last_failure)?;
+            }
             AttentionMatter::NoReadySignal => {
                 "The turn ended without a ready signal: signal that the step is ready \
                  or tell the agent how to go on."
@@ -398,6 +424,13 @@ fn show_decision_point(listed: &mut ListedAttention, decision_point: DecisionPoi
         .collect();
     listed.recommended = decision_point.recommended;
     listed.rationale = decision_point.rationale;
+}
+
+fn shown_agent(agent: Option<String>) -> String {
+    agent.map_or_else(
+        || "The agent".to_owned(),
+        |agent| format!("Agent `{agent}`"),
+    )
 }
 
 fn retry_or_abandon(what_retry_does: &str) -> Vec<AttentionOption> {

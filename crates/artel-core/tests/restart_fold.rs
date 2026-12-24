@@ -2,8 +2,11 @@ mod task_in_journal;
 
 use artel_core::attention::{AttentionMatter, DecisionOption};
 use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand};
-use artel_proto::{AttentionReason, EventKind, MessageDelivery};
-use task_in_journal::{TASK_TITLE, TaskInJournal, kinds, prompt_of};
+use artel_proto::{AttentionReason, EventKind, MessageDelivery, ProviderFailure};
+use task_in_journal::{
+    PLAIN_INTERRUPTION, TASK_TITLE, TaskInJournal, kinds, prompt_of, session_for,
+    session_for_the_agent_of_the_step,
+};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
 name = "feature"
@@ -47,9 +50,7 @@ fn task_before_its_first_turn(template: &str) -> TaskInJournal {
 }
 
 fn open_session_asked_for_implement() -> Vec<Effect> {
-    vec![Effect::OpenSession {
-        role: "implement".to_owned(),
-    }]
+    vec![session_for("implement")]
 }
 
 #[test]
@@ -63,7 +64,7 @@ fn turn_without_a_result_is_interrupted_and_followed_by_a_new_turn() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
     );
     assert_eq!(events[1].occurrence.turn, Some(1));
     assert_eq!(events[1].occurrence.step.as_deref(), Some("implement"));
@@ -101,7 +102,7 @@ fn ready_signal_given_before_the_interruption_still_starts_the_gate() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events)[1], EventKind::TurnInterrupted);
+    assert_eq!(kinds(&events)[1], PLAIN_INTERRUPTION);
     assert!(matches!(
         task.only_effect(),
         Effect::RunGate { attempt: 1, .. }
@@ -193,7 +194,10 @@ fn task_that_waited_at_the_attempt_ceiling_keeps_waiting_there() {
 
     assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
     assert_eq!(effects_after_the_restart, []);
-    assert_eq!(task.effects(), open_session_asked_for_implement());
+    assert_eq!(
+        task.effects(),
+        [session_for_the_agent_of_the_step("implement", "claude")]
+    );
 }
 
 #[test]
@@ -206,7 +210,7 @@ fn interrupted_turn_of_a_dialog_step_waits_for_the_human() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
     );
     assert_eq!(task.effects(), []);
     assert_eq!(task.state().attention_items(), []);
@@ -251,7 +255,7 @@ fn turn_over_its_limit_that_the_restart_interrupted_still_waits_for_the_human() 
         kinds(&events),
         [
             EventKind::DaemonStarted,
-            EventKind::TurnInterrupted,
+            PLAIN_INTERRUPTION,
             EventKind::AttentionRaised {
                 reason: AttentionReason::TurnTimedOut,
             },
@@ -295,7 +299,7 @@ fn restart_in_the_middle_of_a_turn_is_not_counted_as_a_failed_turn() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
     );
     assert_eq!(
         effects_after_the_restart,
@@ -327,4 +331,77 @@ fn stopped_turn_that_the_restart_interrupted_waits_for_a_message_and_keeps_its_n
         task.due_prompt().notes[..],
         [HarnessNote::Interruption { .. }]
     ));
+}
+
+fn task_paused_by_its_provider() -> TaskInJournal {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    let turn = task.start_the_due_turn();
+    task.refuse_the_turn(turn, ProviderFailure::ProviderUnavailable, &[]);
+    task
+}
+
+#[test]
+fn pause_that_has_not_ended_goes_on_after_the_restart() {
+    let mut task = task_paused_by_its_provider();
+    let effects_before_the_restart = task.effects();
+
+    let events = task.restart_the_daemon();
+
+    assert!(matches!(
+        effects_before_the_restart[..],
+        [Effect::WaitForTheProvider { .. }]
+    ));
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(task.effects(), effects_before_the_restart);
+}
+
+#[test]
+fn pause_that_ended_while_the_daemon_was_down_gives_a_turn_at_once() {
+    let mut task = task_paused_by_its_provider();
+    for _ in 1..=3 {
+        task.next_moment();
+    }
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted, EventKind::ProviderPauseEnded]
+    );
+    assert_eq!(task.effects(), open_session_asked_for_implement());
+}
+
+#[test]
+fn count_of_the_pauses_survives_the_restart() {
+    let mut task = task_paused_by_its_provider();
+    task.restart_the_daemon();
+    task.let_time_pass(30);
+    task.open_session_for("implement", "claude");
+    let turn = task.start_the_due_turn();
+
+    let events = task.refuse_the_turn(turn, ProviderFailure::ProviderUnavailable, &[]);
+
+    let EventKind::TurnInterrupted {
+        next_turn_at: Some(next_turn_at),
+        ..
+    } = events[0].occurrence.kind
+    else {
+        panic!("no pause: {events:?}");
+    };
+    let pause = next_turn_at.duration_since(events[0].occurrence.time);
+    assert_eq!(pause.as_secs(), 60);
+}
+
+#[test]
+fn step_keeps_the_agent_that_worked_on_it_after_the_restart() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    let turn = task.start_the_due_turn();
+    task.call_a_tool(turn);
+
+    task.restart_the_daemon();
+
+    assert_eq!(
+        task.effects(),
+        [session_for_the_agent_of_the_step("implement", "claude")]
+    );
 }

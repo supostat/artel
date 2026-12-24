@@ -3,7 +3,10 @@ mod task_in_journal;
 use artel_core::attention::{AttentionAnswer, AttentionMatter, DecisionOption};
 use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal};
 use artel_proto::{AttentionReason, Event, EventKind, MessageDelivery, StepMode, TaskOutcome};
-use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of};
+use task_in_journal::{
+    PLAIN_INTERRUPTION, TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, plain_interruption_of,
+    prompt_of, session_for,
+};
 
 const IMPLEMENT_WITH_A_GATE: &str = r#"
 name = "feature"
@@ -125,10 +128,7 @@ fn turn_over_its_limit_that_was_interrupted_waits_for_the_human() {
 
     assert_eq!(
         kinds(&events),
-        [
-            EventKind::TurnInterrupted,
-            raised(AttentionReason::TurnTimedOut)
-        ]
+        [PLAIN_INTERRUPTION, raised(AttentionReason::TurnTimedOut)]
     );
     assert_eq!(task.effects(), []);
 }
@@ -214,13 +214,8 @@ fn first_and_second_failed_turns_are_followed_by_a_new_turn() {
         let effects_after_the_failure = task.effects();
         task.open_session_for("implement", "claude");
 
-        assert_eq!(kinds(&events), [EventKind::TurnInterrupted]);
-        assert_eq!(
-            effects_after_the_failure,
-            [Effect::OpenSession {
-                role: "implement".to_owned()
-            }]
-        );
+        assert_eq!(kinds(&events), [PLAIN_INTERRUPTION]);
+        assert_eq!(effects_after_the_failure, [session_for("implement")]);
         assert_eq!(
             task.only_effect(),
             Effect::StartTurn {
@@ -243,7 +238,7 @@ fn third_failed_turn_in_a_row_is_shown_to_the_human_with_its_reason() {
     assert_eq!(
         kinds(&events),
         [
-            EventKind::TurnInterrupted,
+            PLAIN_INTERRUPTION,
             raised(AttentionReason::TurnsKeepFailing)
         ]
     );
@@ -263,7 +258,7 @@ fn retry_after_failing_turns_starts_the_count_anew() {
     let fifth_failure = fail_a_turn(&mut task, CONNECTION_LOST);
     let sixth_failure = fail_a_turn(&mut task, CONNECTION_LOST);
 
-    assert_eq!(kinds(&fifth_failure), [EventKind::TurnInterrupted]);
+    assert_eq!(kinds(&fifth_failure), [PLAIN_INTERRUPTION]);
     assert_eq!(
         kinds(&sixth_failure)[1..],
         [raised(AttentionReason::TurnsKeepFailing)]
@@ -392,7 +387,7 @@ fn stopped_and_interrupted_turn_waits_for_a_message_and_keeps_its_note() {
     task.queue_message(MessageDelivery::AfterTurn, "Сначала запусти тесты.");
     task.open_session_for("implement", "claude");
 
-    assert_eq!(kinds(&events), [EventKind::TurnInterrupted]);
+    assert_eq!(kinds(&events), [PLAIN_INTERRUPTION]);
     assert_eq!(effects_after_the_interruption, []);
     assert_eq!(task.due_prompt().notes, [interruption_of("Реализуй.")]);
 }
@@ -457,7 +452,7 @@ fn failed_turns_of_a_dialog_leave_their_words_and_never_ask() {
         task.queue_message(MessageDelivery::AfterTurn, "Продолжай.");
         let events = fail_a_turn(&mut task, CONNECTION_LOST);
 
-        assert_eq!(kinds(&events), [EventKind::TurnInterrupted]);
+        assert_eq!(kinds(&events), [PLAIN_INTERRUPTION]);
         assert_eq!(task.effects(), []);
     }
 
@@ -525,10 +520,7 @@ fn turn_that_an_earlier_daemon_started_after_three_failures_is_read_from_its_jou
     let moment = task.next_moment();
     let third_failure = task
         .state()
-        .decide(
-            TaskCommand::RecordTurnInterrupted { turn: third_turn },
-            moment,
-        )
+        .decide(plain_interruption_of(third_turn), moment)
         .unwrap()
         .remove(0);
     task.append_without_applying(third_failure);

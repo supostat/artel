@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CopyScript, MessageDelivery, PermissionOption, SignalSource, StepMode,
-    TaskOutcome, TaskStep,
+    AttentionReason, CopyScript, MessageDelivery, PermissionOption, ProviderFailure, SignalSource,
+    StepMode, TaskOutcome, TaskStep,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +86,8 @@ pub enum EventKind {
     },
     EngagementFailed {
         reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next_turn_at: Option<Timestamp>,
     },
     SessionOpened {
         session: String,
@@ -109,7 +111,15 @@ pub enum EventKind {
         stop_reason: String,
     },
     TurnTimedOut,
-    TurnInterrupted,
+    TurnInterrupted {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failure: Option<ProviderFailure>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next_agent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next_turn_at: Option<Timestamp>,
+    },
+    ProviderPauseEnded,
     ReadySignalled {
         source: SignalSource,
     },

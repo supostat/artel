@@ -54,7 +54,15 @@ impl StepPhase {
                 cause: Standstill::TurnsKeepFailing { .. },
             } => Some(AttentionSubject::TurnsKeepFailing),
             Self::Standing {
-                cause: Standstill::Quiet | Standstill::StoppedByTheHuman | Standstill::RetryAsked,
+                cause: Standstill::SignInRequired { .. },
+            } => Some(AttentionSubject::SignInRequired),
+            Self::Standing {
+                cause:
+                    Standstill::Quiet
+                    | Standstill::StoppedByTheHuman
+                    | Standstill::RetryAsked
+                    | Standstill::ProviderPause { .. }
+                    | Standstill::ProviderUnavailable,
             }
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }

@@ -11,7 +11,7 @@ use artel_proto::{
     AttentionReason, CopyScript, Event, EventKind, MessageDelivery, PermissionOption, StepMode,
     TaskOutcome,
 };
-use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
+use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds, session_for};
 
 const PLAN_WITH_APPROVAL: &str = r#"
 name = "feature"
@@ -702,12 +702,7 @@ fn retry_after_a_failed_copy_setup_prepares_the_copy_again() {
     );
     assert_eq!(effects_after_the_answer, [Effect::PrepareCopy]);
     assert_eq!(task.state().attention_items(), []);
-    assert_eq!(
-        task.effects(),
-        [Effect::OpenSession {
-            role: "implement".to_owned()
-        }]
-    );
+    assert_eq!(task.effects(), [session_for("implement")]);
 }
 
 #[test]
@@ -765,12 +760,7 @@ fn retry_after_a_failed_engagement_opens_a_session_again() {
             text: None,
         }]
     );
-    assert_eq!(
-        task.effects(),
-        [Effect::OpenSession {
-            role: "implement".to_owned()
-        }]
-    );
+    assert_eq!(task.effects(), [session_for("implement")]);
 }
 
 #[test]
@@ -838,12 +828,7 @@ fn step_that_no_longer_waits_for_a_turn_needs_no_agent() {
         }
     );
     assert_eq!(attention_in_dialog, []);
-    assert_eq!(
-        task.effects(),
-        [Effect::OpenSession {
-            role: "implement".to_owned()
-        }]
-    );
+    assert_eq!(task.effects(), [session_for("implement")]);
 }
 
 #[test]
@@ -855,12 +840,7 @@ fn failed_engagement_of_another_role_leaves_the_step_waiting_for_its_own_agent()
 
     assert_eq!(events.len(), 1);
     assert_eq!(task.state().attention_items(), []);
-    assert_eq!(
-        task.effects(),
-        [Effect::OpenSession {
-            role: "implement".to_owned()
-        }]
-    );
+    assert_eq!(task.effects(), [session_for("implement")]);
 }
 
 #[test]

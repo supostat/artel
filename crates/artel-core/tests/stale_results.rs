@@ -2,7 +2,9 @@ mod task_in_journal;
 
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
 use artel_proto::{EventKind, Occurrence, SignalSource, TaskOutcome};
-use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
+use task_in_journal::{
+    PLAIN_INTERRUPTION, TASK_NUMBER, TaskInJournal, kinds, plain_interruption_of,
+};
 
 const IMPLEMENT_WITH_A_GATE: &str = r#"
 name = "feature"
@@ -68,9 +70,9 @@ fn interruption_of_a_past_turn_is_recorded_and_changes_nothing() {
     let mut task = task_in_its_second_turn();
     let state_before = task.state().clone();
 
-    let events = task.handle(TaskCommand::RecordTurnInterrupted { turn: 1 });
+    let events = task.handle(plain_interruption_of(1));
 
-    assert_eq!(kinds(&events), [EventKind::TurnInterrupted]);
+    assert_eq!(kinds(&events), [PLAIN_INTERRUPTION]);
     assert_eq!(task.state(), &state_before);
 }
 

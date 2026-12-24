@@ -7,7 +7,7 @@ use artel_core::task::{
 use artel_proto::{
     Approval, AttentionReason, CopyScript, EventKind, SignalSource, StepMode, TaskOutcome,
 };
-use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of};
+use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of, session_for};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
 name = "feature"
@@ -136,12 +136,7 @@ fn prepared_copy_asks_for_a_session_of_the_role_of_the_step() {
 
     task.prepare_the_copy();
 
-    assert_eq!(
-        task.effects(),
-        [Effect::OpenSession {
-            role: "implement".to_owned()
-        }]
-    );
+    assert_eq!(task.effects(), [session_for("implement")]);
 }
 
 #[test]
@@ -400,12 +395,7 @@ fn step_of_another_role_asks_for_a_session_of_that_role() {
     let effects_before_the_session = task.effects();
     task.open_session_for("review", "codex");
 
-    assert_eq!(
-        effects_before_the_session,
-        [Effect::OpenSession {
-            role: "review".to_owned()
-        }]
-    );
+    assert_eq!(effects_before_the_session, [session_for("review")]);
     assert!(matches!(
         task.only_effect(),
         Effect::StartTurn { turn: 2, .. }

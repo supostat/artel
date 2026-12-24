@@ -1,5 +1,6 @@
 use agent_client_protocol::v1::schema::{ToolCallId, ToolCallUpdateFields};
 use artel_proto::EventKind;
+use jiff::Timestamp;
 
 use super::wire_form::wire_name;
 
@@ -9,6 +10,7 @@ pub(crate) struct ToolCallProgress {
     kind: Option<String>,
     status: Option<String>,
     updates_not_reported_yet: Vec<String>,
+    last_update_at: Timestamp,
 }
 
 impl ToolCallProgress {
@@ -19,6 +21,7 @@ impl ToolCallProgress {
             kind: None,
             status: None,
             updates_not_reported_yet: Vec::new(),
+            last_update_at: Timestamp::now(),
         }
     }
 
@@ -42,6 +45,11 @@ impl ToolCallProgress {
             self.status = Some(wire_name(status));
         }
         self.updates_not_reported_yet.push(update);
+        self.last_update_at = Timestamp::now();
+    }
+
+    pub(crate) fn last_update_at(&self) -> Timestamp {
+        self.last_update_at
     }
 
     pub(crate) fn has_updates_to_report(&self) -> bool {

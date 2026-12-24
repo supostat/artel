@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use artel_proto::{
-    AttentionReason, BodyReference, CopyScript, Event, EventKind, Occurrence, SignalSource,
-    StepMode, TaskOutcome, TaskStep,
+    AttentionReason, BodyReference, CopyScript, Event, EventKind, Occurrence, ProviderFailure,
+    SignalSource, StepMode, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 
@@ -13,11 +13,14 @@ use super::copy_state::CopyState;
 use super::failed_engagement::FailedEngagement;
 use super::message_queue::MessageQueue;
 use super::open_attention::OpenAttention;
+use super::provider_outage::ProviderOutage;
 use super::session::Session;
 use super::standstill::Standstill;
+use super::step_agent::StepAgent;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
 use super::turn_course::TurnCourse;
+use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
     Effect, FailedGateCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
@@ -282,14 +285,35 @@ impl TaskState {
                 self.finish_copy_script(*script, *exit_code, *timed_out, body);
             }
             EventKind::SessionOpened { session } => self.open_session(session, occurrence),
-            EventKind::EngagementFailed { reason } => {
-                self.leave_the_due_turn_without_an_agent(reason, body, occurrence);
-            }
+            EventKind::EngagementFailed {
+                reason,
+                next_turn_at: None,
+            } => self.leave_the_due_turn_without_an_agent(reason, body, occurrence),
+            EventKind::EngagementFailed {
+                next_turn_at: Some(next_turn_at),
+                ..
+            } => self.pause_without_a_stand_in(*next_turn_at, occurrence),
             EventKind::ToolsConnected => self.connect_tools(),
             EventKind::TurnStarted => self.start_turn(occurrence),
             EventKind::TurnEnded { .. } => self.end_turn(occurrence),
             EventKind::TurnTimedOut => self.let_the_turn_time_out(occurrence),
-            EventKind::TurnInterrupted => self.interrupt_turn(body, occurrence),
+            EventKind::TurnInterrupted {
+                failure,
+                next_agent,
+                next_turn_at,
+            } => self.interrupt_turn(
+                TurnFailure {
+                    text: body,
+                    of_the_provider: *failure,
+                    next_agent: next_agent.as_deref(),
+                    next_turn_at: *next_turn_at,
+                },
+                occurrence,
+            ),
+            EventKind::ProviderPauseEnded => self.end_the_provider_pause(),
+            EventKind::ToolCall { .. } | EventKind::ToolStepDone => {
+                self.see_the_agent_at_work(occurrence);
+            }
             EventKind::TurnStopped => self.request_the_stop_of_turn(occurrence),
             EventKind::ReadySignalled { source } => self.accept_ready_signal(*source, occurrence),
             EventKind::ToolAsk {
@@ -380,8 +404,6 @@ impl TaskState {
             | EventKind::AgentRejected { .. }
             | EventKind::SessionLoaded { .. }
             | EventKind::AgentMessage
-            | EventKind::ToolCall { .. }
-            | EventKind::ToolStepDone
             | EventKind::Unrecognized => {}
         }
         self.forget_the_failed_engagement_unless_a_turn_is_due();
@@ -410,7 +432,7 @@ impl TaskState {
             task_title: self.title.clone(),
             instruction: entered_step.instruction.clone(),
         };
-        self.activity = Activity::OnStep(StepVisit {
+        self.activity = Activity::OnStep(Box::new(StepVisit {
             step: *step,
             mode: entered_step.mode,
             attempt: 1,
@@ -420,7 +442,12 @@ impl TaskState {
             notes: rework_note.into_iter().chain([instruction]).collect(),
             phase: StepPhase::QUIET,
             failed_engagement: None,
-        });
+            agent_of_the_step: None,
+            provider_outage: None,
+        }));
+        if let Some(session) = &mut self.session {
+            session.awaits_a_new_choice_of_the_agent = session.stands_in_for_a_refused_agent;
+        }
     }
 
     fn pass_step(&mut self) {
@@ -524,8 +551,20 @@ impl TaskState {
                 agent: occurrence.agent.clone(),
                 model: occurrence.model.clone(),
                 tools_connected: keeps_the_connected_tools,
+                stands_in_for_a_refused_agent: self
+                    .is_a_stand_in_on_this_step(occurrence.agent.as_deref()),
+                awaits_a_new_choice_of_the_agent: false,
             });
         }
+    }
+
+    fn is_a_stand_in_on_this_step(&self, agent: Option<&str>) -> bool {
+        self.visit().is_some_and(|visit| {
+            let works_as_a_stand_in = visit.agent_of_the_step.as_ref().is_some_and(|step_agent| {
+                step_agent.stands_in_for_a_refused_agent && agent == Some(step_agent.name.as_str())
+            });
+            works_as_a_stand_in || !refused_agents_of(visit).is_empty()
+        })
     }
 
     fn leave_the_due_turn_without_an_agent(
@@ -534,9 +573,7 @@ impl TaskState {
         rejections: Option<&BodyReference>,
         occurrence: &Occurrence,
     ) {
-        let is_the_role_of_the_step = self
-            .current_step()
-            .is_some_and(|step| occurrence.role.as_deref() == Some(step.role.as_str()));
+        let is_the_role_of_the_step = self.is_the_role_of_the_step(occurrence.role.as_deref());
         if let Activity::OnStep(visit) = &mut self.activity
             && is_the_role_of_the_step
         {
@@ -544,6 +581,63 @@ impl TaskState {
                 reason: reason.to_owned(),
                 rejections: rejections.cloned(),
             });
+        }
+    }
+
+    fn pause_without_a_stand_in(&mut self, next_turn_at: Timestamp, occurrence: &Occurrence) {
+        let is_the_role_of_the_step = self.is_the_role_of_the_step(occurrence.role.as_deref());
+        if let Activity::OnStep(visit) = &mut self.activity
+            && let Some(outage) = &mut visit.provider_outage
+            && matches!(visit.phase, StepPhase::Standing { .. })
+            && is_the_role_of_the_step
+        {
+            outage.last_until(occurrence.time);
+            outage.begin_a_pause();
+            visit.phase = StepPhase::Standing {
+                cause: Standstill::ProviderPause {
+                    until: next_turn_at,
+                },
+            };
+        }
+    }
+
+    fn end_the_provider_pause(&mut self) {
+        if matches!(
+            self.phase(),
+            Some(StepPhase::Standing {
+                cause: Standstill::ProviderPause { .. },
+            })
+        ) {
+            self.move_to(StepPhase::QUIET);
+        }
+    }
+
+    fn see_the_agent_at_work(&mut self, occurrence: &Occurrence) {
+        if !self.is_written_on_the_current_step(occurrence) {
+            return;
+        }
+        if let Some(course) = self.course_of_the_running_turn(occurrence.turn) {
+            course.last_tool_call_at = Some(occurrence.time);
+            self.keep_the_step_with_its_working_agent();
+        }
+    }
+
+    fn keep_the_step_with_its_working_agent(&mut self) {
+        let working_agent = self.session.as_ref().and_then(|session| {
+            session.agent.as_ref().map(|agent| StepAgent {
+                name: agent.clone(),
+                stands_in_for_a_refused_agent: session.stands_in_for_a_refused_agent,
+            })
+        });
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.agent_of_the_step = working_agent;
+        }
+        self.forget_the_provider_outage();
+    }
+
+    fn forget_the_provider_outage(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.provider_outage = None;
         }
     }
 
@@ -605,6 +699,9 @@ impl TaskState {
         self.agent_milliseconds += milliseconds_between(started_at, occurrence.time);
         self.permission_requests.clear();
         self.forget_the_failed_turns();
+        if !course.stop_requested && !course.timed_out {
+            self.keep_the_step_with_its_working_agent();
+        }
         let phase = match course {
             TurnCourse {
                 stop_requested: true,
@@ -622,7 +719,7 @@ impl TaskState {
         self.move_to(phase);
     }
 
-    fn interrupt_turn(&mut self, failure: Option<&BodyReference>, occurrence: &Occurrence) {
+    fn interrupt_turn(&mut self, failure: TurnFailure, occurrence: &Occurrence) {
         let (turn, course, running_since) = match self.phase().cloned() {
             Some(StepPhase::TurnRunning {
                 turn,
@@ -638,11 +735,11 @@ impl TaskState {
         if let Some(started_at) = running_since {
             self.agent_milliseconds += milliseconds_between(started_at, occurrence.time);
         }
-        self.session = None;
+        let failed_agent = self.session.take().and_then(|session| session.agent);
         self.permission_requests.clear();
         let failed_by_itself =
             running_since.is_some() && !course.stop_requested && !course.timed_out;
-        if failed_by_itself {
+        if failed_by_itself && failure.of_the_provider.is_none() {
             self.count_the_failed_turn();
         }
         if let (false, Some(signal)) = (course.stop_requested, course.signal) {
@@ -654,10 +751,13 @@ impl TaskState {
             Standstill::StoppedByTheHuman
         } else if course.timed_out {
             Standstill::TurnTimedOut
-        } else if failed_by_itself && self.failed_turns_wait_for_the_human() {
-            Standstill::TurnsKeepFailing {
-                last_failure: failure.cloned(),
-            }
+        } else if let Some(started_at) = running_since {
+            self.standstill_after_a_failure(
+                failure,
+                failed_agent,
+                course.last_tool_call_at.unwrap_or(started_at),
+                occurrence.time,
+            )
         } else {
             Standstill::Quiet
         };
@@ -667,6 +767,45 @@ impl TaskState {
             visit
                 .notes
                 .extend(course.prompt.notes_to_repeat_after_an_interruption());
+        }
+    }
+
+    fn standstill_after_a_failure(
+        &mut self,
+        failure: TurnFailure,
+        failed_agent: Option<String>,
+        last_seen_working_at: Timestamp,
+        failed_at: Timestamp,
+    ) -> Standstill {
+        match failure.of_the_provider {
+            Some(ProviderFailure::SignInRequired) => Standstill::SignInRequired {
+                agent: failed_agent,
+                failure: failure.text.cloned(),
+            },
+            Some(ProviderFailure::ProviderUnavailable) => {
+                if let Activity::OnStep(visit) = &mut self.activity {
+                    let outage = visit
+                        .provider_outage
+                        .get_or_insert_with(|| ProviderOutage::begun_at(last_seen_working_at));
+                    outage.last_until(failed_at);
+                    outage.last_failure = failure.text.cloned();
+                    outage.failed_agent = failed_agent.clone();
+                    if failure.next_agent.is_some() {
+                        outage.refused_agents.extend(failed_agent);
+                        return Standstill::Quiet;
+                    }
+                    if let Some(until) = failure.next_turn_at {
+                        outage.begin_a_pause();
+                        return Standstill::ProviderPause { until };
+                    }
+                    outage.wait_for_the_human();
+                }
+                Standstill::ProviderUnavailable
+            }
+            None if self.failed_turns_wait_for_the_human() => Standstill::TurnsKeepFailing {
+                last_failure: failure.text.cloned(),
+            },
+            None => Standstill::Quiet,
         }
     }
 
@@ -717,6 +856,7 @@ impl TaskState {
     }
 
     fn take_blocked_signal(&mut self, reason: &str, occurrence: &Occurrence) {
+        self.see_the_agent_at_work(occurrence);
         if let Some(course) = self.course_of_the_running_turn(occurrence.turn) {
             course.signal = Some(TurnSignal::Blocked {
                 reason: reason.to_owned(),
@@ -725,22 +865,22 @@ impl TaskState {
     }
 
     fn course_of_the_running_turn(&mut self, turn: Option<u64>) -> Option<&mut TurnCourse> {
-        match &mut self.activity {
-            Activity::OnStep(StepVisit {
-                phase:
-                    StepPhase::TurnRunning {
-                        turn: running,
-                        course,
-                        ..
-                    },
+        let Activity::OnStep(visit) = &mut self.activity else {
+            return None;
+        };
+        match &mut visit.phase {
+            StepPhase::TurnRunning {
+                turn: running,
+                course,
                 ..
-            }) if turn == Some(*running) => Some(course),
+            } if turn == Some(*running) => Some(course),
             _ => None,
         }
     }
 
     fn take_question(&mut self, question: AgentQuestion, occurrence: &Occurrence) {
         if self.runs_turn(occurrence.turn) {
+            self.see_the_agent_at_work(occurrence);
             self.asked_questions += 1;
             self.questions.push(AskedQuestion {
                 asked: self.asked_questions,
@@ -836,8 +976,34 @@ impl TaskState {
                 if waits_for_what_a_dialog_does_not_ask {
                     visit.phase = StepPhase::QUIET;
                 }
+                let harness_was_to_repeat_the_turn = match &visit.phase {
+                    StepPhase::Standing {
+                        cause: Standstill::ProviderPause { .. },
+                    } => true,
+                    StepPhase::Standing {
+                        cause: Standstill::Quiet,
+                    } => !visit.notes.is_empty(),
+                    _ => false,
+                };
+                if let Some(outage) = &mut visit.provider_outage
+                    && harness_was_to_repeat_the_turn
+                {
+                    outage.wait_for_the_human();
+                    visit.phase = StepPhase::Standing {
+                        cause: Standstill::ProviderUnavailable,
+                    };
+                }
             }
             StepMode::Auto => {
+                let waits_to_be_told_to_repeat_the_turn = matches!(
+                    visit.phase,
+                    StepPhase::Standing {
+                        cause: Standstill::ProviderUnavailable,
+                    }
+                );
+                if waits_to_be_told_to_repeat_the_turn {
+                    visit.phase = StepPhase::QUIET;
+                }
                 let nothing_moves_the_step =
                     visit.phase == StepPhase::QUIET && visit.notes.is_empty();
                 if nothing_moves_the_step {
@@ -929,9 +1095,15 @@ impl TaskState {
                 Some(DecisionOption::RETRY),
             ) => {
                 self.forget_the_failed_turns();
-                self.move_to(StepPhase::Standing {
-                    cause: Standstill::RetryAsked,
-                });
+                self.forget_the_provider_outage();
+                self.repeat_the_turn_of_a_standing_step();
+            }
+            (
+                AttentionSubject::SignInRequired | AttentionSubject::ProviderUnavailable,
+                Some(DecisionOption::RETRY),
+            ) => {
+                self.forget_the_provider_outage();
+                self.repeat_the_turn_of_a_standing_step();
             }
             (
                 AttentionSubject::AttemptCeiling
@@ -939,9 +1111,12 @@ impl TaskState {
                 | AttentionSubject::CopySetupFailed
                 | AttentionSubject::NoAgentEngaged
                 | AttentionSubject::TurnTimedOut
-                | AttentionSubject::TurnsKeepFailing,
+                | AttentionSubject::TurnsKeepFailing
+                | AttentionSubject::SignInRequired
+                | AttentionSubject::ProviderUnavailable,
                 Some(DecisionOption::ABANDON),
             ) => {
+                self.agent_milliseconds = self.agent_milliseconds_until(resolved_at);
                 self.activity = Activity::Closing {
                     outcome: TaskOutcome::Abandoned,
                 };
@@ -950,6 +1125,14 @@ impl TaskState {
                 self.take_answer(asked, choice, text);
             }
             _ => {}
+        }
+    }
+
+    fn repeat_the_turn_of_a_standing_step(&mut self) {
+        if matches!(self.phase(), Some(StepPhase::Standing { .. })) {
+            self.move_to(StepPhase::Standing {
+                cause: Standstill::RetryAsked,
+            });
         }
     }
 
@@ -1036,6 +1219,7 @@ impl TaskState {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.reminded = false;
         }
+        self.forget_the_provider_outage();
         if self.holds_unsent_messages() {
             return self.standstill_until_the_messages_are_read();
         }
@@ -1130,6 +1314,9 @@ impl TaskState {
             awaited.push(AttentionSubject::NoAgentEngaged);
         }
         awaited.extend(self.subject_of_the_phase());
+        if self.lasting_outage_is_shown() {
+            awaited.push(AttentionSubject::ProviderUnavailable);
+        }
         awaited.extend(self.questions.iter().map(|asked_question| {
             AttentionSubject::AgentQuestion {
                 asked: asked_question.asked,
@@ -1147,9 +1334,30 @@ impl TaskState {
         let subject = self.phase()?.awaited_subject()?;
         let settled_by_the_words_of_the_human = matches!(
             subject,
-            AttentionSubject::TurnTimedOut | AttentionSubject::TurnsKeepFailing
+            AttentionSubject::TurnTimedOut
+                | AttentionSubject::TurnsKeepFailing
+                | AttentionSubject::SignInRequired
         ) && self.turn_is_due();
         (!settled_by_the_words_of_the_human).then_some(subject)
+    }
+
+    fn lasting_outage_is_shown(&self) -> bool {
+        let Some(visit) = self.visit() else {
+            return false;
+        };
+        let needs_the_human = visit
+            .provider_outage
+            .as_ref()
+            .is_some_and(|outage| outage.needs_the_human);
+        let step_waits_for_the_provider = match &visit.phase {
+            StepPhase::TurnRunning { .. }
+            | StepPhase::TurnOrphaned { .. }
+            | StepPhase::Standing {
+                cause: Standstill::ProviderPause { .. } | Standstill::ProviderUnavailable,
+            } => true,
+            _ => self.turn_is_due(),
+        };
+        needs_the_human && step_waits_for_the_provider && visit.failed_engagement.is_none()
     }
 
     fn attends_to(&self, subject: &AttentionSubject) -> bool {
@@ -1195,6 +1403,34 @@ impl TaskState {
                 AttentionMatter::TurnsKeepFailing {
                     failed_turns_in_a_row: visit.failed_turns_in_a_row,
                     last_failure: last_failure.clone(),
+                }
+            }
+            AttentionSubject::SignInRequired => {
+                let StepPhase::Standing {
+                    cause: Standstill::SignInRequired { agent, failure },
+                } = self.phase()?
+                else {
+                    return None;
+                };
+                AttentionMatter::SignInRequired {
+                    agent: agent.clone(),
+                    failure: failure.clone(),
+                }
+            }
+            AttentionSubject::ProviderUnavailable => {
+                let visit = self.visit()?;
+                let outage = visit.provider_outage.as_ref()?;
+                let next_turn_at = match visit.phase {
+                    StepPhase::Standing {
+                        cause: Standstill::ProviderPause { until },
+                    } => Some(until),
+                    _ => None,
+                };
+                AttentionMatter::ProviderUnavailable {
+                    agent: outage.failed_agent.clone(),
+                    began_at: outage.began_at,
+                    next_turn_at,
+                    last_failure: outage.last_failure.clone(),
                 }
             }
             AttentionSubject::Blocked => {
@@ -1312,8 +1548,15 @@ impl TaskState {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
             }
             Activity::OnStep(visit) => match &visit.phase {
-                StepPhase::TurnOrphaned { turn, .. } => {
-                    Some(self.occurrence_of_turn(time, *turn, EventKind::TurnInterrupted))
+                StepPhase::TurnOrphaned { turn, .. } => Some(self.occurrence_of_turn(
+                    time,
+                    *turn,
+                    self.interruption_of_turn(*turn, None, Vec::new(), time),
+                )),
+                StepPhase::Standing {
+                    cause: Standstill::ProviderPause { until },
+                } if *until <= time => {
+                    Some(self.occurrence_on_current_step(time, EventKind::ProviderPauseEnded))
                 }
                 StepPhase::Passing => {
                     Some(self.occurrence_on_current_step(time, EventKind::StepPassed))
@@ -1387,8 +1630,16 @@ impl TaskState {
                 occurrence
             }
             TaskCommand::RecordEngagementFailed { role, reason } => {
-                let mut occurrence =
-                    self.occurrence_on_current_step(time, EventKind::EngagementFailed { reason });
+                let next_turn_at = self
+                    .lacks_a_stand_in(&role)
+                    .then(|| self.end_of_the_next_pause(time));
+                let mut occurrence = self.occurrence_on_current_step(
+                    time,
+                    EventKind::EngagementFailed {
+                        reason,
+                        next_turn_at,
+                    },
+                );
                 occurrence.role = Some(role);
                 occurrence
             }
@@ -1410,9 +1661,15 @@ impl TaskState {
             TaskCommand::RecordTurnTimedOut { turn } => {
                 self.occurrence_of_turn(time, turn, EventKind::TurnTimedOut)
             }
-            TaskCommand::RecordTurnInterrupted { turn } => {
-                self.occurrence_of_turn(time, turn, EventKind::TurnInterrupted)
-            }
+            TaskCommand::RecordTurnInterrupted {
+                turn,
+                provider_failure,
+                candidates,
+            } => self.occurrence_of_turn(
+                time,
+                turn,
+                self.interruption_of_turn(turn, provider_failure, candidates, time),
+            ),
             TaskCommand::SignalReady(ReadySignal::FromAgent { turn }) => self.occurrence_of_turn(
                 time,
                 turn,
@@ -1554,6 +1811,65 @@ impl TaskState {
         })
     }
 
+    fn interruption_of_turn(
+        &self,
+        turn: u64,
+        failure: Option<ProviderFailure>,
+        candidates: Vec<String>,
+        time: Timestamp,
+    ) -> EventKind {
+        let harness_repeats_the_turn = failure == Some(ProviderFailure::ProviderUnavailable)
+            && self.visit().is_some_and(|visit| {
+                visit.mode == StepMode::Auto
+                    && matches!(
+                        &visit.phase,
+                        StepPhase::TurnRunning { turn: running, course, .. }
+                            if *running == turn && course.goes_on_undisturbed()
+                    )
+            });
+        if !harness_repeats_the_turn {
+            return EventKind::TurnInterrupted {
+                failure,
+                next_agent: None,
+                next_turn_at: None,
+            };
+        }
+        let next_agent = self.first_not_refused_of(candidates);
+        let next_turn_at = next_agent
+            .is_none()
+            .then(|| self.end_of_the_next_pause(time));
+        EventKind::TurnInterrupted {
+            failure,
+            next_agent,
+            next_turn_at,
+        }
+    }
+
+    fn first_not_refused_of(&self, candidates: Vec<String>) -> Option<String> {
+        let visit = self.visit()?;
+        if visit.agent_of_the_step.is_some() {
+            return None;
+        }
+        let refusing_agent = self.session.as_ref()?.agent.as_ref()?;
+        candidates.into_iter().find(|candidate| {
+            candidate != refusing_agent && !refused_agents_of(visit).contains(candidate)
+        })
+    }
+
+    fn lacks_a_stand_in(&self, role: &str) -> bool {
+        let some_agent_was_refused = self
+            .visit()
+            .is_some_and(|visit| !refused_agents_of(visit).is_empty());
+        some_agent_was_refused && self.turn_is_due() && self.is_the_role_of_the_step(Some(role))
+    }
+
+    fn end_of_the_next_pause(&self, time: Timestamp) -> Timestamp {
+        let outage = self
+            .visit()
+            .and_then(|visit| visit.provider_outage.as_ref());
+        time + outage.map_or_else(ProviderOutage::first_pause, ProviderOutage::next_pause)
+    }
+
     fn event_of_answer(
         &self,
         open_attention: &OpenAttention,
@@ -1587,7 +1903,9 @@ impl TaskState {
                 AttentionSubject::CopySetupFailed
                 | AttentionSubject::NoAgentEngaged
                 | AttentionSubject::TurnTimedOut
-                | AttentionSubject::TurnsKeepFailing,
+                | AttentionSubject::TurnsKeepFailing
+                | AttentionSubject::SignInRequired
+                | AttentionSubject::ProviderUnavailable,
                 AttentionAnswer::Option(option),
             ) if option == DecisionOption::RETRY || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
@@ -1620,6 +1938,8 @@ impl TaskState {
                 | AttentionSubject::NoAgentEngaged
                 | AttentionSubject::TurnTimedOut
                 | AttentionSubject::TurnsKeepFailing
+                | AttentionSubject::SignInRequired
+                | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),
@@ -1690,8 +2010,18 @@ impl TaskState {
                 }],
                 Some(_) => vec![Effect::OpenSession {
                     role: step.role.clone(),
+                    agent_of_the_step: visit
+                        .agent_of_the_step
+                        .as_ref()
+                        .map(|step_agent| step_agent.name.clone()),
+                    refused_agents: refused_agents_of(visit).to_vec(),
                 }],
-                None => Vec::new(),
+                None => match visit.phase {
+                    StepPhase::Standing {
+                        cause: Standstill::ProviderPause { until },
+                    } => vec![Effect::WaitForTheProvider { until }],
+                    _ => Vec::new(),
+                },
             },
             StepPhase::TurnRunning {
                 turn,
@@ -1756,9 +2086,14 @@ impl TaskState {
     }
 
     fn session_serves(&self, role: &str) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.role == role)
+        self.session.as_ref().is_some_and(|session| {
+            session.role == role && !session.awaits_a_new_choice_of_the_agent
+        })
+    }
+
+    fn is_the_role_of_the_step(&self, role: Option<&str>) -> bool {
+        self.current_step()
+            .is_some_and(|step| role == Some(step.role.as_str()))
     }
 
     fn is_open(&self) -> bool {
@@ -1946,6 +2281,13 @@ impl TaskState {
         occurrence.attempt = Some(attempt);
         occurrence
     }
+}
+
+fn refused_agents_of(visit: &StepVisit) -> &[String] {
+    visit
+        .provider_outage
+        .as_ref()
+        .map_or(&[], |outage| &outage.refused_agents)
 }
 
 fn milliseconds_between(earlier: Timestamp, later: Timestamp) -> u64 {

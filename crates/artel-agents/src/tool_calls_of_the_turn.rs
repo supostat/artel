@@ -1,5 +1,6 @@
 use agent_client_protocol::v1::schema::{ToolCallId, ToolCallUpdateFields};
 use artel_proto::EventKind;
+use jiff::Timestamp;
 
 use super::tool_call_progress::ToolCallProgress;
 
@@ -21,11 +22,14 @@ impl ToolCallsOfTheTurn {
         (progress.event_kind() != shown_before).then(|| progress.report())
     }
 
-    pub(crate) fn reports_of_the_rest(&mut self) -> Vec<(EventKind, String)> {
+    pub(crate) fn reports_of_the_rest(&mut self) -> Vec<(Timestamp, EventKind, String)> {
         self.calls
             .iter_mut()
             .filter(|progress| progress.has_updates_to_report())
-            .map(ToolCallProgress::report)
+            .map(|progress| {
+                let (kind, body) = progress.report();
+                (progress.last_update_at(), kind, body)
+            })
             .collect()
     }
 

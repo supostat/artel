@@ -166,9 +166,9 @@ impl Daemon {
             return Ok(());
         }
         match awaited_effect {
-            None => Ok(()),
+            None | Some(Effect::WaitForTheProvider { .. }) => Ok(()),
             Some(Effect::PrepareCopy) => self.prepare_copy(task),
-            Some(Effect::OpenSession { role }) => self.open_session(task, role),
+            Some(Effect::OpenSession { role, .. }) => self.open_session(task, role),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
             Some(Effect::RunGate {
@@ -320,7 +320,7 @@ impl Daemon {
                 Ok(())
             }
             _ => {
-                self.handle(task, TaskCommand::RecordTurnInterrupted { turn }, None)?;
+                self.handle(task, interruption_without_a_provider_failure(turn), None)?;
                 Ok(())
             }
         }
@@ -860,7 +860,7 @@ impl Daemon {
     ) -> Result<(), DaemonError> {
         self.handle(
             task,
-            TaskCommand::RecordTurnInterrupted { turn },
+            interruption_without_a_provider_failure(turn),
             Some(failure.as_bytes()),
         )?;
         Ok(())
@@ -905,6 +905,14 @@ impl Daemon {
             draft.body.as_deref().map(str::as_bytes),
         )?;
         Ok(())
+    }
+}
+
+fn interruption_without_a_provider_failure(turn: u64) -> TaskCommand {
+    TaskCommand::RecordTurnInterrupted {
+        turn,
+        provider_failure: None,
+        candidates: Vec::new(),
     }
 }
 

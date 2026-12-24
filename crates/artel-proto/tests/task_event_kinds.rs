@@ -1,6 +1,6 @@
 use artel_proto::{
-    Approval, AttentionReason, CopyScript, Event, EventKind, Occurrence, SignalSource, StepMode,
-    TaskOutcome, TaskStep,
+    Approval, AttentionReason, CopyScript, Event, EventKind, Occurrence, ProviderFailure,
+    SignalSource, StepMode, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -127,13 +127,65 @@ fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
         (EventKind::StepPassed, "step_passed"),
         (EventKind::TurnStarted, "turn_started"),
         (EventKind::TurnTimedOut, "turn_timed_out"),
-        (EventKind::TurnInterrupted, "turn_interrupted"),
+        (
+            EventKind::TurnInterrupted {
+                failure: None,
+                next_agent: None,
+                next_turn_at: None,
+            },
+            "turn_interrupted",
+        ),
+        (EventKind::ProviderPauseEnded, "provider_pause_ended"),
         (EventKind::StepApproved, "step_approved"),
         (EventKind::StepRejected, "step_rejected"),
     ] {
         let json = written_and_read_back(kind);
 
         assert_eq!(kind_fields(&json), json!({ "type": type_name }));
+    }
+}
+
+#[test]
+fn turn_interrupted_by_the_provider_carries_the_failure_and_what_follows_it() {
+    let kinds_and_fields = [
+        (
+            EventKind::TurnInterrupted {
+                failure: Some(ProviderFailure::SignInRequired),
+                next_agent: None,
+                next_turn_at: None,
+            },
+            json!({ "type": "turn_interrupted", "failure": "sign_in_required" }),
+        ),
+        (
+            EventKind::TurnInterrupted {
+                failure: Some(ProviderFailure::ProviderUnavailable),
+                next_agent: Some("codex".to_owned()),
+                next_turn_at: None,
+            },
+            json!({
+                "type": "turn_interrupted",
+                "failure": "provider_unavailable",
+                "next_agent": "codex",
+            }),
+        ),
+        (
+            EventKind::TurnInterrupted {
+                failure: Some(ProviderFailure::ProviderUnavailable),
+                next_agent: None,
+                next_turn_at: Some("2026-12-23T18:45:30Z".parse().unwrap()),
+            },
+            json!({
+                "type": "turn_interrupted",
+                "failure": "provider_unavailable",
+                "next_turn_at": "2026-12-23T18:45:30Z",
+            }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
     }
 }
 

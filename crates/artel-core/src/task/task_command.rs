@@ -1,4 +1,4 @@
-use artel_proto::{CopyScript, MessageDelivery, StepMode};
+use artel_proto::{CopyScript, MessageDelivery, ProviderFailure, StepMode};
 use serde_json::Value;
 
 use super::{ReadySignal, Remark};
@@ -35,6 +35,8 @@ pub enum TaskCommand {
     },
     RecordTurnInterrupted {
         turn: u64,
+        provider_failure: Option<ProviderFailure>,
+        candidates: Vec<String>,
     },
     SignalReady(ReadySignal),
     AskHuman {

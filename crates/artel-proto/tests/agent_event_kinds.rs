@@ -113,10 +113,22 @@ fn agent_rejected_engagement_failed_and_session_loaded_carry_their_own_fields() 
         (
             EventKind::EngagementFailed {
                 reason: "no agent of role `implement` could be engaged".to_owned(),
+                next_turn_at: None,
             },
             json!({
                 "type": "engagement_failed",
                 "reason": "no agent of role `implement` could be engaged",
+            }),
+        ),
+        (
+            EventKind::EngagementFailed {
+                reason: "no agent of role `implement` could be engaged".to_owned(),
+                next_turn_at: Some("2026-12-23T18:45:30Z".parse().unwrap()),
+            },
+            json!({
+                "type": "engagement_failed",
+                "reason": "no agent of role `implement` could be engaged",
+                "next_turn_at": "2026-12-23T18:45:30Z",
             }),
         ),
         (

@@ -11,6 +11,8 @@ pub(super) enum AttentionSubject {
     NoAgentEngaged,
     TurnTimedOut,
     TurnsKeepFailing,
+    SignInRequired,
+    ProviderUnavailable,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -27,6 +29,8 @@ impl AttentionSubject {
             Self::NoAgentEngaged => AttentionReason::NoAgentEngaged,
             Self::TurnTimedOut => AttentionReason::TurnTimedOut,
             Self::TurnsKeepFailing => AttentionReason::TurnsKeepFailing,
+            Self::SignInRequired => AttentionReason::SignInRequired,
+            Self::ProviderUnavailable => AttentionReason::ProviderUnavailable,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

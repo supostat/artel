@@ -2,6 +2,8 @@ use artel_proto::StepMode;
 
 use super::HarnessNote;
 use super::failed_engagement::FailedEngagement;
+use super::provider_outage::ProviderOutage;
+use super::step_agent::StepAgent;
 use super::step_phase::StepPhase;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,4 +17,6 @@ pub(super) struct StepVisit {
     pub(super) notes: Vec<HarnessNote>,
     pub(super) phase: StepPhase,
     pub(super) failed_engagement: Option<FailedEngagement>,
+    pub(super) agent_of_the_step: Option<StepAgent>,
+    pub(super) provider_outage: Option<ProviderOutage>,
 }

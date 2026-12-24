@@ -1,4 +1,5 @@
 use artel_proto::{AttentionReason, BodyReference};
+use jiff::Timestamp;
 
 use super::{DecisionPoint, PermissionRequest};
 
@@ -30,6 +31,16 @@ pub enum AttentionMatter {
         failed_turns_in_a_row: u64,
         last_failure: Option<BodyReference>,
     },
+    SignInRequired {
+        agent: Option<String>,
+        failure: Option<BodyReference>,
+    },
+    ProviderUnavailable {
+        agent: Option<String>,
+        began_at: Timestamp,
+        next_turn_at: Option<Timestamp>,
+        last_failure: Option<BodyReference>,
+    },
 }
 
 impl AttentionMatter {
@@ -46,6 +57,8 @@ impl AttentionMatter {
             Self::NoReadySignal => AttentionReason::NoReadySignal,
             Self::TurnTimedOut => AttentionReason::TurnTimedOut,
             Self::TurnsKeepFailing { .. } => AttentionReason::TurnsKeepFailing,
+            Self::SignInRequired { .. } => AttentionReason::SignInRequired,
+            Self::ProviderUnavailable { .. } => AttentionReason::ProviderUnavailable,
         }
     }
 
@@ -61,7 +74,9 @@ impl AttentionMatter {
             | Self::NoAgentEngaged { .. }
             | Self::NoReadySignal
             | Self::TurnTimedOut
-            | Self::TurnsKeepFailing { .. } => None,
+            | Self::TurnsKeepFailing { .. }
+            | Self::SignInRequired { .. }
+            | Self::ProviderUnavailable { .. } => None,
         }
     }
 }

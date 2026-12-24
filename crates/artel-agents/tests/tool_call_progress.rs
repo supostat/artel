@@ -5,6 +5,7 @@ use std::time::Duration;
 use agent_stage::{AgentStage, drafts_told_in, next_event, rest_of_the_turn};
 use artel_agents::{AcpSession, SessionEvent};
 use artel_proto::EventKind;
+use jiff::Timestamp;
 use serde_json::Value;
 
 struct ReportedCall {
@@ -107,7 +108,7 @@ async fn output_of_a_call_left_unfinished_is_reported_before_the_turn_ends() {
 }
 
 #[tokio::test]
-async fn output_told_before_the_cancel_is_reported_on_time() {
+async fn output_told_before_the_cancel_keeps_the_time_it_was_told() {
     let stage = AgentStage::new();
     let mut session = session_after_turns(&stage, 2).await;
     session.prompt(3, "Start the server").unwrap();
@@ -118,22 +119,25 @@ async fn output_told_before_the_cancel_is_reported_on_time() {
     let nothing_is_told_while_the_call_goes_on =
         tokio::time::timeout(Duration::from_millis(300), session.next_event()).await;
 
+    let cancelled_at = Timestamp::now();
     session.cancel().unwrap();
     events.extend(rest_of_the_turn(&mut session).await);
 
     assert!(nothing_is_told_while_the_call_goes_on.is_err());
-    let output_and_lateness: Vec<(Vec<String>, bool)> = events
+    let outputs_with_their_time: Vec<(Vec<String>, bool, bool)> = events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::Draft(draft) => {
-                Some((outputs_in(draft.body.as_deref().unwrap()), draft.came_late))
-            }
+            SessionEvent::Draft(draft) => Some((
+                outputs_in(draft.body.as_deref().unwrap()),
+                draft.came_late,
+                draft.occurrence.time < cancelled_at,
+            )),
             _ => None,
         })
-        .filter(|(outputs, _)| !outputs.is_empty())
+        .filter(|(outputs, ..)| !outputs.is_empty())
         .collect();
     assert_eq!(
-        output_and_lateness,
-        [(vec!["Listening on 3000".to_owned()], false)]
+        outputs_with_their_time,
+        [(vec!["Listening on 3000".to_owned()], false, true)]
     );
 }

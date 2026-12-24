@@ -6,16 +6,25 @@ use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::task::{
     Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
 };
-use artel_proto::{BodyReference, CopyScript, Event, EventKind, MessageDelivery, Occurrence};
+use artel_proto::{
+    BodyReference, CopyScript, Event, EventKind, MessageDelivery, Occurrence, ProviderFailure,
+};
 use jiff::{SignedDuration, Timestamp};
 
 pub use demo_project::DemoProject;
 
 pub const TASK_NUMBER: u64 = 1;
 pub const TASK_TITLE: &str = "Подписка с курсором";
+pub const PROVIDER_FAILURE_TEXT: &str = "API Error: Connection refused";
 pub const OUTPUT_TAIL_LINES: u32 = 200;
 
 pub const SECONDS_BETWEEN_EVENTS: i64 = 10;
+
+pub const PLAIN_INTERRUPTION: EventKind = EventKind::TurnInterrupted {
+    failure: None,
+    next_agent: None,
+    next_turn_at: None,
+};
 
 pub struct TaskInJournal {
     project: DemoProject,
@@ -174,7 +183,62 @@ impl TaskInJournal {
     }
 
     pub fn interrupt_turn(&mut self, turn: u64, failure: &str) -> Vec<Event> {
-        self.handle_with_output(TaskCommand::RecordTurnInterrupted { turn }, failure)
+        self.handle_with_output(plain_interruption_of(turn), failure)
+    }
+
+    pub fn refuse_the_turn(
+        &mut self,
+        turn: u64,
+        provider_failure: ProviderFailure,
+        candidates: &[&str],
+    ) -> Vec<Event> {
+        self.handle_with_output(
+            TaskCommand::RecordTurnInterrupted {
+                turn,
+                provider_failure: Some(provider_failure),
+                candidates: candidates.iter().map(|agent| (*agent).to_owned()).collect(),
+            },
+            PROVIDER_FAILURE_TEXT,
+        )
+    }
+
+    pub fn call_a_tool(&mut self, turn: u64) {
+        let time = self.next_moment();
+        let step = self.state.current_step().unwrap().id.clone();
+        let tool_call = Occurrence {
+            task: Some(TASK_NUMBER),
+            step: Some(step),
+            turn: Some(turn),
+            ..Occurrence::new(
+                time,
+                EventKind::ToolCall {
+                    call: "call-1".to_owned(),
+                    title: None,
+                    kind: None,
+                    status: None,
+                },
+            )
+        };
+        self.record(vec![tool_call], None);
+        let consequences = self.state.consequences(time);
+        self.record(consequences, None);
+    }
+
+    pub fn let_time_pass(&mut self, seconds: i64) -> Vec<Event> {
+        self.now += SignedDuration::from_secs(seconds);
+        let consequences = self.state.consequences(self.now);
+        self.record(consequences, None)
+    }
+
+    pub fn now(&self) -> Timestamp {
+        self.now
+    }
+
+    pub fn fail_to_engage(&mut self, role: &str) -> Vec<Event> {
+        self.handle(TaskCommand::RecordEngagementFailed {
+            role: role.to_owned(),
+            reason: "no agent of the role could be engaged".to_owned(),
+        })
     }
 
     pub fn run_a_turn_with_the_ready_signal_of_the_agent(&mut self) -> Vec<Event> {
@@ -255,6 +319,30 @@ impl TaskInJournal {
             "the state built event by event must equal the fold of the journal"
         );
         recorded
+    }
+}
+
+pub fn plain_interruption_of(turn: u64) -> TaskCommand {
+    TaskCommand::RecordTurnInterrupted {
+        turn,
+        provider_failure: None,
+        candidates: Vec::new(),
+    }
+}
+
+pub fn session_for(role: &str) -> Effect {
+    Effect::OpenSession {
+        role: role.to_owned(),
+        agent_of_the_step: None,
+        refused_agents: Vec::new(),
+    }
+}
+
+pub fn session_for_the_agent_of_the_step(role: &str, agent: &str) -> Effect {
+    Effect::OpenSession {
+        role: role.to_owned(),
+        agent_of_the_step: Some(agent.to_owned()),
+        refused_agents: Vec::new(),
     }
 }
 

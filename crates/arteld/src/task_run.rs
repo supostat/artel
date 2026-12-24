@@ -59,7 +59,7 @@ impl TaskRun {
             (None | Some(Work::PreparingCopy(_) | Work::FoldingCopy { .. }), _) => true,
             (
                 Some(Work::OpeningSession { role, .. }),
-                Some(Effect::OpenSession { role: awaited }),
+                Some(Effect::OpenSession { role: awaited, .. }),
             ) => role == awaited,
             (Some(Work::OpeningSession { .. }), Some(Effect::StartTurn { .. })) => {
                 self.session.is_none()

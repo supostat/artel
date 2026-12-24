@@ -14,4 +14,6 @@ pub enum AttentionReason {
     NoReadySignal,
     TurnTimedOut,
     TurnsKeepFailing,
+    SignInRequired,
+    ProviderUnavailable,
 }

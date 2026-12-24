@@ -520,8 +520,11 @@ impl AcpSession {
 
     fn report_all_that_was_told(&mut self) {
         self.finish_the_message();
-        for (kind, body) in self.tool_calls.reports_of_the_rest() {
-            self.draft(kind, body);
+        for (last_update_at, kind, body) in self.tool_calls.reports_of_the_rest() {
+            let mut draft = self.draft_of_an_update(kind, body);
+            draft.occurrence.time = last_update_at;
+            self.ready_events
+                .push_back(SessionEvent::Draft(Box::new(draft)));
         }
     }
 
