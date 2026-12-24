@@ -6,8 +6,9 @@ use artel_proto::Event;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
+use crate::command_list_run::CommandListRun;
+use crate::command_purpose::CommandPurpose;
 use crate::copy_script_run::CopyScriptRun;
-use crate::gate_run::GateRun;
 use crate::provider_pause::ProviderPause;
 use crate::session_command::SessionCommand;
 use crate::task_history::TaskHistory;
@@ -34,7 +35,7 @@ pub enum Work {
         output_tail_lines: u32,
         limits: SessionLimits,
     },
-    RunningGate(GateRun),
+    RunningCommands(CommandListRun),
     FoldingCopy {
         _teardown_ends_when_dropped: CopyScriptRun,
     },
@@ -70,9 +71,13 @@ impl TaskRun {
                 Some(Work::SavingCheckpoint { turn, .. }),
                 Some(Effect::StartTurn { turn: due, .. }),
             ) => turn == due,
-            (Some(Work::RunningGate(gate)), Some(Effect::RunGate { attempt, .. })) => {
-                gate.attempt() == *attempt
+            (Some(Work::RunningCommands(command_list)), Some(Effect::RunGate { attempt, .. })) => {
+                command_list.purpose() == CommandPurpose::Gate { attempt: *attempt }
             }
+            (
+                Some(Work::RunningCommands(command_list)),
+                Some(Effect::RunQuickCheck { turn, .. }),
+            ) => command_list.purpose() == CommandPurpose::QuickCheck { turn: *turn },
             _ => false,
         };
         if !work_is_still_awaited {
@@ -96,8 +101,11 @@ impl TaskRun {
         )
     }
 
-    pub fn runs_gate(&self, serial: u64) -> bool {
-        matches!(&self.work, Some(Work::RunningGate(gate)) if gate.serial() == serial)
+    pub fn runs_commands(&self, serial: u64) -> bool {
+        matches!(
+            &self.work,
+            Some(Work::RunningCommands(command_list)) if command_list.serial() == serial
+        )
     }
 
     pub fn has_a_turn_or_work_in_progress(&self) -> bool {

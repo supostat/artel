@@ -1,7 +1,7 @@
 use artel_proto::BodyReference;
 
 use super::words_of_the_human::words_of_the_human;
-use super::{FailedGateCommand, QuestionAnswer, Remark, Rework, last_lines};
+use super::{FailedCommand, QuestionAnswer, Remark, Rework, last_lines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessNote {
@@ -9,9 +9,12 @@ pub enum HarnessNote {
         task_title: String,
         instruction: String,
     },
+    RedQuickCheck {
+        red_commands: Vec<FailedCommand>,
+    },
     GateFailure {
         attempt: u64,
-        failed_command: Option<FailedGateCommand>,
+        failed_command: Option<FailedCommand>,
     },
     Rework {
         step: String,
@@ -40,6 +43,9 @@ impl HarnessNote {
                 task_title,
                 instruction,
             } => step_brief(task_title, instruction),
+            Self::RedQuickCheck { red_commands } => {
+                red_quick_check_text(red_commands, read_body, output_tail_lines)?
+            }
             Self::GateFailure {
                 attempt,
                 failed_command,
@@ -86,9 +92,32 @@ fn step_brief(task_title: &str, instruction: &str) -> String {
     format!("Task: {task_title}\n\n{instruction}")
 }
 
+fn red_quick_check_text<ReadError>(
+    red_commands: &[FailedCommand],
+    read_body: impl Fn(&BodyReference) -> Result<Vec<u8>, ReadError>,
+    output_tail_lines: u32,
+) -> Result<String, ReadError> {
+    let mut text = "The quick check after the previous turn failed.".to_owned();
+    for red_command in red_commands {
+        text.push_str(&format!("\n\n{}.", red_command.failure()));
+        if let Some(output) = &red_command.output {
+            text.push_str(&end_of_the_output(&read_body(output)?, output_tail_lines));
+        }
+    }
+    text.push_str("\n\nFix the cause as you go on with the step.");
+    Ok(text)
+}
+
+fn end_of_the_output(output: &[u8], output_tail_lines: u32) -> String {
+    format!(
+        "\n\nThe end of its output:\n{}",
+        last_lines(&String::from_utf8_lossy(output), output_tail_lines)
+    )
+}
+
 fn gate_failure_text(
     attempt: u64,
-    failed_command: Option<&FailedGateCommand>,
+    failed_command: Option<&FailedCommand>,
     output: Option<&[u8]>,
     output_tail_lines: u32,
 ) -> String {
@@ -100,11 +129,7 @@ fn gate_failure_text(
         None => format!("Gate attempt {attempt} failed."),
     };
     if let Some(output) = output {
-        text.push_str("\n\nThe end of its output:\n");
-        text.push_str(&last_lines(
-            &String::from_utf8_lossy(output),
-            output_tail_lines,
-        ));
+        text.push_str(&end_of_the_output(output, output_tail_lines));
     }
     text.push_str("\n\nFix the cause and signal again that the step is ready.");
     text

@@ -1,14 +1,14 @@
 use artel_proto::BodyReference;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailedGateCommand {
+pub struct FailedCommand {
     pub command: String,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub output: Option<BodyReference>,
 }
 
-impl FailedGateCommand {
+impl FailedCommand {
     pub(crate) fn failure(&self) -> String {
         if self.timed_out {
             return format!(

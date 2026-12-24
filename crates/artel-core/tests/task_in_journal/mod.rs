@@ -35,9 +35,18 @@ pub struct TaskInJournal {
 
 impl TaskInJournal {
     pub fn created_from(feature_template: &str) -> Self {
-        let mut project = DemoProject::with_feature_template(feature_template);
+        Self::created_in(DemoProject::with_feature_template(feature_template))
+    }
+
+    pub fn created_in(mut project: DemoProject) -> Self {
         let now = project.opened_at;
-        let creation = TaskState::creation(TASK_NUMBER, TASK_TITLE, &project.feature_template, now);
+        let creation = TaskState::creation(
+            TASK_NUMBER,
+            TASK_TITLE,
+            &project.feature_template,
+            &project.settings,
+            now,
+        );
         for occurrence in creation {
             project.journal.append(occurrence).unwrap();
         }
@@ -273,6 +282,32 @@ impl TaskInJournal {
             attempt,
             passed: false,
         })
+    }
+
+    pub fn turn_of_the_due_quick_check(&self) -> u64 {
+        let Effect::RunQuickCheck { turn, .. } = self.only_effect() else {
+            panic!("no quick check is due: {:?}", self.effects());
+        };
+        turn
+    }
+
+    pub fn fail_the_quick_check_on(&mut self, command: &str, output: &str) {
+        let turn = self.turn_of_the_due_quick_check();
+        self.handle_with_output(
+            TaskCommand::RecordQuickCheckCommand {
+                turn,
+                command: command.to_owned(),
+                exit_code: Some(1),
+                timed_out: false,
+                duration_milliseconds: 1_500,
+            },
+            output,
+        );
+    }
+
+    pub fn finish_the_quick_check(&mut self, passed: bool) -> Vec<Event> {
+        let turn = self.turn_of_the_due_quick_check();
+        self.handle(TaskCommand::RecordQuickCheckFinished { turn, passed })
     }
 
     pub fn time_out_the_gate_on(&mut self, command: &str, output: &str) -> Vec<Event> {

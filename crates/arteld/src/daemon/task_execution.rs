@@ -19,7 +19,6 @@ use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
 use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
-use crate::gate_run::GateRun;
 use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
 use crate::session_briefing::SessionBriefing;
@@ -175,6 +174,9 @@ impl Daemon {
             Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
+            Some(Effect::RunQuickCheck { turn, commands, .. }) => {
+                self.run_quick_check(task, turn, commands)
+            }
             Some(Effect::RunGate {
                 attempt, commands, ..
             }) => self.run_gate(task, attempt, commands),
@@ -342,38 +344,6 @@ impl Daemon {
         }
     }
 
-    fn run_gate(
-        &mut self,
-        task: &TaskAddress,
-        attempt: u64,
-        commands: Vec<String>,
-    ) -> Result<(), DaemonError> {
-        let time_limit_of_a_command = match self
-            .run(task)?
-            .state
-            .current_step()
-            .and_then(|step| step.gate_timeout_milliseconds)
-        {
-            Some(milliseconds) => Duration::from_millis(milliseconds),
-            None => self.project_settings(&task.project)?.gate_timeout(),
-        };
-        let reports = self.reports.clone();
-        self.last_gate_serial += 1;
-        let serial = self.last_gate_serial;
-        let run = self.run_mut(task)?;
-        let copy_directory = directory_of_the_copy(task, run)?;
-        run.work = Some(Work::RunningGate(GateRun::start(
-            task.clone(),
-            serial,
-            attempt,
-            &copy_directory,
-            commands,
-            time_limit_of_a_command,
-            reports,
-        )));
-        Ok(())
-    }
-
     fn take_news(&mut self, task: &TaskAddress, news: WorkNews) -> Result<(), DaemonError> {
         match news {
             WorkNews::CopyPrepared(preparation) => self.take_prepared_copy(task, preparation),
@@ -410,97 +380,23 @@ impl Daemon {
                 turn,
                 changes_of_the_copy,
             } => self.start_turn_from_its_checkpoint(task, turn, changes_of_the_copy),
-            WorkNews::GateCommandStarted {
-                gate,
-                attempt,
+            WorkNews::CommandStarted {
+                command_list,
+                purpose,
                 command,
                 pid,
                 started_at,
-            } => {
-                let gate_started = EventKind::GateStarted {
-                    command,
-                    pid,
-                    started_at,
-                };
-                let occurrence = if self.run(task)?.runs_gate(gate) {
-                    self.occurrence_of_task(task, gate_started)?
-                } else {
-                    occurrence_that_came_late(task, gate_started)
-                };
-                self.record(
-                    &task.project,
-                    Occurrence {
-                        attempt: Some(attempt),
-                        ..occurrence
-                    },
-                    None,
-                )?;
-                Ok(())
-            }
-            WorkNews::GateCommandFinished {
-                gate,
-                attempt,
-                command,
-                exit_code,
-                timed_out,
-                duration_milliseconds,
-                output,
-            } => {
-                if self.run(task)?.runs_gate(gate) {
-                    self.handle(
-                        task,
-                        TaskCommand::RecordGateCommand {
-                            attempt,
-                            command,
-                            exit_code,
-                            timed_out,
-                            duration_milliseconds,
-                        },
-                        Some(output.as_bytes()),
-                    )?;
-                    return Ok(());
-                }
-                let command_of_a_stopped_gate = Occurrence {
-                    attempt: Some(attempt),
-                    duration_milliseconds: Some(duration_milliseconds),
-                    ..occurrence_that_came_late(
-                        task,
-                        EventKind::GateCommandFinished {
-                            command,
-                            exit_code,
-                            timed_out,
-                        },
-                    )
-                };
-                self.record(
-                    &task.project,
-                    command_of_a_stopped_gate,
-                    Some(output.as_bytes()).filter(|output| !output.is_empty()),
-                )?;
-                Ok(())
-            }
-            WorkNews::GateFinished {
-                gate,
-                attempt,
+            } => self.take_started_command(task, command_list, purpose, command, pid, started_at),
+            WorkNews::CommandFinished {
+                command_list,
+                purpose,
+                finished_command,
+            } => self.take_finished_command(task, command_list, purpose, finished_command),
+            WorkNews::CommandListFinished {
+                command_list,
+                purpose,
                 passed,
-            } => {
-                let run = self.run_mut(task)?;
-                if run.runs_gate(gate) {
-                    run.work = None;
-                    self.handle(
-                        task,
-                        TaskCommand::RecordGateFinished { attempt, passed },
-                        None,
-                    )?;
-                    return Ok(());
-                }
-                let result_of_a_stopped_gate = Occurrence {
-                    attempt: Some(attempt),
-                    ..occurrence_that_came_late(task, EventKind::GateFinished { passed })
-                };
-                self.record(&task.project, result_of_a_stopped_gate, None)?;
-                Ok(())
-            }
+            } => self.take_finished_command_list(task, command_list, purpose, passed),
             WorkNews::ProviderPauseWaitedOut { until } => {
                 let run = self.run_mut(task)?;
                 if run
@@ -1011,13 +907,6 @@ fn stamped(
     }
 }
 
-fn occurrence_that_came_late(task: &TaskAddress, kind: EventKind) -> Occurrence {
-    Occurrence {
-        task: Some(task.task),
-        ..Occurrence::new(Timestamp::now(), kind)
-    }
-}
-
 fn limits_of_a_session(project_settings: &ProjectSettings) -> SessionLimits {
     SessionLimits {
         opening: LONGEST_OPENING_OF_A_SESSION,
@@ -1027,7 +916,10 @@ fn limits_of_a_session(project_settings: &ProjectSettings) -> SessionLimits {
     }
 }
 
-fn directory_of_the_copy(task: &TaskAddress, run: &TaskRun) -> Result<PathBuf, DaemonError> {
+pub(super) fn directory_of_the_copy(
+    task: &TaskAddress,
+    run: &TaskRun,
+) -> Result<PathBuf, DaemonError> {
     match run.history.copy() {
         Some(copy) => Ok(Path::new(&copy.directory).to_owned()),
         None => Err(DaemonError::NoWorkingCopy { task: task.clone() }),

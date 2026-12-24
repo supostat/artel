@@ -34,7 +34,9 @@ impl TurnPrompt {
         let mut messages_to_repeat = Vec::new();
         for note in self.notes {
             match note {
-                HarnessNote::GateFailure { .. } | HarnessNote::Rework { .. } => {
+                HarnessNote::RedQuickCheck { .. }
+                | HarnessNote::GateFailure { .. }
+                | HarnessNote::Rework { .. } => {
                     notes_to_repeat.push(note);
                 }
                 HarnessNote::WordsOfTheInterruptedTurn { answers, messages } => {

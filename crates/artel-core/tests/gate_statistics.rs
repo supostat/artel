@@ -65,6 +65,7 @@ impl TasksInJournal {
             task_number,
             &format!("Задача {task_number}"),
             &self.project.feature_template,
+            &self.project.settings,
             self.now,
         );
         for occurrence in creation {

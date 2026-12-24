@@ -1,6 +1,6 @@
 use artel_proto::{
-    Approval, AttentionReason, CopyScript, Event, EventKind, Occurrence, ProviderFailure,
-    SignalSource, StepMode, TaskOutcome, TaskStep,
+    Approval, AttentionReason, CheckKind, CopyScript, Event, EventKind, Occurrence,
+    ProviderFailure, SignalSource, StepMode, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -42,6 +42,7 @@ fn task_created_carries_its_steps_whole() {
                 mode: StepMode::Auto,
                 role: "implement".to_owned(),
                 gate: vec!["cargo test".to_owned()],
+                quick: vec!["make quick".to_owned()],
                 approval: None,
                 return_step: "implement".to_owned(),
                 max_returns: None,
@@ -54,6 +55,7 @@ fn task_created_carries_its_steps_whole() {
                 mode: StepMode::Dialog,
                 role: "review".to_owned(),
                 gate: Vec::new(),
+                quick: Vec::new(),
                 approval: Some(Approval::Always),
                 return_step: "implement".to_owned(),
                 max_returns: Some(2),
@@ -76,6 +78,7 @@ fn task_created_carries_its_steps_whole() {
                     "mode": "auto",
                     "role": "implement",
                     "gate": ["cargo test"],
+                    "quick": ["make quick"],
                     "return_step": "implement",
                     "max_attempts": 3,
                     "timeout": 1_800_000,
@@ -265,6 +268,74 @@ fn signal_gate_and_copy_kinds_carry_their_own_fields() {
                 text: None,
             },
             json!({ "type": "attention_resolved", "raised": 40, "choice": "continue" }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
+fn check_kinds_name_the_check_and_carry_their_own_fields() {
+    let kinds_and_fields = [
+        (
+            EventKind::CheckCommandStarted {
+                check: CheckKind::Quick,
+                command: "make quick".to_owned(),
+                pid: 4242,
+                started_at: Some("2026-12-23T18:45:00Z".parse().unwrap()),
+            },
+            json!({
+                "type": "check_command_started",
+                "check": "quick",
+                "command": "make quick",
+                "pid": 4242,
+                "started_at": "2026-12-23T18:45:00Z",
+            }),
+        ),
+        (
+            EventKind::CheckCommandFinished {
+                check: CheckKind::Quick,
+                command: "make quick".to_owned(),
+                exit_code: Some(2),
+                timed_out: false,
+            },
+            json!({
+                "type": "check_command_finished",
+                "check": "quick",
+                "command": "make quick",
+                "exit_code": 2,
+            }),
+        ),
+        (
+            EventKind::CheckCommandFinished {
+                check: CheckKind::Quick,
+                command: "make quick".to_owned(),
+                exit_code: None,
+                timed_out: true,
+            },
+            json!({
+                "type": "check_command_finished",
+                "check": "quick",
+                "command": "make quick",
+                "timed_out": true,
+            }),
+        ),
+        (
+            EventKind::CheckFinished {
+                check: CheckKind::Quick,
+                passed: false,
+            },
+            json!({ "type": "check_finished", "check": "quick", "passed": false }),
+        ),
+        (
+            EventKind::CheckCancelled {
+                check: CheckKind::Quick,
+            },
+            json!({ "type": "check_cancelled", "check": "quick" }),
         ),
     ];
 

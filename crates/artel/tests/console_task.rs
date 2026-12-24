@@ -48,6 +48,14 @@ instruction = "Write the notes."
 gate = ["test -f done.txt"]
 "#;
 
+const DIALOG_WITH_A_QUICK_CHECK: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Write the notes."
+mode = "dialog"
+quick = ["echo notes.txt is missing; exit 4"]
+"#;
+
 const NO_READY_SIGNAL_QUESTION: &str = "The turn ended without a ready signal: \
                                         signal that the step is ready or tell the agent how to go on.";
 
@@ -417,4 +425,41 @@ fn address_that_names_no_task_is_refused_before_or_by_the_daemon() {
             "artel: arteld refused: project `ghost` is not registered\n"
         )
     );
+}
+
+#[test]
+fn feed_shows_the_red_quick_check_of_a_dialog_as_soon_as_it_ends() {
+    let stage = stage_with_a_task("single_turn", DIALOG_WITH_A_QUICK_CHECK);
+    printed_by(&stage, &["session", "send", "web/1", "Begin"]);
+    let events = stage.events_with(1, "check_finished");
+
+    let feed = printed_by(&stage, &["feed", "--project", "web"]);
+    let waiting_for_the_human = printed_by(&stage, &["attention", "list"]);
+
+    let line_of = |kind_name: &str| {
+        let [event] = events_named(&events, kind_name)[..] else {
+            panic!("`{kind_name}` was written once");
+        };
+        let start = format!(
+            "web/{} {} {kind_name} ",
+            event.sequence_number, event.occurrence.time
+        );
+        let line = feed.lines().find(|line| line.starts_with(&start));
+        line.unwrap_or_else(|| panic!("no `{start}` in {feed}"))
+    };
+    let red_command = line_of("check_command_finished");
+    for field in [
+        "check=\"quick\"",
+        "command=\"echo notes.txt is missing; exit 4\"",
+        "exit_code=4",
+        "step=\"implement\"",
+        "turn=1",
+        "body=",
+    ] {
+        assert!(red_command.contains(field), "no `{field}` in {red_command}");
+    }
+    let result = line_of("check_finished");
+    assert!(result.contains("check=\"quick\""), "{result}");
+    assert!(result.contains("passed=false"), "{result}");
+    assert_eq!(waiting_for_the_human, "");
 }

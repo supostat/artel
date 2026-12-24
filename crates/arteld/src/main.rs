@@ -1,6 +1,9 @@
 mod agent_session;
 mod capabilities_of_agents;
 mod command_line;
+mod command_list_run;
+mod command_purpose;
+mod command_time_limit;
 mod connection;
 mod copy_preparation;
 mod copy_script_run;
@@ -9,7 +12,7 @@ mod daemon_error;
 mod daemon_lock;
 mod earlier_session;
 mod feed_scope;
-mod gate_run;
+mod finished_command;
 mod hidden_command;
 mod operator_server;
 mod operator_socket;

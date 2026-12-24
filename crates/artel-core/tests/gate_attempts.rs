@@ -1,7 +1,7 @@
 mod task_in_journal;
 
 use artel_core::attention::{AttentionAnswer, AttentionMatter, DecisionOption};
-use artel_core::task::{Effect, FailedGateCommand, HarnessNote, TaskCommand, TaskCommandRefusal};
+use artel_core::task::{Effect, FailedCommand, HarnessNote, TaskCommand, TaskCommandRefusal};
 use artel_proto::{AttentionReason, EventKind, TaskOutcome};
 use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds, prompt_of};
 
@@ -70,7 +70,7 @@ fn red_gate_gives_the_agent_a_turn_about_the_failed_command() {
             turn: 2,
             prompt: prompt_of(HarnessNote::GateFailure {
                 attempt: 1,
-                failed_command: Some(FailedGateCommand {
+                failed_command: Some(FailedCommand {
                     command: "cargo test".to_owned(),
                     exit_code: Some(101),
                     timed_out: false,

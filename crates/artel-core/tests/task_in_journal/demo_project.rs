@@ -26,11 +26,16 @@ pub struct DemoProject {
     _temporary_directory: TempDir,
     pub journal: Journal,
     pub feature_template: WorkflowTemplate,
+    pub settings: ProjectSettings,
     pub opened_at: Timestamp,
 }
 
 impl DemoProject {
     pub fn with_feature_template(feature_template: &str) -> Self {
+        Self::with_config_and_feature_template("", feature_template)
+    }
+
+    pub fn with_config_and_feature_template(project_config: &str, feature_template: &str) -> Self {
         let temporary_directory = tempfile::tempdir().unwrap();
         let config_directory = temporary_directory.path().join("config");
         write_file(config_directory.join("config.toml"), SHARED_CONFIG);
@@ -39,6 +44,12 @@ impl DemoProject {
                 .path()
                 .join("data/workflows/feature.toml"),
             feature_template,
+        );
+        write_file(
+            temporary_directory
+                .path()
+                .join("data/projects/demo/config.toml"),
+            project_config,
         );
         let shared_settings =
             SharedSettings::load(&config_directory, &temporary_directory.path().join("home"))
@@ -60,6 +71,7 @@ impl DemoProject {
             _temporary_directory: temporary_directory,
             journal,
             feature_template,
+            settings: project_settings,
             opened_at,
         }
     }

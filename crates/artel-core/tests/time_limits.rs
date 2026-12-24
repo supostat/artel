@@ -133,6 +133,10 @@ fn project_without_limits_gets_the_defaults() {
             project_settings.copy_script_timeout(),
             Duration::from_secs(30 * 60)
         );
+        assert_eq!(
+            project_settings.quick_check_timeout(),
+            Duration::from_secs(60)
+        );
     }
 }
 
@@ -145,6 +149,7 @@ idle_timeout = "90s"
 
 [gate]
 timeout = "20m"
+quick_timeout = "45s"
 
 [worktree]
 timeout = "1500ms"
@@ -163,6 +168,10 @@ timeout = "1500ms"
     assert_eq!(
         project_settings.copy_script_timeout(),
         Duration::from_millis(1_500)
+    );
+    assert_eq!(
+        project_settings.quick_check_timeout(),
+        Duration::from_secs(45)
     );
 }
 
@@ -200,6 +209,10 @@ fn value_that_is_not_a_whole_number_with_a_unit_is_refused_by_field() {
             (format!("turn_timeout = {value}"), "turn_timeout"),
             (format!("idle_timeout = {value}"), "idle_timeout"),
             (format!("[gate]\ntimeout = {value}"), "gate.timeout"),
+            (
+                format!("[gate]\nquick_timeout = {value}"),
+                "gate.quick_timeout",
+            ),
             (format!("[worktree]\ntimeout = {value}"), "worktree.timeout"),
         ] {
             let refusal = SettingsOnDisk::with_project_config(&project_config)

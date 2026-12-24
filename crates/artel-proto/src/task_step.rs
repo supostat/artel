@@ -9,6 +9,8 @@ pub struct TaskStep {
     pub mode: StepMode,
     pub role: String,
     pub gate: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quick: Vec<String>,
     #[serde(rename = "approve", skip_serializing_if = "Option::is_none")]
     pub approval: Option<Approval>,
     pub return_step: String,

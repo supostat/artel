@@ -18,6 +18,7 @@ pub struct Step {
     mode: StepMode,
     role: String,
     gate: Vec<String>,
+    quick: Option<Vec<String>>,
     approval: Option<Approval>,
     on_fail: Option<String>,
     max_returns: Option<u32>,
@@ -57,6 +58,7 @@ impl Step {
             .unwrap_or_else(|| DEFAULT_ROLE.to_owned());
         refuse_role_without_acp_candidates(&role, section.location_of("role"), roles)?;
         let gate = section.take_texts("gate")?.unwrap_or_default();
+        let quick = section.take_texts("quick")?;
         let approval = match section.take("approve").map(|approve| approve.into_value()) {
             None => None,
             Some(Value::Boolean(true)) => Some(Approval::ByDecisionMode),
@@ -91,6 +93,7 @@ impl Step {
             mode,
             role,
             gate,
+            quick,
             approval,
             on_fail,
             max_returns,
@@ -119,6 +122,10 @@ impl Step {
         &self.gate
     }
 
+    pub fn quick(&self) -> Option<&[String]> {
+        self.quick.as_deref()
+    }
+
     pub fn approval(&self) -> Option<Approval> {
         self.approval
     }
@@ -135,13 +142,14 @@ impl Step {
         self.max_attempts
     }
 
-    pub fn task_step(&self) -> TaskStep {
+    pub fn task_step(&self, quick_check_of_the_project: &[String]) -> TaskStep {
         TaskStep {
             id: self.id.clone(),
             instruction: self.instruction.clone(),
             mode: self.mode,
             role: self.role.clone(),
             gate: self.gate.clone(),
+            quick: self.quick().unwrap_or(quick_check_of_the_project).to_vec(),
             approval: self.approval,
             return_step: self.return_step().to_owned(),
             max_returns: self.max_returns,

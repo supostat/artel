@@ -17,6 +17,11 @@ pub enum Effect {
     CancelTurn {
         turn: u64,
     },
+    RunQuickCheck {
+        step: String,
+        turn: u64,
+        commands: Vec<String>,
+    },
     RunGate {
         step: String,
         attempt: u64,

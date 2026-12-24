@@ -1,7 +1,8 @@
 use jiff::Timestamp;
 
-use super::FailedGateCommand;
+use super::FailedCommand;
 use super::attention_subject::AttentionSubject;
+use super::quick_check::QuickCheck;
 use super::standstill::Standstill;
 use super::turn_course::TurnCourse;
 
@@ -19,12 +20,13 @@ pub(super) enum StepPhase {
         turn: u64,
         course: TurnCourse,
     },
+    QuickCheckRunning(QuickCheck),
     GateRunning {
-        failed_command: Option<FailedGateCommand>,
+        failed_command: Option<FailedCommand>,
     },
     AwaitingApproval,
     AtAttemptCeiling {
-        failed_command: Option<FailedGateCommand>,
+        failed_command: Option<FailedCommand>,
     },
     AtReturnCeiling,
     Passing,
@@ -66,6 +68,7 @@ impl StepPhase {
             }
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }
+            | Self::QuickCheckRunning(_)
             | Self::GateRunning { .. }
             | Self::Passing
             | Self::Returning => None,

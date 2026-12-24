@@ -22,6 +22,11 @@ impl ProcessesOfTheEarlierDaemon {
                         pid,
                         started_at: Some(started_at),
                         ..
+                    }
+                    | EventKind::CheckCommandStarted {
+                        pid,
+                        started_at: Some(started_at),
+                        ..
                     } => Some((pid, started_at)),
                     _ => None,
                 })

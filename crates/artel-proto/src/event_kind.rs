@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CopyScript, MessageDelivery, PermissionOption, ProviderFailure, SignalSource,
-    StepMode, TaskOutcome, TaskStep,
+    AttentionReason, CheckKind, CopyScript, MessageDelivery, PermissionOption, ProviderFailure,
+    SignalSource, StepMode, TaskOutcome, TaskStep,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +140,28 @@ pub enum EventKind {
         passed: bool,
     },
     GateCancelled,
+    CheckCommandStarted {
+        check: CheckKind,
+        command: String,
+        pid: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        started_at: Option<Timestamp>,
+    },
+    CheckCommandFinished {
+        check: CheckKind,
+        command: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Not::not")]
+        timed_out: bool,
+    },
+    CheckFinished {
+        check: CheckKind,
+        passed: bool,
+    },
+    CheckCancelled {
+        check: CheckKind,
+    },
     MessageQueued {
         delivery: MessageDelivery,
     },

@@ -90,6 +90,14 @@ impl ProjectSettings {
         self.gate.timeout
     }
 
+    pub fn quick_check(&self) -> &[String] {
+        &self.gate.quick
+    }
+
+    pub fn quick_check_timeout(&self) -> Duration {
+        self.gate.quick_timeout
+    }
+
     pub fn roles(&self) -> &Roles {
         &self.roles
     }

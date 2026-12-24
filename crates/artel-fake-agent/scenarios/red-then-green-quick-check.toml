@@ -1,0 +1,16 @@
+load_session = false
+
+[[turn]]
+expect = ["Task: Add the cursor", "Make the check pass."]
+
+[[turn.action]]
+message = "First try"
+
+[[turn]]
+expect = ["The quick check after the previous turn failed", "checked part 5\nfixed.txt is missing"]
+
+[[turn.action]]
+write_file = { path = "fixed.txt", content = "fixed\n" }
+
+[[turn.action]]
+message = "Second try"

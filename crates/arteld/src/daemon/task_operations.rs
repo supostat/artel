@@ -53,8 +53,14 @@ impl Daemon {
             project,
             task: last_number_in_the_project + 1,
         };
-        let mut creation =
-            TaskState::creation(task.task, title, &template, Timestamp::now()).into_iter();
+        let mut creation = TaskState::creation(
+            task.task,
+            title,
+            &template,
+            &project_settings,
+            Timestamp::now(),
+        )
+        .into_iter();
         let Some(task_created) = creation.next() else {
             return Err(ResponseError::internal_error(
                 "the creation of a task gave no event",

@@ -3,7 +3,9 @@ use artel_proto::TaskAddress;
 use artel_worktree::ScriptOutcome;
 use jiff::Timestamp;
 
+use crate::command_purpose::CommandPurpose;
 use crate::copy_preparation::CopyPreparation;
+use crate::finished_command::FinishedCommand;
 use crate::session_engagement::SessionEngagement;
 
 pub struct WorkReport {
@@ -22,25 +24,21 @@ pub enum WorkNews {
         turn: u64,
         changes_of_the_copy: Result<Option<String>, String>,
     },
-    GateCommandStarted {
-        gate: u64,
-        attempt: u64,
+    CommandStarted {
+        command_list: u64,
+        purpose: CommandPurpose,
         command: String,
         pid: u32,
         started_at: Option<Timestamp>,
     },
-    GateCommandFinished {
-        gate: u64,
-        attempt: u64,
-        command: String,
-        exit_code: Option<i32>,
-        timed_out: bool,
-        duration_milliseconds: u64,
-        output: String,
+    CommandFinished {
+        command_list: u64,
+        purpose: CommandPurpose,
+        finished_command: FinishedCommand,
     },
-    GateFinished {
-        gate: u64,
-        attempt: u64,
+    CommandListFinished {
+        command_list: u64,
+        purpose: CommandPurpose,
         passed: bool,
     },
     ProviderPauseWaitedOut {

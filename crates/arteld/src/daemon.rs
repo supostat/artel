@@ -1,3 +1,4 @@
+mod command_lists;
 mod dialogue_operations;
 mod task_execution;
 mod task_operations;
@@ -54,7 +55,7 @@ pub struct Daemon {
     reports: UnboundedSender<WorkReport>,
     bridge_program: PathBuf,
     last_session_serial: u64,
-    last_gate_serial: u64,
+    last_command_list_serial: u64,
     _lock: DaemonLock,
 }
 
@@ -114,7 +115,7 @@ impl Daemon {
             reports,
             bridge_program,
             last_session_serial: 0,
-            last_gate_serial: 0,
+            last_command_list_serial: 0,
             settings,
             _lock: lock,
         };

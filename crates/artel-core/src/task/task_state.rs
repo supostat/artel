@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use artel_proto::{
-    AttentionReason, BodyReference, CopyScript, Event, EventKind, Occurrence, ProviderFailure,
-    SignalSource, StepMode, TaskOutcome, TaskStep,
+    AttentionReason, BodyReference, CheckKind, CopyScript, Event, EventKind, Occurrence,
+    ProviderFailure, SignalSource, StepMode, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 
@@ -14,6 +14,7 @@ use super::failed_engagement::FailedEngagement;
 use super::message_queue::MessageQueue;
 use super::open_attention::OpenAttention;
 use super::provider_outage::ProviderOutage;
+use super::quick_check::QuickCheck;
 use super::session::Session;
 use super::standstill::Standstill;
 use super::step_agent::StepAgent;
@@ -23,14 +24,15 @@ use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
-    Effect, FailedGateCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
+    Effect, FailedCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
     RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
     PermissionRequest,
 };
-use crate::workflow::{Step, WorkflowTemplate};
+use crate::settings::ProjectSettings;
+use crate::workflow::WorkflowTemplate;
 
 const SEQUENCE_NUMBER_BEFORE_THE_JOURNAL_ASSIGNS_ONE: u64 = 0;
 const FAILED_TURNS_BEFORE_THE_HUMAN_IS_ASKED: u64 = 3;
@@ -51,6 +53,7 @@ pub struct TaskState {
     permission_requests: Vec<PermissionRequest>,
     answers_to_deliver: Vec<QuestionAnswer>,
     messages: MessageQueue,
+    red_commands_of_the_last_quick_check: Vec<FailedCommand>,
     remarks: Vec<Remark>,
     returns_by_rejecting_step: BTreeMap<String, u64>,
     extra_returns_by_rejecting_step: BTreeMap<String, u64>,
@@ -65,9 +68,14 @@ impl TaskState {
         number: u64,
         title: &str,
         template: &WorkflowTemplate,
+        project_settings: &ProjectSettings,
         time: Timestamp,
     ) -> Vec<Occurrence> {
-        let steps: Vec<TaskStep> = template.steps().iter().map(Step::task_step).collect();
+        let steps: Vec<TaskStep> = template
+            .steps()
+            .iter()
+            .map(|step| step.task_step(project_settings.quick_check()))
+            .collect();
         let state = Self::new(number, title.to_owned(), steps.clone());
         let created = state.occurrence(
             time,
@@ -233,6 +241,7 @@ impl TaskState {
             permission_requests: Vec::new(),
             answers_to_deliver: Vec::new(),
             messages: MessageQueue::default(),
+            red_commands_of_the_last_quick_check: Vec::new(),
             remarks: Vec::new(),
             returns_by_rejecting_step: BTreeMap::new(),
             extra_returns_by_rejecting_step: BTreeMap::new(),
@@ -353,7 +362,7 @@ impl TaskState {
                 exit_code,
                 timed_out,
             } => {
-                let failed_command = FailedGateCommand {
+                let failed_command = FailedCommand {
                     command: command.clone(),
                     exit_code: *exit_code,
                     timed_out: *timed_out,
@@ -365,6 +374,27 @@ impl TaskState {
             }
             EventKind::GateFinished { passed } => self.finish_gate(*passed, occurrence),
             EventKind::GateCancelled => self.cancel_gate(occurrence),
+            EventKind::CheckCommandFinished {
+                check: CheckKind::Quick,
+                command,
+                exit_code,
+                timed_out: false,
+            } if *exit_code != Some(0) => self.fail_quick_check_command(
+                FailedCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: false,
+                    output: body.cloned(),
+                },
+                occurrence,
+            ),
+            EventKind::CheckFinished {
+                check: CheckKind::Quick,
+                ..
+            } => self.finish_quick_check(occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::Quick,
+            } => self.cancel_quick_check(occurrence),
             EventKind::MessageQueued { delivery } => {
                 self.messages
                     .queue(sequence_number, *delivery, body.cloned());
@@ -401,6 +431,8 @@ impl TaskState {
             | EventKind::CheckpointSaved { .. }
             | EventKind::CheckpointRestored { .. }
             | EventKind::GateStarted { .. }
+            | EventKind::CheckCommandStarted { .. }
+            | EventKind::CheckCommandFinished { .. }
             | EventKind::AgentStarted { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::PermissionModeSet { .. }
@@ -416,8 +448,17 @@ impl TaskState {
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
         self.session = None;
-        if let Some(StepPhase::TurnRunning { turn, course, .. }) = self.phase().cloned() {
-            self.move_to(StepPhase::TurnOrphaned { turn, course });
+        match self.phase().cloned() {
+            Some(StepPhase::TurnRunning { turn, course, .. }) => {
+                self.move_to(StepPhase::TurnOrphaned { turn, course });
+            }
+            Some(StepPhase::QuickCheckRunning(quick_check)) => {
+                self.move_to(StepPhase::QuickCheckRunning(QuickCheck {
+                    red_commands: Vec::new(),
+                    ..quick_check
+                }));
+            }
+            _ => {}
         }
     }
 
@@ -685,6 +726,7 @@ impl TaskState {
         };
         self.last_turn = next_turn;
         self.answers_to_deliver.clear();
+        self.red_commands_of_the_last_quick_check.clear();
         self.messages.send_all_with(next_turn);
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.notes.clear();
@@ -714,21 +756,52 @@ impl TaskState {
         if !course.stop_requested && !course.timed_out {
             self.keep_the_step_with_its_working_agent();
         }
+        let agent_can_signal = self.agent_can_signal();
         let phase = match course {
             TurnCourse {
                 stop_requested: true,
                 ..
             } => StepPhase::QUIET,
             TurnCourse {
-                signal: Some(signal),
+                signal: None,
+                timed_out: true,
                 ..
-            } => self.phase_after_signal(signal),
-            TurnCourse {
-                timed_out: true, ..
             } => self.standstill_after_interruption(Standstill::TurnTimedOut),
-            _ => self.standstill_without_ready_signal(),
+            TurnCourse {
+                signal,
+                timed_out: false,
+                ..
+            } if self.quick_check_follows(signal.as_ref()) => {
+                StepPhase::QuickCheckRunning(QuickCheck {
+                    turn,
+                    signal_of_the_turn: signal,
+                    agent_can_signal,
+                    red_commands: Vec::new(),
+                })
+            }
+            TurnCourse { signal, .. } => self.phase_after_turn(signal, agent_can_signal),
         };
         self.move_to(phase);
+    }
+
+    fn quick_check_follows(&self, signal: Option<&TurnSignal>) -> bool {
+        self.current_step().is_some_and(|step| {
+            let gate_follows = signal == Some(&TurnSignal::Ready)
+                && !step.gate.is_empty()
+                && !self.holds_unsent_messages();
+            !step.quick.is_empty() && !gate_follows
+        })
+    }
+
+    fn phase_after_turn(
+        &mut self,
+        signal: Option<TurnSignal>,
+        agent_can_signal: bool,
+    ) -> StepPhase {
+        match signal {
+            Some(signal) => self.phase_after_signal(signal),
+            None => self.standstill_without_ready_signal(agent_can_signal),
+        }
     }
 
     fn interrupt_turn(&mut self, failure: TurnFailure, occurrence: &Occurrence) {
@@ -859,6 +932,14 @@ impl TaskState {
                 self.move_to(phase);
                 return;
             }
+            (Some(StepPhase::QuickCheckRunning(quick_check)), SignalSource::Human) => {
+                let phase = StepPhase::QuickCheckRunning(QuickCheck {
+                    signal_of_the_turn: Some(TurnSignal::Ready),
+                    ..quick_check.clone()
+                });
+                self.move_to(phase);
+                return;
+            }
             (Some(StepPhase::TurnRunning { turn, .. }), SignalSource::Human) => Some(*turn),
             _ => occurrence.turn,
         };
@@ -912,7 +993,7 @@ impl TaskState {
             .retain(|permission_request| permission_request.request != request);
     }
 
-    fn fail_gate_command(&mut self, failed_command: FailedGateCommand, occurrence: &Occurrence) {
+    fn fail_gate_command(&mut self, failed_command: FailedCommand, occurrence: &Occurrence) {
         if self.runs_the_gate_of(occurrence) {
             self.move_to(StepPhase::GateRunning {
                 failed_command: Some(failed_command),
@@ -965,7 +1046,47 @@ impl TaskState {
         }
     }
 
+    fn fail_quick_check_command(&mut self, red_command: FailedCommand, occurrence: &Occurrence) {
+        if !self.runs_the_quick_check_of(occurrence) {
+            return;
+        }
+        if let Activity::OnStep(visit) = &mut self.activity
+            && let StepPhase::QuickCheckRunning(quick_check) = &mut visit.phase
+        {
+            quick_check.red_commands.push(red_command);
+        }
+    }
+
+    fn finish_quick_check(&mut self, occurrence: &Occurrence) {
+        if !self.runs_the_quick_check_of(occurrence) {
+            return;
+        }
+        let Some(StepPhase::QuickCheckRunning(quick_check)) = self.phase().cloned() else {
+            return;
+        };
+        self.red_commands_of_the_last_quick_check = quick_check.red_commands;
+        let phase =
+            self.phase_after_turn(quick_check.signal_of_the_turn, quick_check.agent_can_signal);
+        self.move_to(phase);
+    }
+
+    fn cancel_quick_check(&mut self, occurrence: &Occurrence) {
+        if !self.runs_the_quick_check_of(occurrence) {
+            return;
+        }
+        let Some(StepPhase::QuickCheckRunning(quick_check)) = self.phase().cloned() else {
+            return;
+        };
+        let phase = match quick_check.signal_of_the_turn {
+            Some(TurnSignal::Ready) if !self.holds_unsent_messages() => StepPhase::QUIET,
+            Some(signal) => self.phase_after_signal(signal),
+            None => StepPhase::QUIET,
+        };
+        self.move_to(phase);
+    }
+
     fn switch_mode(&mut self, mode: StepMode) {
+        let agent_can_signal = self.agent_can_signal();
         let Activity::OnStep(visit) = &mut self.activity else {
             return;
         };
@@ -1019,7 +1140,7 @@ impl TaskState {
                 let nothing_moves_the_step =
                     visit.phase == StepPhase::QUIET && visit.notes.is_empty();
                 if nothing_moves_the_step {
-                    let phase = self.standstill_without_ready_signal();
+                    let phase = self.standstill_without_ready_signal(agent_can_signal);
                     self.move_to(phase);
                 }
             }
@@ -1195,7 +1316,7 @@ impl TaskState {
     fn start_next_attempt_after(
         &mut self,
         failed_attempt: u64,
-        failed_command: Option<FailedGateCommand>,
+        failed_command: Option<FailedCommand>,
     ) {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.attempt = failed_attempt + 1;
@@ -1251,11 +1372,13 @@ impl TaskState {
         }
     }
 
-    fn standstill_without_ready_signal(&mut self) -> StepPhase {
-        let agent_can_signal = self
-            .session
+    fn agent_can_signal(&self) -> bool {
+        self.session
             .as_ref()
-            .is_some_and(|session| session.tools_connected);
+            .is_some_and(|session| session.tools_connected)
+    }
+
+    fn standstill_without_ready_signal(&mut self, agent_can_signal: bool) -> StepPhase {
         let next_turn_belongs_to_the_human =
             !self.questions.is_empty() || self.holds_words_of_the_human();
         match &mut self.activity {
@@ -1384,7 +1507,7 @@ impl TaskState {
                     decision_point: DecisionPoint::attempt_ceiling(
                         &self.steps[visit.step],
                         visit.attempt,
-                        failed_command.as_ref().map(FailedGateCommand::failure),
+                        failed_command.as_ref().map(FailedCommand::failure),
                     ),
                     output: failed_command
                         .as_ref()
@@ -1541,6 +1664,9 @@ impl TaskState {
                 ..
             } if self.messages.holds_unsent_for_now() => {
                 Some(self.occurrence_of_turn(time, *turn, EventKind::TurnStopped))
+            }
+            StepPhase::QuickCheckRunning(quick_check) if self.messages.holds_unsent_for_now() => {
+                Some(self.cancellation_of_quick_check(time, quick_check.turn))
             }
             _ => None,
         }
@@ -1738,6 +1864,35 @@ impl TaskState {
             TaskCommand::RecordGateFinished { attempt, passed } => {
                 self.occurrence_of_gate_attempt(time, attempt, EventKind::GateFinished { passed })
             }
+            TaskCommand::RecordQuickCheckCommand {
+                turn,
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+            } => {
+                let mut occurrence = self.occurrence_of_quick_check(
+                    time,
+                    turn,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::Quick,
+                        command,
+                        exit_code,
+                        timed_out,
+                    },
+                );
+                occurrence.duration_milliseconds = Some(duration_milliseconds);
+                occurrence
+            }
+            TaskCommand::RecordQuickCheckFinished { turn, passed } => self
+                .occurrence_of_quick_check(
+                    time,
+                    turn,
+                    EventKind::CheckFinished {
+                        check: CheckKind::Quick,
+                        passed,
+                    },
+                ),
             TaskCommand::AddRemark(remark) => {
                 self.refuse_unless_under_review()?;
                 let (file, line) = match remark.place {
@@ -1805,6 +1960,10 @@ impl TaskState {
                         phase: StepPhase::GateRunning { .. },
                         ..
                     }) => self.occurrence_of_gate_attempt(time, *attempt, EventKind::GateCancelled),
+                    Some(StepVisit {
+                        phase: StepPhase::QuickCheckRunning(quick_check),
+                        ..
+                    }) => self.cancellation_of_quick_check(time, quick_check.turn),
                     _ => return Err(TaskCommandRefusal::NothingToStop { task: self.number }),
                 }
             }
@@ -2040,6 +2199,11 @@ impl TaskState {
                     },
                 ..
             } => vec![Effect::CancelTurn { turn: *turn }],
+            StepPhase::QuickCheckRunning(quick_check) => vec![Effect::RunQuickCheck {
+                step: step.id.clone(),
+                turn: quick_check.turn,
+                commands: step.quick.clone(),
+            }],
             StepPhase::GateRunning { .. } => vec![Effect::RunGate {
                 step: step.id.clone(),
                 attempt: visit.attempt,
@@ -2067,8 +2231,16 @@ impl TaskState {
     }
 
     fn next_prompt(&self, visit: &StepVisit) -> TurnPrompt {
+        let red_quick_check = (!self.red_commands_of_the_last_quick_check.is_empty()).then(|| {
+            HarnessNote::RedQuickCheck {
+                red_commands: self.red_commands_of_the_last_quick_check.clone(),
+            }
+        });
         TurnPrompt {
-            notes: visit.notes.clone(),
+            notes: red_quick_check
+                .into_iter()
+                .chain(visit.notes.iter().cloned())
+                .collect(),
             answers: self.answers_to_deliver.clone(),
             messages: self
                 .messages
@@ -2146,7 +2318,11 @@ impl TaskState {
     fn takes_the_ready_signal_of_the_human(&self) -> bool {
         matches!(
             self.phase(),
-            Some(StepPhase::TurnRunning { .. } | StepPhase::Standing { .. })
+            Some(
+                StepPhase::TurnRunning { .. }
+                    | StepPhase::QuickCheckRunning(_)
+                    | StepPhase::Standing { .. }
+            )
         )
     }
 
@@ -2193,6 +2369,18 @@ impl TaskState {
     fn runs_the_gate_of(&self, occurrence: &Occurrence) -> bool {
         self.is_written_on_the_current_step(occurrence)
             && self.runs_gate_attempt(occurrence.attempt)
+    }
+
+    fn runs_quick_check_after(&self, turn: Option<u64>) -> bool {
+        matches!(
+            self.phase(),
+            Some(StepPhase::QuickCheckRunning(quick_check)) if turn == Some(quick_check.turn)
+        )
+    }
+
+    fn runs_the_quick_check_of(&self, occurrence: &Occurrence) -> bool {
+        self.is_written_on_the_current_step(occurrence)
+            && self.runs_quick_check_after(occurrence.turn)
     }
 
     fn is_written_on_the_current_step(&self, occurrence: &Occurrence) -> bool {
@@ -2316,6 +2504,26 @@ impl TaskState {
             self.occurrence(time, kind)
         };
         occurrence.attempt = Some(attempt);
+        occurrence
+    }
+
+    fn cancellation_of_quick_check(&self, time: Timestamp, turn: u64) -> Occurrence {
+        self.occurrence_of_quick_check(
+            time,
+            turn,
+            EventKind::CheckCancelled {
+                check: CheckKind::Quick,
+            },
+        )
+    }
+
+    fn occurrence_of_quick_check(&self, time: Timestamp, turn: u64, kind: EventKind) -> Occurrence {
+        let mut occurrence = if self.runs_quick_check_after(Some(turn)) {
+            self.occurrence_on_current_step(time, kind)
+        } else {
+            self.occurrence(time, kind)
+        };
+        occurrence.turn = Some(turn);
         occurrence
     }
 }

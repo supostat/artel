@@ -5,6 +5,7 @@ mod attention_answer;
 mod attention_option;
 mod attention_reason;
 mod body_reference;
+mod check_kind;
 mod chosen_answer;
 #[cfg(feature = "client")]
 mod client_error;
@@ -71,6 +72,7 @@ pub use attention_answer::AttentionAnswer;
 pub use attention_option::AttentionOption;
 pub use attention_reason::AttentionReason;
 pub use body_reference::BodyReference;
+pub use check_kind::CheckKind;
 pub use chosen_answer::ChosenAnswer;
 #[cfg(feature = "client")]
 pub use client_error::ClientError;
