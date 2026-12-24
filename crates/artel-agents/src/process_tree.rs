@@ -4,12 +4,13 @@ use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub fn end_process_tree(leader: Pid) {
-    let mut suspended_groups = HashSet::from([leader]);
-    signal_group(leader, Signal::STOP);
+    let mut groups_of_the_tree = HashSet::from([leader]);
+    let mut suspended_groups = HashSet::new();
     loop {
-        let groups_still_running: Vec<Pid> = groups_of_descendants(leader)
-            .into_iter()
-            .filter(|group| !suspended_groups.contains(group))
+        groups_of_the_tree.extend(groups_of_descendants(&groups_of_the_tree));
+        let groups_still_running: Vec<Pid> = groups_of_the_tree
+            .difference(&suspended_groups)
+            .copied()
             .collect();
         if groups_still_running.is_empty() {
             break;
@@ -19,7 +20,7 @@ pub fn end_process_tree(leader: Pid) {
             suspended_groups.insert(group);
         }
     }
-    for group in suspended_groups {
+    for group in groups_of_the_tree {
         signal_group(group, Signal::KILL);
     }
 }
@@ -28,7 +29,7 @@ fn signal_group(group: Pid, signal: Signal) {
     let _the_group_may_have_ended_meanwhile = kill_process_group(group, signal);
 }
 
-fn groups_of_descendants(leader: Pid) -> HashSet<Pid> {
+fn groups_of_descendants(groups: &HashSet<Pid>) -> HashSet<Pid> {
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -39,7 +40,7 @@ fn groups_of_descendants(leader: Pid) -> HashSet<Pid> {
         .processes()
         .keys()
         .copied()
-        .filter(|process| group_of(*process) == Some(leader))
+        .filter(|process| group_of(*process).is_some_and(|group| groups.contains(&group)))
         .collect();
     let mut newest_generation = family.clone();
     while !newest_generation.is_empty() {
