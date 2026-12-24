@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rustix::process::Pid;
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr};
 use tokio::task::JoinHandle;
@@ -28,6 +28,19 @@ impl ProcessGroup {
             tail_of_stderr,
             reading_of_stderr,
         }
+    }
+
+    pub(crate) fn leader_has_ended(&self) -> bool {
+        let look_without_reaping =
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        !matches!(
+            waitid(WaitId::Pid(self.leader), look_without_reaping),
+            Ok(None)
+        )
+    }
+
+    pub(crate) fn end(&self) {
+        end_process_tree(self.leader);
     }
 
     pub(crate) async fn stop(mut self) -> String {

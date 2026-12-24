@@ -16,6 +16,9 @@ pub enum SessionEvent {
         turn: u64,
         request: PermissionRequest,
     },
+    TurnTimedOut {
+        turn: u64,
+    },
     TurnEnded {
         turn: u64,
         stop_reason: String,

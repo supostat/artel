@@ -41,6 +41,7 @@ impl TurnRun {
                     self.cancelled().await;
                     self.say(text)?;
                 }
+                Action::Hang => future::pending::<()>().await,
                 _ if self.is_cancelled() => {}
                 Action::Message(text) => self.say(text)?,
                 Action::TakeMode(mode) => self.update(SessionUpdate::CurrentModeUpdate(

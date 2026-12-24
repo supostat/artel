@@ -1,0 +1,261 @@
+mod agent_stage;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use agent_stage::{
+    AgentStage, LIMITS_NO_TURN_REACHES, drafts_told_in, ended, message, next_event,
+    rest_of_the_turn,
+};
+use artel_agents::{SessionError, SessionEvent, SessionLimits, SessionSetup};
+use artel_core::settings::AcpAgent;
+use rustix::process::{Pid, test_kill_process};
+use tokio::time::{Instant, timeout};
+
+const LONGEST_END_OF_A_PROCESS: Duration = Duration::from_secs(20);
+
+fn setup_with(stage: &AgentStage, limits: SessionLimits) -> SessionSetup {
+    SessionSetup {
+        limits,
+        ..stage.setup()
+    }
+}
+
+fn file_of_the_pid(stage: &AgentStage) -> PathBuf {
+    stage.root().join("background.pid")
+}
+
+fn agent_with_a_background_process(stage: &AgentStage, scenario: &str) -> AcpAgent {
+    stage.agent_started_by_shell(&format!(
+        "sleep 600 & echo $! > '{}'; exec {}",
+        file_of_the_pid(stage).display(),
+        stage.shell_command_playing(scenario)
+    ))
+}
+
+fn process_named_in(file: &Path) -> Pid {
+    let pid = fs::read_to_string(file).unwrap().trim().parse().unwrap();
+    Pid::from_raw(pid).unwrap()
+}
+
+async fn ends_in_time(process: Pid) -> bool {
+    timeout(LONGEST_END_OF_A_PROCESS, async {
+        while test_kill_process(process).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn turn_over_its_limit_is_told_and_cancelled() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        turn: Duration::from_millis(500),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(&stage.agent_playing("hold"), setup_with(&stage, limits))
+        .await;
+    session.prompt(1, "Hold on").unwrap();
+
+    let told_before_the_limit = next_event(&mut session).await;
+    let limit = next_event(&mut session).await;
+    let end = next_event(&mut session).await;
+
+    assert_eq!(
+        drafts_told_in(&[told_before_the_limit]),
+        [message(1, "Holding")]
+    );
+    assert_eq!(limit, SessionEvent::TurnTimedOut { turn: 1 });
+    assert_eq!(end, ended(1, "cancelled"));
+}
+
+#[tokio::test]
+async fn agent_that_leaves_the_cancel_unanswered_is_stopped_with_its_processes() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        turn: Duration::from_millis(500),
+        answer_to_cancel: Duration::from_millis(300),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(
+            &agent_with_a_background_process(&stage, "hang"),
+            setup_with(&stage, limits),
+        )
+        .await;
+    session.prompt(1, "Work").unwrap();
+
+    let told_before_the_limit = next_event(&mut session).await;
+    let limit = next_event(&mut session).await;
+    let failed_turn = next_event(&mut session).await;
+    let closing = next_event(&mut session).await;
+
+    let reason = "the agent did not answer the cancel within 300ms and was stopped".to_owned();
+    assert_eq!(
+        drafts_told_in(&[told_before_the_limit]),
+        [message(1, "Hanging")]
+    );
+    assert_eq!(limit, SessionEvent::TurnTimedOut { turn: 1 });
+    assert_eq!(
+        failed_turn,
+        SessionEvent::TurnFailed {
+            turn: 1,
+            failure: reason.clone(),
+        }
+    );
+    assert_eq!(closing, SessionEvent::Closed { reason });
+    assert!(ends_in_time(process_named_in(&file_of_the_pid(&stage))).await);
+}
+
+#[tokio::test]
+async fn cancel_of_the_human_has_the_same_limit_and_tells_no_timeout() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        answer_to_cancel: Duration::from_millis(300),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(&stage.agent_playing("hang"), setup_with(&stage, limits))
+        .await;
+    session.prompt(1, "Work").unwrap();
+
+    session.cancel().unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
+    let closing = next_event(&mut session).await;
+
+    assert!(
+        matches!(turn.last(), Some(SessionEvent::TurnFailed { turn: 1, .. })),
+        "unexpected end of the turn: {turn:?}"
+    );
+    assert!(
+        matches!(closing, SessionEvent::Closed { .. }),
+        "unexpected event after the turn: {closing:?}"
+    );
+}
+
+#[tokio::test]
+async fn both_counts_stand_while_the_human_decides_and_the_turn_goes_on_from_the_same_place() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        turn: Duration::from_secs(3),
+        silence: Duration::from_millis(200),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(
+            &stage.agent_playing("hold-after-permission"),
+            setup_with(&stage, limits),
+        )
+        .await;
+    session.prompt(1, "Edit the notes").unwrap();
+
+    let asked = next_event(&mut session).await;
+    let while_the_human_decides = timeout(Duration::from_secs(4), session.next_event()).await;
+    session.decide_permission("edit-1", "allow").unwrap();
+    let answered_at = Instant::now();
+    let answer = next_event(&mut session).await;
+    let limit = next_event(&mut session).await;
+    let time_after_the_answer = answered_at.elapsed();
+
+    assert!(
+        matches!(asked, SessionEvent::PermissionRequested { turn: 1, .. }),
+        "unexpected event before the answer: {asked:?}"
+    );
+    assert!(
+        while_the_human_decides.is_err(),
+        "a count went on: {while_the_human_decides:?}"
+    );
+    assert_eq!(
+        drafts_told_in(&[answer]),
+        [message(1, "permission edit-1: allow")]
+    );
+    assert_eq!(limit, SessionEvent::TurnTimedOut { turn: 1 });
+    assert!(
+        time_after_the_answer < limits.turn,
+        "the count of the turn began anew: {time_after_the_answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn ended_agent_whose_connection_another_process_holds_closes_the_session() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        silence: Duration::from_millis(500),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(
+            &agent_with_a_background_process(&stage, "exit"),
+            setup_with(&stage, limits),
+        )
+        .await;
+    session.prompt(1, "Work").unwrap();
+
+    let turn = rest_of_the_turn(&mut session).await;
+    let closing = next_event(&mut session).await;
+
+    let reason =
+        "the agent process has ended while another process kept its connection open".to_owned();
+    assert_eq!(drafts_told_in(&turn), [message(1, "Before the exit")]);
+    assert_eq!(
+        turn.last(),
+        Some(&SessionEvent::TurnFailed {
+            turn: 1,
+            failure: reason.clone(),
+        })
+    );
+    assert_eq!(closing, SessionEvent::Closed { reason });
+    assert!(ends_in_time(process_named_in(&file_of_the_pid(&stage))).await);
+}
+
+#[tokio::test]
+async fn silent_agent_that_is_alive_goes_on_with_its_turn() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        silence: Duration::from_millis(50),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let mut session = stage
+        .open(&stage.agent_playing("sleep"), setup_with(&stage, limits))
+        .await;
+    session.prompt(1, "Rest").unwrap();
+
+    let turn = rest_of_the_turn(&mut session).await;
+
+    assert_eq!(drafts_told_in(&turn), [message(1, "Rested")]);
+    assert_eq!(turn.last(), Some(&ended(1, "end_turn")));
+}
+
+#[tokio::test]
+async fn agent_that_never_opens_the_session_is_refused_with_what_it_printed_and_stopped() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        opening: Duration::from_millis(500),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let silent_agent = stage.agent_started_by_shell(&format!(
+        "echo 'please log in' >&2; echo $$ > '{}'; exec sleep 600",
+        file_of_the_pid(&stage).display()
+    ));
+
+    let outcome = stage
+        .try_to_open(&silent_agent, setup_with(&stage, limits))
+        .await;
+
+    let Err(SessionError::NotOpened {
+        stage: stage_of_the_opening,
+        failure,
+        printed,
+    }) = outcome
+    else {
+        panic!("the silent agent opened a session");
+    };
+    assert_eq!(stage_of_the_opening, "initialize");
+    assert_eq!(failure, "the session was not open within 500ms");
+    assert_eq!(printed, "please log in");
+    assert!(ends_in_time(process_named_in(&file_of_the_pid(&stage))).await);
+}

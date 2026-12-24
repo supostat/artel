@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use artel_agents::Casting;
 use artel_agents::harness_tools::HarnessToolsSetup;
+use artel_agents::{Casting, SessionLimits};
 use artel_core::settings::Roles;
 
 use crate::earlier_session::EarlierSession;
@@ -15,4 +15,5 @@ pub struct SessionRequest {
     pub harness_tools: HarnessToolsSetup,
     pub agent_of_the_live_session: Option<String>,
     pub last_session_of_the_task: Option<EarlierSession>,
+    pub limits: SessionLimits,
 }

@@ -170,6 +170,7 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
         previous_session: None,
         permission_mode: None,
         boundary,
+        limits: request.limits,
     };
     let launch = async |agent: &AcpAgent| -> Result<Launched, LaunchFailure> {
         if request.agent_of_the_live_session.as_deref() == Some(agent.name()) {

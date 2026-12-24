@@ -39,6 +39,7 @@ pub(crate) enum Action {
     },
     Sleep(Duration),
     Hold,
+    Hang,
     Exit(i32),
     LateUpdate(String),
     TakeMode(String),
@@ -65,13 +66,8 @@ impl Action {
             "run" => Ok(Self::Run(text_of(field, value)?)),
             "request_permission" => request_permission(&ScenarioTable::of_value(field, value)?),
             "sleep" => milliseconds(field, value).map(Self::Sleep),
-            "hold" => match value.as_bool() {
-                Some(true) => Ok(Self::Hold),
-                _ => Err(ScenarioError::InvalidValue {
-                    field,
-                    expected: "true",
-                }),
-            },
+            "hold" => only_true(field, value).map(|()| Self::Hold),
+            "hang" => only_true(field, value).map(|()| Self::Hang),
             "exit" => exit_code(field, value).map(Self::Exit),
             "late_update" => Ok(Self::LateUpdate(text_of(field, value)?)),
             "take_mode" => Ok(Self::TakeMode(text_of(field, value)?)),
@@ -193,6 +189,16 @@ fn tool_kind(table: &ScenarioTable<'_>) -> Result<ToolKind, ScenarioError> {
             field: table.field("kind"),
             expected: "one of read, edit, delete, move, search, execute, think, fetch, \
                        switch_mode, other",
+        }),
+    }
+}
+
+fn only_true(field: String, value: &Value) -> Result<(), ScenarioError> {
+    match value.as_bool() {
+        Some(true) => Ok(()),
+        _ => Err(ScenarioError::InvalidValue {
+            field,
+            expected: "true",
         }),
     }
 }

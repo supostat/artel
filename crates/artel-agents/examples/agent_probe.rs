@@ -4,7 +4,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use artel_agents::{
-    AcpSession, AgentProcess, PermissionBoundary, PushGuard, SessionEvent, SessionSetup,
+    AcpSession, AgentProcess, PermissionBoundary, PushGuard, SessionEvent, SessionLimits,
+    SessionSetup,
 };
 use artel_core::attention::PermissionRequest;
 use artel_core::settings::{
@@ -12,6 +13,12 @@ use artel_core::settings::{
 };
 
 const LONGEST_TURN: Duration = Duration::from_secs(300);
+const LIMITS_OF_THE_PROBE: SessionLimits = SessionLimits {
+    opening: Duration::from_secs(120),
+    turn: LONGEST_TURN,
+    silence: Duration::from_secs(60),
+    answer_to_cancel: Duration::from_secs(30),
+};
 const WAIT_BEFORE_THE_CANCEL: Duration = Duration::from_secs(10);
 const SHOWN_CHARACTERS_OF_A_BODY: usize = 200;
 
@@ -95,6 +102,7 @@ async fn open_session(
             previous_session,
             permission_mode: agent.permission_mode().map(str::to_owned),
             boundary: PermissionBoundary::around(copy, &[])?,
+            limits: LIMITS_OF_THE_PROBE,
         },
     )
     .await?;
@@ -118,17 +126,12 @@ fn report_the_opening(session: &AcpSession) {
 }
 
 async fn follow_the_turn(session: &mut AcpSession) -> Result<String, Failure> {
-    let deadline = Instant::now() + LONGEST_TURN;
     loop {
-        let time_left = deadline.saturating_duration_since(Instant::now());
-        let Ok(event) = tokio::time::timeout(time_left, session.next_event()).await else {
-            session.cancel()?;
-            return Ok(format!(
-                "no end within {} s, cancel was sent",
+        match session.next_event().await {
+            SessionEvent::TurnTimedOut { turn } => println!(
+                "  no end of turn {turn} within {} s, cancel was sent",
                 LONGEST_TURN.as_secs()
-            ));
-        };
-        match event {
+            ),
             SessionEvent::Draft(draft) => println!(
                 "  {:?} turn {:?}: {}",
                 draft.occurrence.kind,
@@ -177,14 +180,7 @@ async fn report_the_cancel(session: &mut AcpSession) -> Result<(), Failure> {
     session.cancel()?;
     let mut events_after_the_cancel = 0_u32;
     loop {
-        let Ok(event) = tokio::time::timeout(LONGEST_TURN, session.next_event()).await else {
-            println!(
-                "no answer to session/cancel within {} s",
-                LONGEST_TURN.as_secs()
-            );
-            return Ok(());
-        };
-        match event {
+        match session.next_event().await {
             SessionEvent::TurnEnded { stop_reason, .. } => {
                 println!(
                     "from session/cancel to the answer: {} ms, events between them: {events_after_the_cancel}, stop reason {stop_reason}",
@@ -202,6 +198,7 @@ async fn report_the_cancel(session: &mut AcpSession) -> Result<(), Failure> {
             SessionEvent::Draft(_)
             | SessionEvent::ToolsConnected
             | SessionEvent::ToolCalled { .. }
+            | SessionEvent::TurnTimedOut { .. }
             | SessionEvent::PermissionRequested { .. } => {
                 events_after_the_cancel += 1;
             }

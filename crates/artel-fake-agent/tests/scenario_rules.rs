@@ -232,6 +232,10 @@ fn value_of_a_wrong_kind_refuses_to_start_naming_the_field() {
             "field `turn[1].action[1].hold` must be true",
         ),
         (
+            "load_session = false\n[[turn]]\n[[turn.action]]\nhang = false",
+            "field `turn[1].action[1].hang` must be true",
+        ),
+        (
             "load_session = false\n[[turn]]\n[[turn.action]]\nexit = 256",
             "field `turn[1].action[1].exit` must be an exit code from 0 to 255",
         ),
@@ -348,6 +352,27 @@ async fn held_turn_does_not_end_without_a_cancel_and_ends_as_cancelled_with_it()
             Seen::TurnEnded(StopReason::Cancelled),
         ]
     );
+}
+
+#[tokio::test]
+async fn hanging_turn_does_not_answer_the_cancel_and_the_agent_stays_alive() {
+    let stage = Stage::new();
+
+    let (session_opened_after_the_cancel, seen) = converse("hang", &stage, async |conversation| {
+        conversation.initialize().await?;
+        let session = conversation.new_session(stage.session_directory()).await?;
+        let turn = conversation.prompt(&session, "Hang");
+        tokio::pin!(turn);
+        assert!(timeout(TURN_STAYS_OPEN_FOR, &mut turn).await.is_err());
+        conversation.cancel(&session)?;
+        assert!(timeout(TURN_STAYS_OPEN_FOR, &mut turn).await.is_err());
+        let another_session = conversation.new_session(stage.session_directory()).await;
+        Ok((another_session, conversation.seen()))
+    })
+    .await;
+
+    assert!(session_opened_after_the_cancel.is_ok());
+    assert_eq!(seen, [message("Hanging"), Seen::CancelSent]);
 }
 
 fn refusal_to_start_with(scenario: &std::path::Path) -> String {

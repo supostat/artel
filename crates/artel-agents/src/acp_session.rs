@@ -18,28 +18,36 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::agent_connection::AgentConnection;
+use super::expired_limit::ExpiredLimit;
 use super::harness_tools::{
     HarnessToolCall, HarnessToolsSetup, ToolAnswer, ToolRequest, ToolSocket, ToolSocketNews,
 };
 use super::incoming::Incoming;
+use super::opening_clock::OpeningClock;
+use super::opening_failure::OpeningFailure;
 use super::permission_description::description_of;
 use super::permission_mode::mode_to_set;
 use super::process_group::ProcessGroup;
 use super::tool_calls_of_the_turn::ToolCallsOfTheTurn;
+use super::turn_clock::TurnClock;
 use super::wire_form::{wire_json, wire_name, wire_value};
 use super::{
     AgentCapabilities, AgentProcess, EventDraft, PermissionBoundary, SessionError, SessionEvent,
-    SessionSetup,
+    SessionLimits, SessionSetup,
 };
 
 const CLIENT_NAME: &str = "artel";
 const STAGE_OF_THE_MODE: &str = "session/set_mode";
 const NO_TURN_TAKES_THE_CALL: &str = "no turn of the step is running: the harness takes a call \
                                       of its tools only during a turn";
+const ENDED_BEHIND_AN_OPEN_CONNECTION: &str =
+    "the agent process has ended while another process kept its connection open";
 
 pub struct AcpSession {
     link: AgentConnection,
-    _group: ProcessGroup,
+    group: ProcessGroup,
+    limits: SessionLimits,
+    clock_of_the_turn: Option<TurnClock>,
     session: SessionId,
     capabilities: AgentCapabilities,
     permission_mode: Option<String>,
@@ -74,11 +82,6 @@ struct Conversation {
     session: SessionId,
     modes: Option<SessionModeState>,
     loaded: bool,
-}
-
-struct OpeningFailure {
-    stage: &'static str,
-    failure: String,
 }
 
 impl AcpSession {
@@ -120,7 +123,9 @@ impl AcpSession {
                 let mut session = Self {
                     opening_drafts: opening_drafts(pid, started_at, &opened),
                     link,
-                    _group: group,
+                    group,
+                    limits: setup.limits,
+                    clock_of_the_turn: None,
                     session: opened.session,
                     capabilities: opened.capabilities,
                     permission_mode: opened.permission_mode,
@@ -189,6 +194,7 @@ impl AcpSession {
             .map_err(connection_closed)?;
         self.open_turn = Some(turn);
         self.last_turn = Some(turn);
+        self.clock_of_the_turn = Some(TurnClock::started(self.limits));
         self.tool_calls = ToolCallsOfTheTurn::default();
         self.usage_of_the_turn = None;
         Ok(())
@@ -204,6 +210,7 @@ impl AcpSession {
             .map_err(connection_closed)?;
         self.report_all_that_was_told();
         self.cancel_requested = true;
+        self.count_the_answer_to_the_cancel();
         self.answer_cancelled_to_the_open_permission_requests();
         Ok(())
     }
@@ -219,6 +226,11 @@ impl AcpSession {
             });
         };
         let (_, responder) = self.permission_requests_with_the_human.remove(position);
+        if self.permission_requests_with_the_human.is_empty()
+            && let Some(clock) = &mut self.clock_of_the_turn
+        {
+            clock.go_on_after_the_human();
+        }
         responder
             .respond(selected(PermissionOptionId::new(option)))
             .map_err(connection_closed)
@@ -231,18 +243,14 @@ impl AcpSession {
             }
             tokio::select! {
                 biased;
+                limit = expired_limit_of(self.clock_of_the_turn.as_ref()) => {
+                    self.take_expired_limit(limit);
+                }
                 incoming = self.link.next() => match incoming {
                     Some(incoming) => self.take(incoming),
                     None => {
                         let reason = self.link.closing_reason().await;
-                        self.report_all_that_was_told();
-                        if let Some(turn) = self.open_turn.take() {
-                            self.ready_events.push_back(SessionEvent::TurnFailed {
-                                turn,
-                                failure: reason.clone(),
-                            });
-                        }
-                        self.ready_events.push_back(SessionEvent::Closed { reason });
+                        self.close(reason);
                     }
                 },
                 news = news_of(&mut self.harness_tools) => self.take_news_of_the_tools(news),
@@ -250,7 +258,74 @@ impl AcpSession {
         }
     }
 
+    fn take_expired_limit(&mut self, limit: ExpiredLimit) {
+        match limit {
+            ExpiredLimit::Turn => self.cancel_the_turn_over_its_limit(),
+            ExpiredLimit::Silence => {
+                if self.group.leader_has_ended() {
+                    self.group.end();
+                    self.take_all_already_told();
+                    self.close(ENDED_BEHIND_AN_OPEN_CONNECTION.to_owned());
+                } else {
+                    self.hear_the_agent();
+                }
+            }
+            ExpiredLimit::AnswerToCancel => {
+                self.take_all_already_told();
+                if self.open_turn.is_some() {
+                    self.group.end();
+                    self.close(format!(
+                        "the agent did not answer the cancel within {:?} and was stopped",
+                        self.limits.answer_to_cancel
+                    ));
+                }
+            }
+        }
+    }
+
+    fn cancel_the_turn_over_its_limit(&mut self) {
+        let Some(turn) = self.open_turn else {
+            return;
+        };
+        self.report_all_that_was_told();
+        self.ready_events
+            .push_back(SessionEvent::TurnTimedOut { turn });
+        self.count_the_answer_to_the_cancel();
+        let _the_closed_connection_ends_the_stream = self.cancel();
+    }
+
+    fn take_all_already_told(&mut self) {
+        while let Some(incoming) = self.link.next_already_told() {
+            self.take(incoming);
+        }
+    }
+
+    fn close(&mut self, reason: String) {
+        self.report_all_that_was_told();
+        self.clock_of_the_turn = None;
+        if let Some(turn) = self.open_turn.take() {
+            self.ready_events.push_back(SessionEvent::TurnFailed {
+                turn,
+                failure: reason.clone(),
+            });
+        }
+        self.ready_events.push_back(SessionEvent::Closed { reason });
+    }
+
+    fn hear_the_agent(&mut self) {
+        if let Some(clock) = &mut self.clock_of_the_turn {
+            clock.hear_the_agent();
+        }
+    }
+
+    fn count_the_answer_to_the_cancel(&mut self) {
+        if let Some(clock) = &mut self.clock_of_the_turn {
+            clock.count_the_answer_to_the_cancel();
+        }
+    }
+
     fn take_news_of_the_tools(&mut self, news: ToolSocketNews) {
+        self.hear_the_agent();
         match news {
             ToolSocketNews::BridgeConnected => {
                 self.ready_events.push_back(SessionEvent::ToolsConnected);
@@ -280,6 +355,7 @@ impl AcpSession {
     }
 
     fn take(&mut self, incoming: Incoming) {
+        self.hear_the_agent();
         match incoming {
             Incoming::Update(notification) => self.take_update(notification.update),
             Incoming::PermissionRequest { request, responder } => {
@@ -380,6 +456,9 @@ impl AcpSession {
             }
             None => {
                 self.finish_the_message();
+                if let Some(clock) = &mut self.clock_of_the_turn {
+                    clock.stand_while_the_human_decides();
+                }
                 self.permission_requests_with_the_human
                     .push((call.clone(), responder));
                 self.ready_events
@@ -407,6 +486,7 @@ impl AcpSession {
         self.report_all_that_was_told();
         self.answer_cancelled_to_the_open_permission_requests();
         self.cancel_requested = false;
+        self.clock_of_the_turn = None;
         let Some(turn) = self.open_turn.take() else {
             return;
         };
@@ -489,15 +569,19 @@ async fn open_over(
     link: &mut AgentConnection,
     setup: &SessionSetup,
 ) -> Result<OpenedSession, OpeningFailure> {
-    let initialized = link
+    let clock = OpeningClock::started(setup.limits.opening);
+    let initialization = link
         .connection
         .send_request(
             InitializeRequest::new(ProtocolVersion::V1)
                 .client_info(Implementation::new(CLIENT_NAME, env!("CARGO_PKG_VERSION"))),
         )
-        .block_task()
-        .await
-        .map_err(failure_at("initialize"))?;
+        .block_task();
+    let initialized = clock
+        .in_time("initialize", async {
+            initialization.await.map_err(failure_at("initialize"))
+        })
+        .await?;
     if initialized.protocol_version != ProtocolVersion::V1 {
         return Err(OpeningFailure {
             stage: "initialize",
@@ -512,11 +596,11 @@ async fn open_over(
         session,
         modes,
         loaded,
-    } = conversation_over(link, setup, agent.load_session).await?;
+    } = conversation_over(link, setup, &clock, agent.load_session).await?;
     let ModeOfTheSession {
         mode: permission_mode,
         told_before_it_was_set: told_while_opening,
-    } = permission_mode_set_over(link, setup, &session, modes.as_ref()).await?;
+    } = permission_mode_set_over(link, setup, &clock, &session, modes.as_ref()).await?;
     Ok(OpenedSession {
         session,
         capabilities: AgentCapabilities {
@@ -538,6 +622,7 @@ async fn open_over(
 async fn conversation_over(
     link: &mut AgentConnection,
     setup: &SessionSetup,
+    clock: &OpeningClock,
     agent_loads_sessions: bool,
 ) -> Result<Conversation, OpeningFailure> {
     let tool_servers: Vec<McpServer> = setup
@@ -556,7 +641,8 @@ async fn conversation_over(
         .filter(|_| agent_loads_sessions);
     if let Some(session_to_load) = session_to_load {
         let session = SessionId::new(session_to_load.as_str());
-        if let Some(loaded) = loaded_over(link, setup, &session, tool_servers.clone()).await? {
+        let loading = loaded_over(link, setup, &session, tool_servers.clone());
+        if let Some(loaded) = clock.in_time("session/load", loading).await? {
             return Ok(Conversation {
                 session,
                 modes: loaded.modes,
@@ -564,12 +650,15 @@ async fn conversation_over(
             });
         }
     }
-    let opened = link
+    let new_session = link
         .connection
         .send_request(NewSessionRequest::new(&setup.directory).mcp_servers(tool_servers))
-        .block_task()
-        .await
-        .map_err(failure_at("session/new"))?;
+        .block_task();
+    let opened = clock
+        .in_time("session/new", async {
+            new_session.await.map_err(failure_at("session/new"))
+        })
+        .await?;
     Ok(Conversation {
         session: opened.session_id,
         modes: opened.modes,
@@ -580,6 +669,7 @@ async fn conversation_over(
 async fn permission_mode_set_over(
     link: &mut AgentConnection,
     setup: &SessionSetup,
+    clock: &OpeningClock,
     session: &SessionId,
     declared_modes: Option<&SessionModeState>,
 ) -> Result<ModeOfTheSession, OpeningFailure> {
@@ -596,8 +686,9 @@ async fn permission_mode_set_over(
             told_before_it_was_set: Vec::new(),
         });
     };
+    let setting = told_until_the_mode_is_set(link, session, mode.clone());
     Ok(ModeOfTheSession {
-        told_before_it_was_set: told_until_the_mode_is_set(link, session, mode.clone()).await?,
+        told_before_it_was_set: clock.in_time(STAGE_OF_THE_MODE, setting).await?,
         mode: Some(mode.0.to_string()),
     })
 }
@@ -698,6 +789,13 @@ fn listening_socket(harness_tools: &HarnessToolsSetup) -> Result<ToolSocket, Str
 async fn news_of(harness_tools: &mut Option<ToolSocket>) -> ToolSocketNews {
     match harness_tools {
         Some(harness_tools) => harness_tools.next().await,
+        None => future::pending().await,
+    }
+}
+
+async fn expired_limit_of(clock_of_the_turn: Option<&TurnClock>) -> ExpiredLimit {
+    match clock_of_the_turn {
+        Some(clock) => clock.next_expired_limit().await,
         None => future::pending().await,
     }
 }

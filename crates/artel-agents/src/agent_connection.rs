@@ -82,6 +82,10 @@ impl AgentConnection {
         self.incoming.recv().await
     }
 
+    pub(crate) fn next_already_told(&mut self) -> Option<Incoming> {
+        self.incoming.try_recv().ok()
+    }
+
     pub(crate) fn reporter(&self) -> Option<UnboundedSender<Incoming>> {
         self.report.upgrade()
     }

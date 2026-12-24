@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use artel_agents::{
     AcpSession, AgentProcess, LaunchFailure, PermissionBoundary, PushGuard, SessionError,
-    SessionEvent, SessionSetup,
+    SessionEvent, SessionLimits, SessionSetup,
 };
 use artel_core::data_directory::DataDirectory;
 use artel_core::journal::Journal;
@@ -21,6 +21,13 @@ use tempfile::TempDir;
 pub const SCRIPTED_AGENT: &str = "scripted";
 
 const LONGEST_WAIT_FOR_AN_EVENT: Duration = Duration::from_secs(60);
+
+pub const LIMITS_NO_TURN_REACHES: SessionLimits = SessionLimits {
+    opening: Duration::from_secs(600),
+    turn: Duration::from_secs(600),
+    silence: Duration::from_secs(600),
+    answer_to_cancel: Duration::from_secs(600),
+};
 
 pub type Told = (Option<u64>, EventKind, Option<String>);
 
@@ -77,6 +84,22 @@ impl AgentStage {
         acp_agent(&settings, SCRIPTED_AGENT)
     }
 
+    pub fn agent_started_by_shell(&self, script: &str) -> AcpAgent {
+        let settings = self.settings(&format!(
+            "[agents.{SCRIPTED_AGENT}]\nkind = \"acp\"\ncommand = [\"sh\", \"-c\", {script:?}]\nenv = [\"PATH\"]\n"
+        ));
+        acp_agent(&settings, SCRIPTED_AGENT)
+    }
+
+    pub fn shell_command_playing(&self, scenario: &str) -> String {
+        format!(
+            "'{}' --scenario '{}' --state '{}'",
+            fake_agent().display(),
+            scenario_file(scenario).display(),
+            self.state_directory_of(SCRIPTED_AGENT).display(),
+        )
+    }
+
     pub fn setup(&self) -> SessionSetup {
         SessionSetup {
             directory: self.copy(),
@@ -84,6 +107,7 @@ impl AgentStage {
             previous_session: None,
             permission_mode: None,
             boundary: PermissionBoundary::around(&self.copy(), &[]).unwrap(),
+            limits: LIMITS_NO_TURN_REACHES,
         }
     }
 

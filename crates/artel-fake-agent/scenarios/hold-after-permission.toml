@@ -1,0 +1,21 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+sleep = 1500
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-1"
+title = "Edit notes outside of the copy"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action]]
+hold = true

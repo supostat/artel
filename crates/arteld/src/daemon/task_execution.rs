@@ -3,7 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use artel_agents::harness_tools::HarnessToolCall;
-use artel_agents::{Casting, EventDraft, SessionEvent};
+use artel_agents::{Casting, EventDraft, SessionEvent, SessionLimits};
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
 use artel_proto::{CopyScript, Event, EventKind, Occurrence, ShownCopy, TaskAddress};
@@ -25,6 +25,9 @@ use crate::session_engagement::{EngagedSession, SessionEngagement};
 use crate::session_request::SessionRequest;
 use crate::task_run::{TaskRun, Work};
 use crate::work_report::{WorkNews, WorkReport};
+
+const LONGEST_OPENING_OF_A_SESSION: Duration = Duration::from_secs(120);
+const LONGEST_ANSWER_TO_A_CANCEL: Duration = Duration::from_secs(30);
 
 impl Daemon {
     pub fn take_report(&mut self, report: WorkReport) {
@@ -240,6 +243,12 @@ impl Daemon {
             harness_tools,
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
             last_session_of_the_task: run.history.last_session().cloned(),
+            limits: SessionLimits {
+                opening: LONGEST_OPENING_OF_A_SESSION,
+                turn: project_settings.turn_timeout(),
+                silence: project_settings.idle_timeout(),
+                answer_to_cancel: LONGEST_ANSWER_TO_A_CANCEL,
+            },
         };
         let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {
@@ -750,6 +759,10 @@ impl Daemon {
             SessionEvent::ToolCalled { turn, call } => self.take_tool_call(task, turn, call),
             SessionEvent::PermissionRequested { turn, request } => {
                 self.handle(task, TaskCommand::RequestPermission { turn, request }, None)?;
+                Ok(())
+            }
+            SessionEvent::TurnTimedOut { turn } => {
+                self.handle(task, TaskCommand::RecordTurnTimedOut { turn }, None)?;
                 Ok(())
             }
             SessionEvent::TurnEnded {
