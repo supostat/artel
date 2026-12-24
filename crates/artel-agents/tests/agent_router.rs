@@ -1,7 +1,9 @@
 mod agent_stage;
 
-use agent_stage::{AgentStage, drafts_told_in, message, rest_of_the_turn};
-use artel_agents::{AgentRouter, Casting, RouterError};
+use std::time::Duration;
+
+use agent_stage::{AgentStage, LIMITS_NO_TURN_REACHES, drafts_told_in, message, rest_of_the_turn};
+use artel_agents::{AgentRouter, Casting, RouterError, SessionLimits, SessionSetup};
 use artel_core::settings::SharedSettings;
 use artel_proto::EventKind;
 
@@ -125,6 +127,50 @@ async fn a_candidate_that_did_not_start_is_rejected_and_the_next_one_is_engaged(
         "unexpected output: {printed_by_the_refusing}"
     );
     assert_eq!(drafts_told_in(&turn), vec![message(1, "The only turn")]);
+}
+
+#[tokio::test]
+async fn a_candidate_that_stays_silent_while_opening_gives_way_to_the_next_one() {
+    let stage = AgentStage::new();
+    let settings = stage.settings(&format!(
+        "{}{}",
+        stage.description_of("working", "single_turn"),
+        r#"
+[agents.silent]
+kind = "acp"
+command = ["sleep", "600"]
+env = ["PATH"]
+
+[roles]
+implement = ["silent", "working"]
+"#
+    ));
+    let router = AgentRouter::new(settings.roles());
+    let setup = SessionSetup {
+        limits: SessionLimits {
+            opening: Duration::from_secs(3),
+            ..LIMITS_NO_TURN_REACHES
+        },
+        ..stage.setup()
+    };
+
+    let engagement = router
+        .engage("implement", &Casting::default(), async |agent| {
+            Ok(stage.try_to_open(agent, setup.clone()).await?)
+        })
+        .await
+        .unwrap_or_else(|failure| panic!("no agent was engaged: {failure:?}"));
+
+    let [rejection] = &engagement.rejections[..] else {
+        panic!("one candidate was silent: {:?}", engagement.rejections);
+    };
+    assert_eq!(engagement.agent.name(), "working");
+    assert_eq!(rejection.agent, "silent");
+    assert!(
+        rejection.reason.contains("was not open within 3s"),
+        "unexpected reason: {}",
+        rejection.reason
+    );
 }
 
 #[tokio::test]

@@ -247,13 +247,13 @@ async fn a_turn_whose_agent_exits_fails_and_the_session_closes() {
     let after_the_turn = agent_stage::next_event(&mut session).await;
 
     assert_eq!(drafts_told_in(&turn), vec![message(4, "Before the exit")]);
-    assert!(
-        matches!(turn.last(), Some(SessionEvent::TurnFailed { turn: 4, .. })),
-        "unexpected end of the turn: {:?}",
-        turn.last()
+    let reason = "the agent closed the connection".to_owned();
+    assert_eq!(
+        turn.last(),
+        Some(&SessionEvent::TurnFailed {
+            turn: 4,
+            failure: reason.clone(),
+        })
     );
-    assert!(
-        matches!(after_the_turn, SessionEvent::Closed { .. }),
-        "unexpected event after the turn: {after_the_turn:?}"
-    );
+    assert_eq!(after_the_turn, SessionEvent::Closed { reason });
 }

@@ -148,7 +148,7 @@ pub async fn converse<Outcome>(
                     connection,
                     seen,
                     permissions,
-                    process,
+                    process: Arc::clone(&process),
                 })
                 .await
             },

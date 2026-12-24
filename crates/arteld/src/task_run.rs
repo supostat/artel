@@ -1,5 +1,6 @@
 use std::thread::JoinHandle;
 
+use artel_agents::SessionLimits;
 use artel_core::task::{Effect, TaskState};
 use artel_proto::Event;
 use tokio::sync::mpsc::UnboundedSender;
@@ -29,6 +30,7 @@ pub enum Work {
     SavingCheckpoint {
         turn: u64,
         output_tail_lines: u32,
+        limits: SessionLimits,
     },
     RunningGate(GateRun),
     FoldingCopy {

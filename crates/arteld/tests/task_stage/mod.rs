@@ -116,6 +116,21 @@ impl TaskStage {
             .write_into_data_directory(&format!("projects/{PROJECT}/config.toml"), contents);
     }
 
+    pub fn shell_command_playing(&self, scenario: &str) -> String {
+        format!(
+            "'{}' --scenario '{}' --state '{}'",
+            fake_agent().display(),
+            scenario_file(scenario).display(),
+            state_directory_of(&self.stage, SCRIPTED_AGENT).display(),
+        )
+    }
+
+    pub fn start_the_agent_by_shell(&self, script: &str) {
+        self.stage.write_shared_config(&format!(
+            "[agents.{SCRIPTED_AGENT}]\nkind = \"acp\"\ncommand = [\"sh\", \"-c\", {script:?}]\nenv = [\"PATH\"]\n\n[roles]\nimplement = [{SCRIPTED_AGENT:?}]\n"
+        ));
+    }
+
     pub fn state_of(&self, agent: &str) -> ScenarioState {
         ScenarioState::open(&state_directory_of(&self.stage, agent)).unwrap()
     }

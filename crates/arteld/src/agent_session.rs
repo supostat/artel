@@ -21,6 +21,7 @@ pub struct AgentSession {
     pub session: String,
     pub briefing_is_due: bool,
     pub open_turn: Option<u64>,
+    pub has_taken_a_turn: bool,
     pub turn_asked_to_cancel: Option<u64>,
     commands: Option<UnboundedSender<SessionCommand>>,
     thread_of_the_session: Option<JoinHandle<()>>,
@@ -53,6 +54,7 @@ impl AgentSession {
             session,
             briefing_is_due: !continues_an_earlier_conversation,
             open_turn: None,
+            has_taken_a_turn: false,
             turn_asked_to_cancel: None,
             commands: Some(commands),
             thread_of_the_session: Some(thread_of_the_session),
@@ -246,7 +248,8 @@ async fn serve(
         tokio::select! {
             command = commands.recv() => match command {
                 None => return,
-                Some(SessionCommand::Prompt { turn, text }) => {
+                Some(SessionCommand::Prompt { turn, text, limits }) => {
+                    session.limit_the_next_turns(limits);
                     if let Err(failure) = session.prompt(turn, &text) {
                         let failed = SessionEvent::TurnFailed {
                             turn,

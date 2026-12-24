@@ -243,12 +243,7 @@ impl Daemon {
             harness_tools,
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
             last_session_of_the_task: run.history.last_session().cloned(),
-            limits: SessionLimits {
-                opening: LONGEST_OPENING_OF_A_SESSION,
-                turn: project_settings.turn_timeout(),
-                silence: project_settings.idle_timeout(),
-                answer_to_cancel: LONGEST_ANSWER_TO_A_CANCEL,
-            },
+            limits: limits_of_a_session(&project_settings),
         };
         let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {
@@ -284,12 +279,13 @@ impl Daemon {
         } else {
             None
         };
-        let output_tail_lines = self.project_settings(&task.project)?.gate_output_tail();
+        let project_settings = self.project_settings(&task.project)?;
         let copies = self.copies_of(&task.project)?;
         let reports = self.reports.clone();
         self.run_mut(task)?.work = Some(Work::SavingCheckpoint {
             turn,
-            output_tail_lines,
+            output_tail_lines: project_settings.gate_output_tail(),
+            limits: limits_of_a_session(&project_settings),
         });
         let task = task.clone();
         thread::spawn(move || {
@@ -638,11 +634,12 @@ impl Daemon {
         changes_of_the_copy: Result<Option<String>, String>,
     ) -> Result<(), DaemonError> {
         let run = self.run_mut(task)?;
-        let output_tail_lines = match run.work {
+        let (output_tail_lines, limits) = match run.work {
             Some(Work::SavingCheckpoint {
                 turn: awaited_turn,
                 output_tail_lines,
-            }) if awaited_turn == turn => output_tail_lines,
+                limits,
+            }) if awaited_turn == turn => (output_tail_lines, limits),
             _ => return Ok(()),
         };
         run.work = None;
@@ -703,12 +700,14 @@ impl Daemon {
         let Some(session) = &mut run.session else {
             return Ok(());
         };
-        if !session.is_reached(SessionCommand::Prompt { turn, text }) {
-            run.session = None;
+        let its_end_is_already_reported =
+            !session.is_reached(SessionCommand::Prompt { turn, text, limits });
+        if its_end_is_already_reported {
             return Ok(());
         }
         session.briefing_is_due = false;
         session.open_turn = Some(turn);
+        session.has_taken_a_turn = true;
         self.handle(task, TaskCommand::RecordTurnStarted { turn }, None)?;
         Ok(())
     }
@@ -790,9 +789,15 @@ impl Daemon {
             }
             SessionEvent::Closed { reason } => {
                 let turn_cut_short = session.open_turn;
+                let ended_before_its_first_turn = !session.has_taken_a_turn
+                    && matches!(run.work, Some(Work::SavingCheckpoint { .. }));
+                let agent = session.agent.clone();
                 run.session = None;
                 match turn_cut_short {
                     Some(turn) => self.record_failed_turn(task, turn, &reason),
+                    None if ended_before_its_first_turn => {
+                        self.record_lost_engagement(task, &agent, &reason)
+                    }
                     None => Ok(()),
                 }
             }
@@ -858,7 +863,31 @@ impl Daemon {
             TaskCommand::RecordTurnInterrupted { turn },
             Some(failure.as_bytes()),
         )?;
-        self.stall(task, format!("turn {turn} failed: {failure}"));
+        Ok(())
+    }
+
+    fn record_lost_engagement(
+        &mut self,
+        task: &TaskAddress,
+        agent: &str,
+        failure: &str,
+    ) -> Result<(), DaemonError> {
+        let Some(role) = self
+            .run(task)?
+            .state
+            .current_step()
+            .map(|step| step.role.clone())
+        else {
+            return Ok(());
+        };
+        self.handle(
+            task,
+            TaskCommand::RecordEngagementFailed {
+                role,
+                reason: format!("agent `{agent}` ended before its first turn"),
+            },
+            Some(failure.as_bytes()),
+        )?;
         Ok(())
     }
 
@@ -904,6 +933,15 @@ fn occurrence_that_came_late(task: &TaskAddress, kind: EventKind) -> Occurrence 
     Occurrence {
         task: Some(task.task),
         ..Occurrence::new(Timestamp::now(), kind)
+    }
+}
+
+fn limits_of_a_session(project_settings: &ProjectSettings) -> SessionLimits {
+    SessionLimits {
+        opening: LONGEST_OPENING_OF_A_SESSION,
+        turn: project_settings.turn_timeout(),
+        silence: project_settings.idle_timeout(),
+        answer_to_cancel: LONGEST_ANSWER_TO_A_CANCEL,
     }
 }
 

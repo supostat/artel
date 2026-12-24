@@ -1,0 +1,20 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+message = "Thinking for too long"
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+sleep = 4000
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }

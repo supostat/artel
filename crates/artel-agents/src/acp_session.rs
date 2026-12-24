@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::future;
 
-use agent_client_protocol::Error;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema::{
@@ -12,6 +11,7 @@ use agent_client_protocol::v1::schema::{
     SessionModeState, SessionUpdate, SetSessionModeRequest, ToolCallId, ToolCallUpdate,
     ToolCallUpdateFields,
 };
+use agent_client_protocol::{Error, is_incoming_transport_closed};
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
 use jiff::Timestamp;
@@ -200,6 +200,10 @@ impl AcpSession {
         Ok(())
     }
 
+    pub fn limit_the_next_turns(&mut self, limits: SessionLimits) {
+        self.limits = limits;
+    }
+
     pub fn cancel(&mut self) -> Result<(), SessionError> {
         if self.open_turn.is_none() {
             return Ok(());
@@ -361,6 +365,7 @@ impl AcpSession {
             Incoming::PermissionRequest { request, responder } => {
                 self.take_permission_request(request, responder);
             }
+            Incoming::PromptAnswered(Err(failure)) if is_incoming_transport_closed(&failure) => {}
             Incoming::PromptAnswered(answer) => self.end_the_turn(answer),
             Incoming::SessionLoaded(_) | Incoming::ModeSet(_) => {}
         }
