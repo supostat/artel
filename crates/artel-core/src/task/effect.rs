@@ -8,6 +8,9 @@ pub enum Effect {
     RunBaseGate {
         commands: Vec<String>,
     },
+    CountTests {
+        command: String,
+    },
     OpenSession(SessionOpening),
     StartTurn {
         step: String,

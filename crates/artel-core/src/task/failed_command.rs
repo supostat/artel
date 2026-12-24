@@ -17,6 +17,7 @@ impl FailedCommand {
             );
         }
         match self.exit_code {
+            Some(0) => format!("`{}` did not print one whole number", self.command),
             Some(exit_code) => format!("`{}` exited with code {exit_code}", self.command),
             None => format!("`{}` was terminated by a signal", self.command),
         }

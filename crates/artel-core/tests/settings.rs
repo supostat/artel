@@ -622,6 +622,19 @@ fn protected_path_that_cannot_lie_in_the_repository_is_refused() {
 }
 
 #[test]
+fn count_that_is_not_a_command_is_refused() {
+    for count in ["7", "[\"make count\"]", "\"\"", "\"  \""] {
+        let refusal = project_refusal(AGENTS, &format!("[gate]\ncount = {count}"));
+
+        assert!(
+            matches!(refusal, SettingsError::InvalidValue { .. }),
+            "{count}: {refusal}"
+        );
+        assert_names_field(&refusal, "gate.count");
+    }
+}
+
+#[test]
 fn decision_mode_outside_the_known_ones_is_refused() {
     let refusal = project_refusal(AGENTS, "[decisions]\nmode = \"sometimes\"");
 

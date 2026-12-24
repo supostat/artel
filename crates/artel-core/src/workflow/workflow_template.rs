@@ -88,6 +88,10 @@ impl WorkflowTemplate {
         &self.steps
     }
 
+    pub fn has_a_gate(&self) -> bool {
+        self.steps.iter().any(|step| !step.gate().is_empty())
+    }
+
     pub fn base_gate(&self) -> Vec<String> {
         let mut commands: Vec<String> = Vec::new();
         for step in self.steps.iter().filter(|step| step.is_in_the_base_gate()) {

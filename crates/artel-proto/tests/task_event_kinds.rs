@@ -65,6 +65,7 @@ fn task_created_carries_its_steps_whole() {
         ],
         protect: vec!["tests/**".to_owned()],
         base_gate: vec!["make test".to_owned()],
+        count: Some("make count".to_owned()),
     });
 
     assert_eq!(
@@ -99,6 +100,7 @@ fn task_created_carries_its_steps_whole() {
             ],
             "protect": ["tests/**"],
             "base_gate": ["make test"],
+            "count": "make count",
         })
     );
 }
@@ -306,6 +308,7 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
                 command: "make quick".to_owned(),
                 exit_code: Some(2),
                 timed_out: false,
+                tests: None,
             },
             json!({
                 "type": "check_command_finished",
@@ -316,10 +319,27 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
         ),
         (
             EventKind::CheckCommandFinished {
+                check: CheckKind::TestCount,
+                command: "make count".to_owned(),
+                exit_code: Some(0),
+                timed_out: false,
+                tests: Some(12),
+            },
+            json!({
+                "type": "check_command_finished",
+                "check": "test_count",
+                "command": "make count",
+                "exit_code": 0,
+                "tests": 12,
+            }),
+        ),
+        (
+            EventKind::CheckCommandFinished {
                 check: CheckKind::Quick,
                 command: "make quick".to_owned(),
                 exit_code: None,
                 timed_out: true,
+                tests: None,
             },
             json!({
                 "type": "check_command_finished",

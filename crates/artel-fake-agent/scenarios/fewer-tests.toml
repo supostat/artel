@@ -1,0 +1,18 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "rm tests/logout.txt"
+
+[[turn.action]]
+message = "The gate is green"
+
+[[turn]]
+expect = ["The number of tests went down: 2 before, 1 now."]
+
+[[turn.action]]
+write_file = { path = "tests/logout.txt", content = "strict\n" }
+
+[[turn.action]]
+message = "The test is back"

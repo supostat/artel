@@ -31,6 +31,8 @@ pub enum EventKind {
         protect: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         base_gate: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<String>,
     },
     StepEntered,
     StepPassed,
@@ -160,6 +162,8 @@ pub enum EventKind {
         exit_code: Option<i32>,
         #[serde(default, skip_serializing_if = "Not::not")]
         timed_out: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tests: Option<u64>,
     },
     CheckFinished {
         check: CheckKind,

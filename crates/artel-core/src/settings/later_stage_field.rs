@@ -18,7 +18,6 @@ pub const LATER_STAGE_FIELDS: &[LaterStageField] = &[
         "when",
         FieldForm::CommandList,
     ),
-    LaterStageField::of_any_value(Stage::OneV, FieldPlace::Gate, "count"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Gate, "retry_flaky"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "snapshot"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "restore"),

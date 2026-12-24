@@ -2,7 +2,7 @@ use artel_proto::TaskStep;
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
-use crate::task::FailedCommand;
+use crate::task::{FailedCommand, TestCountProblem};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionPoint {
@@ -19,7 +19,11 @@ impl DecisionPoint {
         }
     }
 
-    pub(crate) fn step_approval(step: &TaskStep, protected_files: &[String]) -> Self {
+    pub(crate) fn step_approval(
+        step: &TaskStep,
+        protected_files: &[String],
+        test_count_problem: Option<&TestCountProblem>,
+    ) -> Self {
         let rationale = if step.gate.is_empty() {
             "The step has no gate: it got here by the ready signal."
         } else {
@@ -28,7 +32,7 @@ impl DecisionPoint {
         Self {
             question: format!(
                 "{}Approve step `{}`?",
-                changes_of_protected(protected_files),
+                findings_of_the_check(protected_files, test_count_problem),
                 step.id
             ),
             options: vec![
@@ -43,17 +47,32 @@ impl DecisionPoint {
         }
     }
 
-    pub(crate) fn base_gate_red(red_commands: &[FailedCommand]) -> Self {
-        let failures: Vec<String> = red_commands.iter().map(FailedCommand::failure).collect();
+    pub(crate) fn base_gate_red(
+        red_commands: &[FailedCommand],
+        failed_count: Option<&FailedCommand>,
+    ) -> Self {
+        let mut findings = Vec::new();
+        if !red_commands.is_empty() {
+            let failures: Vec<String> = red_commands.iter().map(FailedCommand::failure).collect();
+            findings.push(format!(
+                "The gate is red before the work starts: {}.",
+                failures.join("; ")
+            ));
+        }
+        if let Some(failed_count) = failed_count {
+            findings.push(format!(
+                "The number of tests is unknown: {}.",
+                failed_count.failure()
+            ));
+        }
         Self {
             question: format!(
-                "The gate is red before the work starts: {}. \
-                 Start the work anyway, run the gate again or abandon the task?",
-                failures.join("; ")
+                "{} Start the work anyway, check again or abandon the task?",
+                findings.join(" ")
             ),
             options: vec![
-                DecisionOption::new(DecisionOption::CONTINUE, "Start the work with the red gate"),
-                DecisionOption::new(DecisionOption::RETRY, "Run the gate again"),
+                DecisionOption::new(DecisionOption::CONTINUE, "Start the work anyway"),
+                DecisionOption::new(DecisionOption::RETRY, "Check again"),
                 DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
             ],
             recommended: None,
@@ -64,28 +83,27 @@ impl DecisionPoint {
         }
     }
 
-    pub(crate) fn gate_protection(step: &TaskStep, protected_files: &[String]) -> Self {
+    pub(crate) fn gate_protection(
+        step: &TaskStep,
+        protected_files: &[String],
+        test_count_problem: Option<&TestCountProblem>,
+    ) -> Self {
         Self {
             question: format!(
                 "{}Accept this and pass step `{}`?",
-                changes_of_protected(protected_files),
+                findings_of_the_check(protected_files, test_count_problem),
                 step.id
             ),
             options: vec![
-                DecisionOption::new(
-                    DecisionOption::ACCEPT,
-                    "Accept the changes, the step passes",
-                ),
+                DecisionOption::new(DecisionOption::ACCEPT, "Accept this, the step passes"),
                 DecisionOption::new(
                     DecisionOption::REJECT,
-                    "Reject the changes, the agent has to undo them",
+                    "Reject this, the agent has to put it right",
                 ),
                 DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
             ],
             recommended: None,
-            rationale: Some(
-                "The step has no `approve`, so nobody else looks at these changes.".to_owned(),
-            ),
+            rationale: Some("The step has no `approve`, so nobody else looks at this.".to_owned()),
         }
     }
 
@@ -139,10 +157,19 @@ impl DecisionPoint {
     }
 }
 
-fn changes_of_protected(files: &[String]) -> String {
-    if files.is_empty() {
-        String::new()
-    } else {
-        format!("Protected files changed: {}. ", files.join(", "))
+fn findings_of_the_check(
+    protected_files: &[String],
+    test_count_problem: Option<&TestCountProblem>,
+) -> String {
+    let mut findings = String::new();
+    if !protected_files.is_empty() {
+        findings.push_str(&format!(
+            "Protected files changed: {}. ",
+            protected_files.join(", ")
+        ));
     }
+    if let Some(problem) = test_count_problem {
+        findings.push_str(&format!("{}. ", problem.description()));
+    }
+    findings
 }

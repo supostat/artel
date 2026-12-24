@@ -6,17 +6,24 @@ use crate::task::FailedCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttentionMatter {
-    StepApproval(DecisionPoint),
+    StepApproval {
+        decision_point: DecisionPoint,
+        failed_count: Option<FailedCommand>,
+    },
     AgentQuestion(DecisionPoint),
     AttemptCeiling {
         decision_point: DecisionPoint,
         output: Option<BodyReference>,
     },
     ReturnCeiling(DecisionPoint),
-    GateProtection(DecisionPoint),
+    GateProtection {
+        decision_point: DecisionPoint,
+        failed_count: Option<FailedCommand>,
+    },
     BaseGateRed {
         decision_point: DecisionPoint,
         red_commands: Vec<FailedCommand>,
+        failed_count: Option<FailedCommand>,
     },
     PermissionRequest(PermissionRequest),
     Blocked {
@@ -52,11 +59,11 @@ pub enum AttentionMatter {
 impl AttentionMatter {
     pub fn reason(&self) -> AttentionReason {
         match self {
-            Self::StepApproval(_) => AttentionReason::Approval,
+            Self::StepApproval { .. } => AttentionReason::Approval,
             Self::AgentQuestion(_) => AttentionReason::AgentQuestion,
             Self::AttemptCeiling { .. } => AttentionReason::AttemptCeiling,
             Self::ReturnCeiling(_) => AttentionReason::ReturnCeiling,
-            Self::GateProtection(_) => AttentionReason::GateProtection,
+            Self::GateProtection { .. } => AttentionReason::GateProtection,
             Self::BaseGateRed { .. } => AttentionReason::BaseGateRed,
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
@@ -72,11 +79,11 @@ impl AttentionMatter {
 
     pub fn decision_point(&self) -> Option<&DecisionPoint> {
         match self {
-            Self::StepApproval(decision_point)
+            Self::StepApproval { decision_point, .. }
             | Self::AgentQuestion(decision_point)
             | Self::AttemptCeiling { decision_point, .. }
             | Self::ReturnCeiling(decision_point)
-            | Self::GateProtection(decision_point)
+            | Self::GateProtection { decision_point, .. }
             | Self::BaseGateRed { decision_point, .. } => Some(decision_point),
             Self::PermissionRequest(_)
             | Self::Blocked { .. }

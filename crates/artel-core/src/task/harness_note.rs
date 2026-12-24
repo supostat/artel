@@ -1,7 +1,7 @@
 use artel_proto::BodyReference;
 
 use super::words_of_the_human::words_of_the_human;
-use super::{FailedCommand, QuestionAnswer, Remark, Rework, last_lines};
+use super::{FailedCommand, QuestionAnswer, Remark, Rework, TestCountProblem, last_lines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessNote {
@@ -18,6 +18,9 @@ pub enum HarnessNote {
     },
     ProtectedFilesRejected {
         files: Vec<String>,
+    },
+    TestCountRejected {
+        problem: TestCountProblem,
     },
     Rework {
         step: String,
@@ -66,6 +69,9 @@ impl HarnessNote {
                 )
             }
             Self::ProtectedFilesRejected { files } => protected_files_text(files),
+            Self::TestCountRejected { problem } => {
+                test_count_text(problem, read_body, output_tail_lines)?
+            }
             Self::Rework { step, rework } => rework_text(step, rework),
             Self::Interruption {
                 task_title,
@@ -145,6 +151,30 @@ fn protected_files_text(files: &[String]) -> String {
          Undo these changes and signal again that the step is ready.",
         files.join("\n- ")
     )
+}
+
+fn test_count_text<ReadError>(
+    problem: &TestCountProblem,
+    read_body: impl Fn(&BodyReference) -> Result<Vec<u8>, ReadError>,
+    output_tail_lines: u32,
+) -> Result<String, ReadError> {
+    let mut text = format!(
+        "The human did not accept the number of tests. {}.",
+        problem.description()
+    );
+    let what_to_do = match problem {
+        TestCountProblem::Fewer { .. } => "Bring the removed tests back",
+        TestCountProblem::Unknown(failed_count) => {
+            if let Some(output) = &failed_count.output {
+                text.push_str(&end_of_the_output(&read_body(output)?, output_tail_lines));
+            }
+            "Make the tests countable again"
+        }
+    };
+    text.push_str(&format!(
+        "\n\n{what_to_do} and signal again that the step is ready."
+    ));
+    Ok(text)
 }
 
 fn rework_text(step: &str, rework: &Rework) -> String {

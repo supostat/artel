@@ -170,7 +170,7 @@ async fn red_gate_is_shown_before_an_agent_starts_and_a_green_retry_starts_the_w
         item.question,
         format!(
             "The gate is red before the work starts: {failure}. \
-             Start the work anyway, run the gate again or abandon the task?"
+             Start the work anyway, check again or abandon the task?"
         )
     );
     let options: Vec<&str> = item

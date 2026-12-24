@@ -261,7 +261,7 @@ fn question_names_the_failures_and_offers_three_answers() {
         decision_point.question,
         "The gate is red before the work starts: `make test` exited with code 2; \
          `make lint` was stopped because it ran longer than its time limit. \
-         Start the work anyway, run the gate again or abandon the task?"
+         Start the work anyway, check again or abandon the task?"
     );
     let options: Vec<&str> = decision_point
         .options
@@ -454,6 +454,7 @@ fn late_result_of_a_base_gate_that_runs_again_moves_nothing() {
             command: "make build".to_owned(),
             exit_code: None,
             timed_out: false,
+            tests: None,
         },
         finished(true),
         EventKind::CheckCancelled {

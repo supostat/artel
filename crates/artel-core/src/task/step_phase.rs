@@ -5,6 +5,7 @@ use super::attention_subject::AttentionSubject;
 use super::quick_check::QuickCheck;
 use super::standstill::Standstill;
 use super::step_check::StepCheck;
+use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,18 +26,19 @@ pub(super) enum StepPhase {
     GateRunning {
         failed_command: Option<FailedCommand>,
     },
-    StepCheckRunning,
-    AtGateProtection(StepCheck),
-    AwaitingApproval {
-        step_check: Option<StepCheck>,
+    CountingTests {
+        test_count: Option<TestCount>,
     },
+    StepCheckRunning {
+        test_count: Option<TestCount>,
+    },
+    AtGateProtection(StepCheck),
+    AwaitingApproval(StepCheck),
     AtAttemptCeiling {
         failed_command: Option<FailedCommand>,
     },
     AtReturnCeiling,
-    Passing {
-        accepted_commit: Option<String>,
-    },
+    Passing(StepCheck),
     Returning,
 }
 
@@ -48,7 +50,7 @@ impl StepPhase {
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
             Self::AtGateProtection(_) => Some(AttentionSubject::GateProtection),
-            Self::AwaitingApproval { .. } => Some(AttentionSubject::StepApproval),
+            Self::AwaitingApproval(_) => Some(AttentionSubject::StepApproval),
             Self::AtAttemptCeiling { .. } => Some(AttentionSubject::AttemptCeiling),
             Self::AtReturnCeiling => Some(AttentionSubject::ReturnCeiling),
             Self::Standing {
@@ -78,8 +80,9 @@ impl StepPhase {
             | Self::TurnOrphaned { .. }
             | Self::QuickCheckRunning(_)
             | Self::GateRunning { .. }
-            | Self::StepCheckRunning
-            | Self::Passing { .. }
+            | Self::CountingTests { .. }
+            | Self::StepCheckRunning { .. }
+            | Self::Passing(_)
             | Self::Returning => None,
         }
     }

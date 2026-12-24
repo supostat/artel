@@ -82,6 +82,16 @@ pub enum TaskCommand {
         turn: u64,
         passed: bool,
     },
+    RecordTestCountCommand {
+        command: String,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        duration_milliseconds: u64,
+        tests: Option<u64>,
+    },
+    RecordTestCountFinished {
+        passed: bool,
+    },
     RecordStepCheck {
         commit: String,
         protected_files: Vec<String>,

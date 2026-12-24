@@ -28,6 +28,20 @@ impl Daemon {
         )
     }
 
+    pub(super) fn count_tests(
+        &mut self,
+        task: &TaskAddress,
+        command: String,
+    ) -> Result<(), DaemonError> {
+        let time_limit = self.project_settings(&task.project)?.gate_timeout();
+        self.run_commands(
+            task,
+            CommandPurpose::TestCount,
+            vec![command],
+            CommandTimeLimit::OfEachCommand(time_limit),
+        )
+    }
+
     pub(super) fn run_gate(
         &mut self,
         task: &TaskAddress,
@@ -117,6 +131,12 @@ impl Daemon {
                 pid,
                 started_at,
             },
+            CommandPurpose::TestCount => EventKind::CheckCommandStarted {
+                check: CheckKind::TestCount,
+                command,
+                pid,
+                started_at,
+            },
         };
         let occurrence = if self.run(task)?.runs_commands(command_list) {
             self.occurrence_of_task(task, command_started)?
@@ -138,6 +158,7 @@ impl Daemon {
             command,
             exit_code,
             timed_out,
+            tests,
             duration_milliseconds,
             output,
         } = finished_command;
@@ -163,6 +184,13 @@ impl Daemon {
                     timed_out,
                     duration_milliseconds,
                 },
+                CommandPurpose::TestCount => TaskCommand::RecordTestCountCommand {
+                    command,
+                    exit_code,
+                    timed_out,
+                    duration_milliseconds,
+                    tests,
+                },
             };
             self.handle(task, result, Some(output.as_bytes()))?;
             return Ok(());
@@ -173,6 +201,7 @@ impl Daemon {
                 command,
                 exit_code,
                 timed_out,
+                tests,
             },
             CommandPurpose::Gate { .. } => EventKind::GateCommandFinished {
                 command,
@@ -184,6 +213,14 @@ impl Daemon {
                 command,
                 exit_code,
                 timed_out,
+                tests,
+            },
+            CommandPurpose::TestCount => EventKind::CheckCommandFinished {
+                check: CheckKind::TestCount,
+                command,
+                exit_code,
+                timed_out,
+                tests,
             },
         };
         let command_of_a_stopped_list = Occurrence {
@@ -216,6 +253,7 @@ impl Daemon {
                 CommandPurpose::QuickCheck { turn } => {
                     TaskCommand::RecordQuickCheckFinished { turn, passed }
                 }
+                CommandPurpose::TestCount => TaskCommand::RecordTestCountFinished { passed },
             };
             self.handle(task, result, None)?;
             return Ok(());
@@ -228,6 +266,10 @@ impl Daemon {
             CommandPurpose::Gate { .. } => EventKind::GateFinished { passed },
             CommandPurpose::QuickCheck { .. } => EventKind::CheckFinished {
                 check: CheckKind::Quick,
+                passed,
+            },
+            CommandPurpose::TestCount => EventKind::CheckFinished {
+                check: CheckKind::TestCount,
                 passed,
             },
         };

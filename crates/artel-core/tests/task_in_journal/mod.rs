@@ -337,6 +337,54 @@ impl TaskInJournal {
         })
     }
 
+    pub fn count_the_tests(&mut self, tests: u64) -> Vec<Event> {
+        self.end_the_count(Some(0), false, Some(tests), &tests.to_string())
+    }
+
+    pub fn fail_to_count_the_tests(
+        &mut self,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        output: &str,
+    ) -> Vec<Event> {
+        self.end_the_count(exit_code, timed_out, None, output)
+    }
+
+    pub fn print_the_number_of_tests(
+        &mut self,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        tests: Option<u64>,
+        output: &str,
+    ) {
+        let Effect::CountTests { command } = self.only_effect() else {
+            panic!("no count of tests is due: {:?}", self.effects());
+        };
+        self.handle_with_output(
+            TaskCommand::RecordTestCountCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds: 1_500,
+                tests,
+            },
+            output,
+        );
+    }
+
+    fn end_the_count(
+        &mut self,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        tests: Option<u64>,
+        output: &str,
+    ) -> Vec<Event> {
+        self.print_the_number_of_tests(exit_code, timed_out, tests, output);
+        self.handle(TaskCommand::RecordTestCountFinished {
+            passed: tests.is_some(),
+        })
+    }
+
     pub fn time_out_the_gate_on(&mut self, command: &str, output: &str) -> Vec<Event> {
         let Effect::RunGate { attempt, .. } = self.only_effect() else {
             panic!("no gate is due: {:?}", self.effects());

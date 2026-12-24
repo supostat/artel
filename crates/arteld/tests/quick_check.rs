@@ -160,6 +160,7 @@ async fn red_quick_check_goes_to_the_agent_with_the_next_turn_and_spends_no_atte
             command: "sh check.sh".to_owned(),
             exit_code: Some(7),
             timed_out: false,
+            tests: None,
         }
     );
     assert_eq!(red_command.occurrence.turn, Some(1));

@@ -108,15 +108,20 @@ fn step_approval_asks_to_approve_or_reject_the_step() {
 
     assert_eq!(
         attention_item.matter,
-        AttentionMatter::StepApproval(DecisionPoint {
-            question: "Approve step `plan`?".to_owned(),
-            options: vec![
-                option("approve", "Approve the step"),
-                option("reject", "Reject it and return to step `plan`"),
-            ],
-            recommended: None,
-            rationale: Some("The step has no gate: it got here by the ready signal.".to_owned()),
-        })
+        AttentionMatter::StepApproval {
+            decision_point: DecisionPoint {
+                question: "Approve step `plan`?".to_owned(),
+                options: vec![
+                    option("approve", "Approve the step"),
+                    option("reject", "Reject it and return to step `plan`"),
+                ],
+                recommended: None,
+                rationale: Some(
+                    "The step has no gate: it got here by the ready signal.".to_owned()
+                ),
+            },
+            failed_count: None
+        }
     );
 }
 

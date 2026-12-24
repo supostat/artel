@@ -84,6 +84,9 @@ impl TaskRun {
                 Some(Work::RunningCommands(command_list)),
                 Some(Effect::RunQuickCheck { turn, .. }),
             ) => command_list.purpose() == CommandPurpose::QuickCheck { turn: *turn },
+            (Some(Work::RunningCommands(command_list)), Some(Effect::CountTests { .. })) => {
+                command_list.purpose() == CommandPurpose::TestCount
+            }
             (Some(Work::CheckingStep { .. }), Some(Effect::CheckStep { .. })) => true,
             _ => false,
         };

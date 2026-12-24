@@ -14,6 +14,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::command_purpose::CommandPurpose;
 use crate::command_time_limit::CommandTimeLimit;
 use crate::finished_command::FinishedCommand;
+use crate::printed_test_count::printed_test_count;
+use crate::shell_result::ShellResult;
 use crate::shell_stop::ShellStop;
 use crate::work_report::{WorkNews, WorkReport};
 
@@ -87,7 +89,12 @@ impl CommandListThread {
                 return;
             }
             let finished_command = self.run_command(command, self.deadline(started));
-            let is_green = finished_command.exit_code == Some(0);
+            let is_green = match self.purpose {
+                CommandPurpose::TestCount => finished_command.tests.is_some(),
+                CommandPurpose::BaseGate
+                | CommandPurpose::Gate { .. }
+                | CommandPurpose::QuickCheck { .. } => finished_command.exit_code == Some(0),
+            };
             let timed_out = finished_command.timed_out;
             passed &= is_green;
             self.report(WorkNews::CommandFinished {
@@ -97,7 +104,9 @@ impl CommandListThread {
             });
             match self.purpose {
                 CommandPurpose::Gate { .. } if !is_green => break,
-                CommandPurpose::BaseGate | CommandPurpose::QuickCheck { .. }
+                CommandPurpose::BaseGate
+                | CommandPurpose::QuickCheck { .. }
+                | CommandPurpose::TestCount
                     if self.stop.is_requested() =>
                 {
                     return;
@@ -105,7 +114,8 @@ impl CommandListThread {
                 CommandPurpose::QuickCheck { .. } if timed_out => break,
                 CommandPurpose::BaseGate
                 | CommandPurpose::Gate { .. }
-                | CommandPurpose::QuickCheck { .. } => {}
+                | CommandPurpose::QuickCheck { .. }
+                | CommandPurpose::TestCount => {}
             }
         }
         self.report(WorkNews::CommandListFinished {
@@ -124,14 +134,22 @@ impl CommandListThread {
 
     fn run_command(&self, command: &str, deadline: Option<Instant>) -> FinishedCommand {
         let started = Instant::now();
-        let (exit_code, output) = match self.run_through_shell(command, deadline) {
-            Ok(finished) => finished,
-            Err(failure) => (None, format!("the command could not run: {failure}\n")),
-        };
+        let ShellResult {
+            exit_code,
+            tests,
+            output,
+        } = self
+            .run_through_shell(command, deadline)
+            .unwrap_or_else(|failure| ShellResult {
+                exit_code: None,
+                tests: None,
+                output: format!("the command could not run: {failure}\n"),
+            });
         FinishedCommand {
             command: command.to_owned(),
             exit_code,
             timed_out: exit_code.is_none() && self.stop.time_is_up(),
+            tests,
             duration_milliseconds: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             output,
         }
@@ -141,8 +159,14 @@ impl CommandListThread {
         &self,
         command: &str,
         deadline: Option<Instant>,
-    ) -> io::Result<(Option<i32>, String)> {
+    ) -> io::Result<ShellResult> {
         let output = CommandOutput::new()?;
+        let separate_errors = match self.purpose {
+            CommandPurpose::TestCount => Some(CommandOutput::new()?),
+            CommandPurpose::BaseGate
+            | CommandPurpose::Gate { .. }
+            | CommandPurpose::QuickCheck { .. } => None,
+        };
         let mut running_command = Command::new("sh")
             .arg("-c")
             .arg(command)
@@ -150,7 +174,7 @@ impl CommandListThread {
             .process_group(OWN_PROCESS_GROUP)
             .stdin(Stdio::null())
             .stdout(output.writer()?)
-            .stderr(output.writer()?)
+            .stderr(separate_errors.as_ref().unwrap_or(&output).writer()?)
             .spawn()?;
         let pid = running_command.id();
         self.stop.watch(pid, deadline);
@@ -163,7 +187,20 @@ impl CommandListThread {
         });
         let exit_status = running_command.wait();
         self.stop.forget_the_shell();
-        Ok((exit_status?.code(), output.written_so_far()?))
+        let exit_code = exit_status?.code();
+        let mut output = output.written_so_far()?;
+        let tests = match &separate_errors {
+            Some(_) if exit_code == Some(0) => printed_test_count(&output),
+            _ => None,
+        };
+        if let Some(errors) = separate_errors {
+            output.push_str(&errors.written_so_far()?);
+        }
+        Ok(ShellResult {
+            exit_code,
+            tests,
+            output,
+        })
     }
 
     fn report(&self, news: WorkNews) {

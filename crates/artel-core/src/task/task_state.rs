@@ -22,12 +22,14 @@ use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
+use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
     Effect, FailedCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
-    RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TurnPrompt,
+    RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TestCountProblem,
+    TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
@@ -46,7 +48,9 @@ pub struct TaskState {
     steps: Vec<TaskStep>,
     protected_paths: Vec<String>,
     base_gate_commands: Vec<String>,
+    test_count_command: Option<String>,
     comparison_point: Option<String>,
+    last_known_test_count: Option<u64>,
     copy: CopyState,
     base_gate: BaseGate,
     session: Option<Session>,
@@ -84,12 +88,17 @@ impl TaskState {
             .collect();
         let protected_paths = project_settings.protected_paths().to_vec();
         let base_gate_commands = template.base_gate();
+        let test_count_command = project_settings
+            .test_count_command()
+            .filter(|_| template.has_a_gate())
+            .map(str::to_owned);
         let state = Self::new(
             number,
             title.to_owned(),
             steps.clone(),
             protected_paths.clone(),
             base_gate_commands.clone(),
+            test_count_command.clone(),
         );
         let created = state.occurrence(
             time,
@@ -99,6 +108,7 @@ impl TaskState {
                 steps,
                 protect: protected_paths,
                 base_gate: base_gate_commands,
+                count: test_count_command,
             },
         );
         let mut occurrences = vec![created];
@@ -172,6 +182,7 @@ impl TaskState {
                 BaseGate::Due { .. } => vec![Effect::RunBaseGate {
                     commands: self.base_gate_commands.clone(),
                 }],
+                BaseGate::CountDue { .. } => self.count_of_tests_to_run().into_iter().collect(),
                 BaseGate::Red { .. } => Vec::new(),
                 BaseGate::Settled => self.effects_of_visit(visit),
             },
@@ -243,6 +254,7 @@ impl TaskState {
         steps: Vec<TaskStep>,
         protected_paths: Vec<String>,
         base_gate_commands: Vec<String>,
+        test_count_command: Option<String>,
     ) -> Self {
         let activity = if steps.is_empty() {
             Activity::Closing {
@@ -260,9 +272,11 @@ impl TaskState {
             steps,
             protected_paths,
             comparison_point: None,
+            last_known_test_count: None,
             copy: CopyState::Unprepared,
-            base_gate: BaseGate::of(&base_gate_commands),
+            base_gate: BaseGate::not_run_yet(&base_gate_commands, test_count_command.is_some()),
             base_gate_commands,
+            test_count_command,
             session: None,
             last_turn: 0,
             activity,
@@ -294,6 +308,7 @@ impl TaskState {
                 steps,
                 protect,
                 base_gate,
+                count,
                 ..
             } => Some(Self::new(
                 number,
@@ -301,6 +316,7 @@ impl TaskState {
                 steps.clone(),
                 protect.clone(),
                 base_gate.clone(),
+                count.clone(),
             )),
             _ => None,
         }
@@ -421,6 +437,7 @@ impl TaskState {
                 command,
                 exit_code,
                 timed_out: false,
+                ..
             } if *exit_code != Some(0) => self.fail_quick_check_command(
                 FailedCommand {
                     command: command.clone(),
@@ -442,6 +459,7 @@ impl TaskState {
                 command,
                 exit_code,
                 timed_out,
+                ..
             } if *exit_code != Some(0) => self.fail_base_gate_command(
                 FailedCommand {
                     command: command.clone(),
@@ -453,11 +471,36 @@ impl TaskState {
             ),
             EventKind::CheckFinished {
                 check: CheckKind::BaseGate,
-                passed,
-            } => self.finish_base_gate(*passed, occurrence),
+                ..
+            } => self.finish_base_gate(occurrence),
             EventKind::CheckCancelled {
                 check: CheckKind::BaseGate,
             } => self.skip_base_gate(occurrence),
+            EventKind::CheckCommandFinished {
+                check: CheckKind::TestCount,
+                command,
+                exit_code,
+                timed_out,
+                tests,
+            } => {
+                let test_count = match tests {
+                    Some(tests) => TestCount::Known(*tests),
+                    None => TestCount::Unknown(FailedCommand {
+                        command: command.clone(),
+                        exit_code: *exit_code,
+                        timed_out: *timed_out,
+                        output: body.cloned(),
+                    }),
+                };
+                self.take_test_count(test_count, occurrence);
+            }
+            EventKind::CheckFinished {
+                check: CheckKind::TestCount,
+                ..
+            } => self.finish_test_count(occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::TestCount,
+            } => self.cancel_test_count(occurrence),
             EventKind::CheckpointSaved {
                 commit: Some(commit),
                 ..
@@ -465,13 +508,7 @@ impl TaskState {
             EventKind::StepChecked {
                 commit,
                 protected_files,
-            } => self.finish_step_check(
-                StepCheck {
-                    commit: commit.clone(),
-                    protected_files: protected_files.clone(),
-                },
-                occurrence,
-            ),
+            } => self.finish_step_check(commit, protected_files, occurrence),
             EventKind::MessageQueued { delivery } => {
                 self.messages
                     .queue(sequence_number, *delivery, body.cloned());
@@ -525,8 +562,10 @@ impl TaskState {
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
         self.session = None;
-        if let BaseGate::Due { red_commands } = &mut self.base_gate {
-            red_commands.clear();
+        match &mut self.base_gate {
+            BaseGate::Due { red_commands } => red_commands.clear(),
+            BaseGate::CountDue { test_count, .. } => *test_count = None,
+            BaseGate::Red { .. } | BaseGate::Settled => {}
         }
         match self.phase().cloned() {
             Some(StepPhase::TurnRunning { turn, course, .. }) => {
@@ -537,6 +576,9 @@ impl TaskState {
                     red_commands: Vec::new(),
                     ..quick_check
                 }));
+            }
+            Some(StepPhase::CountingTests { .. }) => {
+                self.move_to(StepPhase::CountingTests { test_count: None });
             }
             _ => {}
         }
@@ -585,15 +627,16 @@ impl TaskState {
     fn pass_step(&mut self) {
         let Some(StepVisit {
             step,
-            phase: StepPhase::Passing { accepted_commit },
+            phase: StepPhase::Passing(accepted),
             ..
         }) = self.visit().cloned()
         else {
             return;
         };
-        if accepted_commit.is_some() {
-            self.comparison_point = accepted_commit;
+        if accepted.commit.is_some() {
+            self.comparison_point = accepted.commit;
         }
+        self.remember_the_known(accepted.test_count.as_ref());
         let next_step = step + 1;
         self.passed_steps += 1;
         self.remarks.clear();
@@ -685,24 +728,76 @@ impl TaskState {
         }
     }
 
-    fn finish_base_gate(&mut self, passed: bool, occurrence: &Occurrence) {
-        if !self.runs_the_base_gate_of(occurrence) {
-            return;
-        }
-        if let BaseGate::Due { red_commands } = &mut self.base_gate {
-            self.base_gate = if passed {
-                BaseGate::Settled
-            } else {
-                BaseGate::Red {
-                    red_commands: std::mem::take(red_commands),
-                }
-            };
+    fn finish_base_gate(&mut self, occurrence: &Occurrence) {
+        if self.runs_the_base_gate_of(occurrence)
+            && let BaseGate::Due { red_commands } = &mut self.base_gate
+        {
+            self.base_gate = BaseGate::after_the_commands(
+                std::mem::take(red_commands),
+                self.test_count_command.is_some(),
+            );
         }
     }
 
     fn skip_base_gate(&mut self, occurrence: &Occurrence) {
         if self.runs_the_base_gate_of(occurrence) {
-            self.base_gate = BaseGate::Settled;
+            self.base_gate =
+                BaseGate::after_the_commands(Vec::new(), self.test_count_command.is_some());
+        }
+    }
+
+    fn take_test_count(&mut self, counted: TestCount, occurrence: &Occurrence) {
+        if !self.runs_the_test_count_of(occurrence) {
+            return;
+        }
+        if let BaseGate::CountDue { test_count, .. } = &mut self.base_gate {
+            *test_count = Some(counted);
+        } else {
+            self.move_to(StepPhase::CountingTests {
+                test_count: Some(counted),
+            });
+        }
+    }
+
+    fn finish_test_count(&mut self, occurrence: &Occurrence) {
+        if !self.runs_the_test_count_of(occurrence) {
+            return;
+        }
+        if let BaseGate::CountDue {
+            red_commands,
+            test_count: Some(test_count),
+        } = self.base_gate.clone()
+        {
+            self.remember_the_known(Some(&test_count));
+            self.base_gate = BaseGate::with_result(red_commands, test_count.into_failed_count());
+        } else if let Some(StepPhase::CountingTests {
+            test_count: Some(test_count),
+        }) = self.phase().cloned()
+        {
+            if self.holds_unsent_messages() {
+                self.set_the_end_of_the_step_aside();
+            } else {
+                let phase = self.phase_at_the_end_of_the_step(Some(test_count));
+                self.move_to(phase);
+            }
+        }
+    }
+
+    fn cancel_test_count(&mut self, occurrence: &Occurrence) {
+        if !self.runs_the_test_count_of(occurrence) {
+            return;
+        }
+        if let BaseGate::CountDue { red_commands, .. } = &mut self.base_gate {
+            self.base_gate = BaseGate::with_result(std::mem::take(red_commands), None);
+        } else {
+            self.let_the_green_gate_run_once_more();
+            self.move_to(StepPhase::QUIET);
+        }
+    }
+
+    fn remember_the_known(&mut self, test_count: Option<&TestCount>) {
+        if let Some(tests) = test_count.and_then(TestCount::known) {
+            self.last_known_test_count = Some(tests);
         }
     }
 
@@ -1140,7 +1235,11 @@ impl TaskState {
         if passed && self.holds_unsent_messages() {
             self.set_the_end_of_the_step_aside();
         } else if passed {
-            let phase = self.phase_at_the_end_of_the_step();
+            let phase = if self.test_count_command.is_some() {
+                StepPhase::CountingTests { test_count: None }
+            } else {
+                self.phase_at_the_end_of_the_step(None)
+            };
             self.move_to(phase);
         } else if attempt >= attempts_allowed {
             self.move_to(StepPhase::AtAttemptCeiling { failed_command });
@@ -1149,14 +1248,26 @@ impl TaskState {
         }
     }
 
-    fn finish_step_check(&mut self, step_check: StepCheck, occurrence: &Occurrence) {
-        if !self.is_written_on_the_current_step(occurrence) || !self.runs_the_step_check() {
+    fn finish_step_check(
+        &mut self,
+        commit: &str,
+        protected_files: &[String],
+        occurrence: &Occurrence,
+    ) {
+        if !self.is_written_on_the_current_step(occurrence) {
             return;
         }
+        let Some(StepPhase::StepCheckRunning { test_count }) = self.phase().cloned() else {
+            return;
+        };
         if self.holds_unsent_messages() {
             self.set_the_end_of_the_step_aside();
         } else {
-            let phase = self.phase_after_step_check(Some(step_check));
+            let phase = self.phase_after_step_check(StepCheck {
+                commit: Some(commit.to_owned()),
+                protected_files: protected_files.to_vec(),
+                test_count,
+            });
             self.move_to(phase);
         }
     }
@@ -1301,32 +1412,32 @@ impl TaskState {
     }
 
     fn approve_step(&mut self) {
-        if let Some(StepPhase::AwaitingApproval { step_check }) = self.phase().cloned() {
-            self.pass_with(step_check);
+        if let Some(StepPhase::AwaitingApproval(step_check)) = self.phase().cloned() {
+            self.move_to(StepPhase::Passing(step_check));
         }
     }
 
-    fn pass_with(&mut self, step_check: Option<StepCheck>) {
-        self.move_to(StepPhase::Passing {
-            accepted_commit: step_check.map(|step_check| step_check.commit),
-        });
-    }
-
-    fn accept_the_protected_files(&mut self) {
+    fn accept_the_findings_of_the_check(&mut self) {
         if let Some(StepPhase::AtGateProtection(step_check)) = self.phase().cloned() {
-            self.pass_with(Some(step_check));
+            self.move_to(StepPhase::Passing(step_check));
         }
     }
 
-    fn send_the_protected_files_back(&mut self) {
+    fn send_the_findings_of_the_check_back(&mut self) {
         let Some(StepPhase::AtGateProtection(step_check)) = self.phase().cloned() else {
             return;
         };
+        let test_count_problem = self.test_count_problem(&step_check);
         self.let_the_green_gate_run_once_more();
         if let Activity::OnStep(visit) = &mut self.activity {
-            visit.notes.push(HarnessNote::ProtectedFilesRejected {
-                files: step_check.protected_files,
-            });
+            if !step_check.protected_files.is_empty() {
+                visit.notes.push(HarnessNote::ProtectedFilesRejected {
+                    files: step_check.protected_files,
+                });
+            }
+            if let Some(problem) = test_count_problem {
+                visit.notes.push(HarnessNote::TestCountRejected { problem });
+            }
             visit.phase = StepPhase::Standing {
                 cause: Standstill::RetryAsked,
             };
@@ -1378,16 +1489,19 @@ impl TaskState {
                 self.give_more_returns();
             }
             (AttentionSubject::GateProtection, Some(DecisionOption::ACCEPT)) => {
-                self.accept_the_protected_files();
+                self.accept_the_findings_of_the_check();
             }
             (AttentionSubject::GateProtection, Some(DecisionOption::REJECT)) => {
-                self.send_the_protected_files_back();
+                self.send_the_findings_of_the_check_back();
             }
             (AttentionSubject::BaseGateRed, Some(DecisionOption::CONTINUE)) => {
                 self.base_gate = BaseGate::Settled;
             }
             (AttentionSubject::BaseGateRed, Some(DecisionOption::RETRY)) => {
-                self.base_gate = BaseGate::NOT_RUN_YET;
+                self.base_gate = BaseGate::not_run_yet(
+                    &self.base_gate_commands,
+                    self.test_count_command.is_some(),
+                );
             }
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
@@ -1534,7 +1648,7 @@ impl TaskState {
             Some(step) if !step.gate.is_empty() => StepPhase::GateRunning {
                 failed_command: None,
             },
-            _ => self.phase_at_the_end_of_the_step(),
+            _ => self.phase_at_the_end_of_the_step(None),
         }
     }
 
@@ -1547,27 +1661,37 @@ impl TaskState {
         StepPhase::QUIET
     }
 
-    fn phase_at_the_end_of_the_step(&self) -> StepPhase {
+    fn phase_at_the_end_of_the_step(&self, test_count: Option<TestCount>) -> StepPhase {
         if self.protected_paths.is_empty() {
-            self.phase_after_step_check(None)
+            self.phase_after_step_check(StepCheck {
+                test_count,
+                ..StepCheck::default()
+            })
         } else {
-            StepPhase::StepCheckRunning
+            StepPhase::StepCheckRunning { test_count }
         }
     }
 
-    fn phase_after_step_check(&self, step_check: Option<StepCheck>) -> StepPhase {
+    fn phase_after_step_check(&self, step_check: StepCheck) -> StepPhase {
         let human_approves_the_step = self
             .current_step()
             .is_some_and(|step| step.approval.is_some());
-        match step_check {
-            step_check if human_approves_the_step => StepPhase::AwaitingApproval { step_check },
-            Some(step_check) if !step_check.protected_files.is_empty() => {
-                StepPhase::AtGateProtection(step_check)
-            }
-            step_check => StepPhase::Passing {
-                accepted_commit: step_check.map(|step_check| step_check.commit),
-            },
+        let needs_the_human = !step_check.protected_files.is_empty()
+            || self.test_count_problem(&step_check).is_some();
+        if human_approves_the_step {
+            StepPhase::AwaitingApproval(step_check)
+        } else if needs_the_human {
+            StepPhase::AtGateProtection(step_check)
+        } else {
+            StepPhase::Passing(step_check)
         }
+    }
+
+    fn test_count_problem(&self, step_check: &StepCheck) -> Option<TestCountProblem> {
+        step_check
+            .test_count
+            .as_ref()?
+            .problem_after(self.last_known_test_count)
     }
 
     fn agent_can_signal(&self) -> bool {
@@ -1697,32 +1821,48 @@ impl TaskState {
     fn matter_of(&self, subject: &AttentionSubject) -> Option<AttentionMatter> {
         Some(match subject {
             AttentionSubject::StepApproval => {
-                let StepPhase::AwaitingApproval { step_check } = self.phase()? else {
+                let StepPhase::AwaitingApproval(step_check) = self.phase()? else {
                     return None;
                 };
-                AttentionMatter::StepApproval(DecisionPoint::step_approval(
-                    self.current_step()?,
-                    step_check
-                        .as_ref()
-                        .map_or(&[], |step_check| &step_check.protected_files),
-                ))
+                let test_count_problem = self.test_count_problem(step_check);
+                AttentionMatter::StepApproval {
+                    decision_point: DecisionPoint::step_approval(
+                        self.current_step()?,
+                        &step_check.protected_files,
+                        test_count_problem.as_ref(),
+                    ),
+                    failed_count: test_count_problem.and_then(TestCountProblem::failed_count),
+                }
             }
             AttentionSubject::GateProtection => {
                 let StepPhase::AtGateProtection(step_check) = self.phase()? else {
                     return None;
                 };
-                AttentionMatter::GateProtection(DecisionPoint::gate_protection(
-                    self.current_step()?,
-                    &step_check.protected_files,
-                ))
+                let test_count_problem = self.test_count_problem(step_check);
+                AttentionMatter::GateProtection {
+                    decision_point: DecisionPoint::gate_protection(
+                        self.current_step()?,
+                        &step_check.protected_files,
+                        test_count_problem.as_ref(),
+                    ),
+                    failed_count: test_count_problem.and_then(TestCountProblem::failed_count),
+                }
             }
             AttentionSubject::BaseGateRed => {
-                let BaseGate::Red { red_commands } = &self.base_gate else {
+                let BaseGate::Red {
+                    red_commands,
+                    failed_count,
+                } = &self.base_gate
+                else {
                     return None;
                 };
                 AttentionMatter::BaseGateRed {
-                    decision_point: DecisionPoint::base_gate_red(red_commands),
+                    decision_point: DecisionPoint::base_gate_red(
+                        red_commands,
+                        failed_count.as_ref(),
+                    ),
                     red_commands: red_commands.clone(),
+                    failed_count: failed_count.clone(),
                 }
             }
             AttentionSubject::AttemptCeiling => {
@@ -1915,7 +2055,7 @@ impl TaskState {
                 } if *until <= time => {
                     Some(self.occurrence_on_current_step(time, EventKind::ProviderPauseEnded))
                 }
-                StepPhase::Passing { .. } => {
+                StepPhase::Passing(_) => {
                     Some(self.occurrence_on_current_step(time, EventKind::StepPassed))
                 }
                 StepPhase::Returning => Some(self.occurrence_on_current_step(
@@ -2105,6 +2245,7 @@ impl TaskState {
                         command,
                         exit_code,
                         timed_out,
+                        tests: None,
                     },
                 )
             },
@@ -2130,6 +2271,7 @@ impl TaskState {
                         command,
                         exit_code,
                         timed_out,
+                        tests: None,
                     },
                 );
                 occurrence.duration_milliseconds = Some(duration_milliseconds);
@@ -2144,6 +2286,32 @@ impl TaskState {
                         passed,
                     },
                 ),
+            TaskCommand::RecordTestCountCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+                tests,
+            } => Occurrence {
+                duration_milliseconds: Some(duration_milliseconds),
+                ..self.occurrence_on_current_step(
+                    time,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::TestCount,
+                        command,
+                        exit_code,
+                        timed_out,
+                        tests,
+                    },
+                )
+            },
+            TaskCommand::RecordTestCountFinished { passed } => self.occurrence_on_current_step(
+                time,
+                EventKind::CheckFinished {
+                    check: CheckKind::TestCount,
+                    passed,
+                },
+            ),
             TaskCommand::RecordStepCheck {
                 commit,
                 protected_files,
@@ -2220,6 +2388,12 @@ impl TaskState {
                         time,
                         EventKind::CheckCancelled {
                             check: CheckKind::BaseGate,
+                        },
+                    ),
+                    _ if self.runs_the_test_count() => self.occurrence_on_current_step(
+                        time,
+                        EventKind::CheckCancelled {
+                            check: CheckKind::TestCount,
                         },
                     ),
                     Some(StepVisit {
@@ -2503,13 +2677,20 @@ impl TaskState {
                 attempt: visit.attempt,
                 commands: step.gate.clone(),
             }],
-            StepPhase::StepCheckRunning => vec![Effect::CheckStep {
+            StepPhase::CountingTests { .. } => self.count_of_tests_to_run().into_iter().collect(),
+            StepPhase::StepCheckRunning { .. } => vec![Effect::CheckStep {
                 step: step.id.clone(),
                 comparison_point: self.comparison_point.clone(),
                 protected_paths: self.protected_paths.clone(),
             }],
             _ => Vec::new(),
         }
+    }
+
+    fn count_of_tests_to_run(&self) -> Option<Effect> {
+        self.test_count_command
+            .clone()
+            .map(|command| Effect::CountTests { command })
     }
 
     fn due_prompt(&self, visit: &StepVisit) -> Option<TurnPrompt> {
@@ -2612,7 +2793,7 @@ impl TaskState {
     }
 
     fn step_is_under_review(&self) -> bool {
-        matches!(self.phase(), Some(StepPhase::AwaitingApproval { .. }))
+        matches!(self.phase(), Some(StepPhase::AwaitingApproval(_)))
     }
 
     fn takes_the_ready_signal_of_the_human(&self) -> bool {
@@ -2693,8 +2874,19 @@ impl TaskState {
         self.is_written_on_the_current_step(occurrence) && self.runs_the_base_gate()
     }
 
+    fn runs_the_test_count(&self) -> bool {
+        let counts_before_the_work = self.is_open()
+            && self.copy == CopyState::Ready
+            && matches!(self.base_gate, BaseGate::CountDue { .. });
+        counts_before_the_work || matches!(self.phase(), Some(StepPhase::CountingTests { .. }))
+    }
+
+    fn runs_the_test_count_of(&self, occurrence: &Occurrence) -> bool {
+        self.is_written_on_the_current_step(occurrence) && self.runs_the_test_count()
+    }
+
     fn runs_the_step_check(&self) -> bool {
-        self.phase() == Some(&StepPhase::StepCheckRunning)
+        matches!(self.phase(), Some(StepPhase::StepCheckRunning { .. }))
     }
 
     fn is_written_on_the_current_step(&self, occurrence: &Occurrence) -> bool {

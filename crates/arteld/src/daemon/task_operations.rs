@@ -2,7 +2,7 @@ use artel_core::attention::{
     AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
 };
 use artel_core::task::{
-    Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState, last_lines,
+    FailedCommand, Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState, last_lines,
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
@@ -297,11 +297,22 @@ impl Daemon {
             output: None,
         };
         match matter {
-            AttentionMatter::StepApproval(decision_point)
-            | AttentionMatter::AgentQuestion(decision_point)
-            | AttentionMatter::ReturnCeiling(decision_point)
-            | AttentionMatter::GateProtection(decision_point) => {
+            AttentionMatter::AgentQuestion(decision_point)
+            | AttentionMatter::ReturnCeiling(decision_point) => {
                 show_decision_point(&mut listed, decision_point);
+            }
+            AttentionMatter::StepApproval {
+                decision_point,
+                failed_count,
+            }
+            | AttentionMatter::GateProtection {
+                decision_point,
+                failed_count,
+            } => {
+                show_decision_point(&mut listed, decision_point);
+                if let Some(failed_count) = failed_count {
+                    listed.output = Some(self.outputs_of(task, vec![failed_count])?);
+                }
             }
             AttentionMatter::AttemptCeiling {
                 decision_point,
@@ -317,20 +328,11 @@ impl Daemon {
             AttentionMatter::BaseGateRed {
                 decision_point,
                 red_commands,
+                failed_count,
             } => {
                 show_decision_point(&mut listed, decision_point);
-                let output_tail_lines = self.project_settings(&task.project)?.gate_output_tail();
-                let mut outputs = Vec::new();
-                for red_command in red_commands {
-                    let failure = red_command.failure();
-                    outputs.push(match self.text_of_body(task, red_command.output)? {
-                        Some(output) => {
-                            format!("{failure}\n{}", last_lines(&output, output_tail_lines))
-                        }
-                        None => failure,
-                    });
-                }
-                listed.output = Some(outputs.join("\n"));
+                let failed_commands = red_commands.into_iter().chain(failed_count).collect();
+                listed.output = Some(self.outputs_of(task, failed_commands)?);
             }
             AttentionMatter::PermissionRequest(permission_request) => {
                 listed.question = permission_request.description;
@@ -424,6 +426,23 @@ impl Daemon {
             }
         }
         Ok(listed)
+    }
+
+    fn outputs_of(
+        &self,
+        task: &TaskAddress,
+        failed_commands: Vec<FailedCommand>,
+    ) -> Result<String, DaemonError> {
+        let output_tail_lines = self.project_settings(&task.project)?.gate_output_tail();
+        let mut outputs = Vec::new();
+        for failed_command in failed_commands {
+            let failure = failed_command.failure();
+            outputs.push(match self.text_of_body(task, failed_command.output)? {
+                Some(output) => format!("{failure}\n{}", last_lines(&output, output_tail_lines)),
+                None => failure,
+            });
+        }
+        Ok(outputs.join("\n"))
     }
 
     fn text_of_body(

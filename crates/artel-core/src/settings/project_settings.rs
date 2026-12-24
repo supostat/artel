@@ -102,6 +102,10 @@ impl ProjectSettings {
         &self.gate.protect
     }
 
+    pub fn test_count_command(&self) -> Option<&str> {
+        self.gate.count.as_deref()
+    }
+
     pub fn roles(&self) -> &Roles {
         &self.roles
     }

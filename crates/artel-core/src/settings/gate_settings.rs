@@ -13,6 +13,7 @@ pub(super) struct GateSettings {
     pub(super) quick: Vec<String>,
     pub(super) quick_timeout: Duration,
     pub(super) protect: Vec<String>,
+    pub(super) count: Option<String>,
 }
 
 impl Default for GateSettings {
@@ -23,6 +24,7 @@ impl Default for GateSettings {
             quick: Vec::new(),
             quick_timeout: DEFAULT_QUICK_TIMEOUT,
             protect: Vec::new(),
+            count: None,
         }
     }
 }
@@ -53,6 +55,13 @@ impl GateSettings {
                  not empty, not absolute, without `..` and without `:` at the start",
             ));
         }
+        let count = gate_section.take_text("count")?;
+        if count
+            .as_ref()
+            .is_some_and(|command| command.trim().is_empty())
+        {
+            return Err(gate_section.invalid("count", "a command that prints the number of tests"));
+        }
         gate_section.finish()?;
         Ok(Self {
             output_tail,
@@ -60,6 +69,7 @@ impl GateSettings {
             quick,
             quick_timeout,
             protect,
+            count,
         })
     }
 }
