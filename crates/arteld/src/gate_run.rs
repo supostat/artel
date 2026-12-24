@@ -17,6 +17,7 @@ use crate::work_report::{WorkNews, WorkReport};
 const OWN_PROCESS_GROUP: i32 = 0;
 
 pub struct GateRun {
+    serial: u64,
     attempt: u64,
     stop: Arc<GateStop>,
 }
@@ -29,6 +30,7 @@ struct GateStop {
 
 struct GateThread {
     task: TaskAddress,
+    gate: u64,
     attempt: u64,
     directory: PathBuf,
     reports: UnboundedSender<WorkReport>,
@@ -38,6 +40,7 @@ struct GateThread {
 impl GateRun {
     pub fn start(
         task: TaskAddress,
+        serial: u64,
         attempt: u64,
         directory: &Path,
         commands: Vec<String>,
@@ -46,13 +49,22 @@ impl GateRun {
         let stop = Arc::new(GateStop::default());
         let gate_thread = GateThread {
             task,
+            gate: serial,
             attempt,
             directory: directory.to_owned(),
             reports,
             stop: Arc::clone(&stop),
         };
         thread::spawn(move || gate_thread.run(&commands));
-        Self { attempt, stop }
+        Self {
+            serial,
+            attempt,
+            stop,
+        }
+    }
+
+    pub fn serial(&self) -> u64 {
+        self.serial
     }
 
     pub fn attempt(&self) -> u64 {
@@ -108,10 +120,8 @@ impl GateThread {
                 Ok(finished) => finished,
                 Err(failure) => (None, format!("the command could not run: {failure}\n")),
             };
-            if self.stop.is_requested() {
-                return;
-            }
             self.report(WorkNews::GateCommandFinished {
+                gate: self.gate,
                 attempt: self.attempt,
                 command: command.clone(),
                 exit_code,
@@ -121,6 +131,7 @@ impl GateThread {
             });
             if exit_code != Some(0) {
                 self.report(WorkNews::GateFinished {
+                    gate: self.gate,
                     attempt: self.attempt,
                     passed: false,
                 });
@@ -128,6 +139,7 @@ impl GateThread {
             }
         }
         self.report(WorkNews::GateFinished {
+            gate: self.gate,
             attempt: self.attempt,
             passed: true,
         });
@@ -152,6 +164,7 @@ impl GateThread {
             self.stop.watch(group);
         }
         self.report(WorkNews::GateCommandStarted {
+            gate: self.gate,
             attempt: self.attempt,
             command: command.to_owned(),
             pid,

@@ -307,10 +307,13 @@ impl Daemon {
         commands: Vec<String>,
     ) -> Result<(), DaemonError> {
         let reports = self.reports.clone();
+        self.last_gate_serial += 1;
+        let serial = self.last_gate_serial;
         let run = self.run_mut(task)?;
         let copy_directory = directory_of_the_copy(task, run)?;
         run.work = Some(Work::RunningGate(GateRun::start(
             task.clone(),
+            serial,
             attempt,
             &copy_directory,
             commands,
@@ -351,61 +354,88 @@ impl Daemon {
                 changes_of_the_copy,
             } => self.start_turn_from_its_checkpoint(task, turn, changes_of_the_copy),
             WorkNews::GateCommandStarted {
+                gate,
                 attempt,
                 command,
                 pid,
                 started_at,
             } => {
-                if !self.run(task)?.runs_gate_attempt(attempt) {
-                    return Ok(());
-                }
-                let occurrence = Occurrence {
-                    attempt: Some(attempt),
-                    ..self.occurrence_of_task(
-                        task,
-                        EventKind::GateStarted {
-                            command,
-                            pid,
-                            started_at,
-                        },
-                    )?
+                let gate_started = EventKind::GateStarted {
+                    command,
+                    pid,
+                    started_at,
                 };
-                self.record(&task.project, occurrence, None)?;
+                let occurrence = if self.run(task)?.runs_gate(gate) {
+                    self.occurrence_of_task(task, gate_started)?
+                } else {
+                    occurrence_that_came_late(task, gate_started)
+                };
+                self.record(
+                    &task.project,
+                    Occurrence {
+                        attempt: Some(attempt),
+                        ..occurrence
+                    },
+                    None,
+                )?;
                 Ok(())
             }
             WorkNews::GateCommandFinished {
+                gate,
                 attempt,
                 command,
                 exit_code,
                 duration_milliseconds,
                 output,
             } => {
-                if !self.run(task)?.runs_gate_attempt(attempt) {
+                if self.run(task)?.runs_gate(gate) {
+                    self.handle(
+                        task,
+                        TaskCommand::RecordGateCommand {
+                            attempt,
+                            command,
+                            exit_code,
+                            duration_milliseconds,
+                        },
+                        Some(output.as_bytes()),
+                    )?;
                     return Ok(());
                 }
-                self.handle(
-                    task,
-                    TaskCommand::RecordGateCommand {
-                        attempt,
-                        command,
-                        exit_code,
-                        duration_milliseconds,
-                    },
-                    Some(output.as_bytes()),
+                let command_of_a_stopped_gate = Occurrence {
+                    attempt: Some(attempt),
+                    duration_milliseconds: Some(duration_milliseconds),
+                    ..occurrence_that_came_late(
+                        task,
+                        EventKind::GateCommandFinished { command, exit_code },
+                    )
+                };
+                self.record(
+                    &task.project,
+                    command_of_a_stopped_gate,
+                    Some(output.as_bytes()).filter(|output| !output.is_empty()),
                 )?;
                 Ok(())
             }
-            WorkNews::GateFinished { attempt, passed } => {
+            WorkNews::GateFinished {
+                gate,
+                attempt,
+                passed,
+            } => {
                 let run = self.run_mut(task)?;
-                if !run.runs_gate_attempt(attempt) {
+                if run.runs_gate(gate) {
+                    run.work = None;
+                    self.handle(
+                        task,
+                        TaskCommand::RecordGateFinished { attempt, passed },
+                        None,
+                    )?;
                     return Ok(());
                 }
-                run.work = None;
-                self.handle(
-                    task,
-                    TaskCommand::RecordGateFinished { attempt, passed },
-                    None,
-                )?;
+                let result_of_a_stopped_gate = Occurrence {
+                    attempt: Some(attempt),
+                    ..occurrence_that_came_late(task, EventKind::GateFinished { passed })
+                };
+                self.record(&task.project, result_of_a_stopped_gate, None)?;
                 Ok(())
             }
             WorkNews::FromSession { session, event } => {
@@ -639,14 +669,26 @@ impl Daemon {
         };
         match event {
             SessionEvent::Draft(draft) => {
-                let Some(role) = run.state.current_step().map(|step| step.role.clone()) else {
-                    return Ok(());
+                let EventDraft {
+                    occurrence: drafted,
+                    body,
+                    came_late,
+                } = *draft;
+                let occurrence = if came_late {
+                    Occurrence {
+                        task: Some(task.task),
+                        ..drafted
+                    }
+                } else {
+                    let Some(role) = run.state.current_step().map(|step| step.role.clone()) else {
+                        return Ok(());
+                    };
+                    stamped(task, run, &role, run.session.as_ref(), drafted)
                 };
-                let occurrence = stamped(task, run, &role, run.session.as_ref(), draft.occurrence);
                 self.record(
                     &task.project,
                     occurrence,
-                    draft.body.as_deref().map(str::as_bytes),
+                    body.as_deref().map(str::as_bytes),
                 )?;
                 Ok(())
             }
@@ -738,6 +780,13 @@ fn stamped(
             .model
             .or_else(|| session.and_then(|session| session.model.clone())),
         ..drafted
+    }
+}
+
+fn occurrence_that_came_late(task: &TaskAddress, kind: EventKind) -> Occurrence {
+    Occurrence {
+        task: Some(task.task),
+        ..Occurrence::new(Timestamp::now(), kind)
     }
 }
 

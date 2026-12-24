@@ -1,0 +1,19 @@
+load_session = false
+
+[[turn]]
+expect = ["Task: Add the cursor", "Make the check pass."]
+
+[[turn.action]]
+message = "Working"
+
+[[turn.action]]
+tool_call = { id = "build-1", title = "Run the build", kind = "execute", status = "in_progress" }
+
+[[turn.action]]
+late_update = "Sent after the cancel"
+
+[[turn]]
+expect = ["Stop and listen"]
+
+[[turn.action]]
+message = "Listening"

@@ -213,8 +213,12 @@ gate = ["sleep 300 & echo $! > {}; wait"]
     wait_until("the processes of the gate to end", || {
         !process_is_alive(shell) && !process_is_alive(child)
     });
-    let events = stage.events_with(1, "gate_cancelled");
-    assert_eq!(events_named(&events, "gate_finished"), Vec::<&_>::new());
+    stage.events_with(1, "gate_cancelled");
+    let events = stage.events_with(1, "gate_finished");
+    let [result_of_the_stopped_gate] = events_named(&events, "gate_finished")[..] else {
+        panic!("the stopped gate ended once: {:#?}", names_of(&events));
+    };
+    assert_eq!(result_of_the_stopped_gate.occurrence.step, None);
     let shown = soon(client.show_task(&task)).await.unwrap();
     assert_eq!(shown.outcome, None);
     assert_eq!(shown.steps[0].progress, StepProgress::Current);

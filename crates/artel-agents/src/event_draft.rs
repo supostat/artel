@@ -5,6 +5,7 @@ use jiff::Timestamp;
 pub struct EventDraft {
     pub occurrence: Occurrence,
     pub body: Option<String>,
+    pub came_late: bool,
 }
 
 impl EventDraft {
@@ -15,6 +16,14 @@ impl EventDraft {
                 ..Occurrence::new(Timestamp::now(), kind)
             },
             body,
+            came_late: false,
+        }
+    }
+
+    pub(crate) fn late_for_turn(turn: u64, kind: EventKind, body: Option<String>) -> Self {
+        Self {
+            came_late: true,
+            ..Self::of_turn(Some(turn), kind, body)
         }
     }
 }

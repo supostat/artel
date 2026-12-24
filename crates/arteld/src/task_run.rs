@@ -76,8 +76,8 @@ impl TaskRun {
         }
     }
 
-    pub fn runs_gate_attempt(&self, attempt: u64) -> bool {
-        matches!(&self.work, Some(Work::RunningGate(gate)) if gate.attempt() == attempt)
+    pub fn runs_gate(&self, serial: u64) -> bool {
+        matches!(&self.work, Some(Work::RunningGate(gate)) if gate.serial() == serial)
     }
 
     pub fn has_a_turn_or_work_in_progress(&self) -> bool {

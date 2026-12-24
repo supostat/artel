@@ -4,12 +4,20 @@ mod attention_lines;
 mod command;
 mod command_line;
 mod console_error;
+mod copy_line;
 mod feed_line;
+mod gate_tally_line;
+mod message_lines;
+mod mode_argument;
 mod project_command;
+mod queue_command;
 mod review_command;
+mod session_command;
+mod stats_command;
 mod task_command;
 mod task_lines;
 mod wire_name;
+mod worktree_command;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,7 +28,8 @@ use std::process::ExitCode;
 use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
 use artel_proto::{
-    AgentReach, ChosenAnswer, ListedAgent, OperatorClient, RestorePoint, ReviewRemark,
+    AgentReach, ChosenAnswer, ListedAgent, ListedMessage, MessageDelivery, OperatorClient,
+    RestorePoint, ReviewRemark,
 };
 use clap::Parser;
 
@@ -30,11 +39,18 @@ use attention_lines::attention_lines;
 use command::Command;
 use command_line::CommandLine;
 use console_error::ConsoleError;
+use copy_line::copy_line;
 use feed_line::feed_line;
+use gate_tally_line::gate_tally_line;
+use message_lines::message_lines;
 use project_command::ProjectCommand;
+use queue_command::QueueCommand;
 use review_command::ReviewCommand;
+use session_command::SessionCommand;
+use stats_command::StatsCommand;
 use task_command::{RestorePointArguments, TaskCommand};
 use task_lines::{listed_task_line, restoration_line, shown_task_lines};
+use worktree_command::WorktreeCommand;
 
 fn main() -> ExitCode {
     let command_line = CommandLine::parse();
@@ -71,6 +87,12 @@ async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
             run_attention_command(client, attention_command).await
         }
         Command::Review(review_command) => run_review_command(client, review_command).await,
+        Command::Session(session_command) => run_session_command(client, session_command).await,
+        Command::Queue(queue_command) => run_queue_command(client, queue_command).await,
+        Command::Stats(StatsCommand::Gates { project }) => {
+            print_gate_statistics(client, project).await
+        }
+        Command::Worktree(worktree_command) => run_worktree_command(client, worktree_command).await,
         Command::Feed {
             project,
             after,
@@ -213,6 +235,74 @@ async fn run_review_command(
     print_line(&listed_task_line(&reviewed_task)?)
 }
 
+async fn run_session_command(
+    mut client: OperatorClient,
+    session_command: SessionCommand,
+) -> Result<(), ConsoleError> {
+    match session_command {
+        SessionCommand::Send { task, text, now } => {
+            let delivery = if now {
+                MessageDelivery::Now
+            } else {
+                MessageDelivery::AfterTurn
+            };
+            let queued_message = client.send_message(&task, &text, delivery).await?;
+            print_messages(&[queued_message])
+        }
+        SessionCommand::SetMode { task, mode } => {
+            let switched_task = client.set_mode(&task, mode.into()).await?;
+            print_line(&listed_task_line(&switched_task)?)
+        }
+    }
+}
+
+async fn run_queue_command(
+    mut client: OperatorClient,
+    queue_command: QueueCommand,
+) -> Result<(), ConsoleError> {
+    let queue = match queue_command {
+        QueueCommand::List { task } => client.list_queue(&task).await?,
+        QueueCommand::Edit {
+            task,
+            message,
+            text,
+        } => client.edit_message(&task, message, &text).await?,
+        QueueCommand::Remove { task, message } => client.remove_message(&task, message).await?,
+    };
+    print_messages(&queue)
+}
+
+async fn print_gate_statistics(
+    mut client: OperatorClient,
+    only_project: Option<String>,
+) -> Result<(), ConsoleError> {
+    for tally in client.gate_statistics(only_project).await? {
+        print_line(&gate_tally_line(&tally))?;
+    }
+    Ok(())
+}
+
+async fn run_worktree_command(
+    mut client: OperatorClient,
+    worktree_command: WorktreeCommand,
+) -> Result<(), ConsoleError> {
+    match worktree_command {
+        WorktreeCommand::List { project } => {
+            for copy in client.list_copies(&project).await? {
+                print_line(&copy_line(&copy)?)?;
+            }
+            Ok(())
+        }
+        WorktreeCommand::Remove {
+            task,
+            discard_changes,
+        } => {
+            let removed_copy = client.remove_copy(&task, discard_changes).await?;
+            print_line(&format!("removed {}", copy_line(&removed_copy)?))
+        }
+    }
+}
+
 async fn print_feed(
     client: OperatorClient,
     only_project: Option<String>,
@@ -269,6 +359,15 @@ fn agent_line(agent: &ListedAgent) -> String {
         None => line.push_str("\tcapabilities not known yet"),
     }
     line
+}
+
+fn print_messages(messages: &[ListedMessage]) -> Result<(), ConsoleError> {
+    for message in messages {
+        for line in message_lines(message)? {
+            print_line(&line)?;
+        }
+    }
+    Ok(())
 }
 
 fn print_line(line: &str) -> Result<(), ConsoleError> {

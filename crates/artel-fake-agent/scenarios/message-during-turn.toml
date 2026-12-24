@@ -1,0 +1,42 @@
+load_session = false
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-outside"
+title = "Edit outside.txt next to the copy"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn.action.request_permission.option]]
+id = "reject"
+name = "Reject"
+kind = "reject_once"
+
+[[turn.action]]
+message = "First turn is over"
+
+[[turn]]
+expect = ["Keep one cursor per subscriber"]
+
+[[turn.action]]
+message = "Took the message"
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read the cursor", kind = "read", status = "in_progress" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["Stop, the plan changed"]
+
+[[turn.action]]
+message = "Took the urgent message"

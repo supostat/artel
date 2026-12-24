@@ -218,6 +218,12 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
             }),
         ),
         (
+            EventKind::CopyRemoved {
+                directory: "/copies/demo-7".to_owned(),
+            },
+            json!({ "type": "copy_removed", "directory": "/copies/demo-7" }),
+        ),
+        (
             EventKind::CheckpointSaved {
                 reference: "refs/checkpoints/7/3".to_owned(),
             },

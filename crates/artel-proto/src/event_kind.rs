@@ -50,6 +50,9 @@ pub enum EventKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    CopyRemoved {
+        directory: String,
+    },
     CheckpointSaved {
         reference: String,
     },

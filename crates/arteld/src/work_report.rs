@@ -23,12 +23,14 @@ pub enum WorkNews {
         changes_of_the_copy: Result<Option<String>, String>,
     },
     GateCommandStarted {
+        gate: u64,
         attempt: u64,
         command: String,
         pid: u32,
         started_at: Option<Timestamp>,
     },
     GateCommandFinished {
+        gate: u64,
         attempt: u64,
         command: String,
         exit_code: Option<i32>,
@@ -36,6 +38,7 @@ pub enum WorkNews {
         output: String,
     },
     GateFinished {
+        gate: u64,
         attempt: u64,
         passed: bool,
     },

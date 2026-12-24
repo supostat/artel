@@ -1,7 +1,7 @@
 mod task_in_journal;
 
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
-use artel_proto::{EventKind, SignalSource, TaskOutcome};
+use artel_proto::{EventKind, Occurrence, SignalSource, TaskOutcome};
 use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
 
 const IMPLEMENT_WITH_A_GATE: &str = r#"
@@ -148,6 +148,31 @@ fn failed_command_of_a_past_gate_attempt_is_recorded_and_changes_nothing() {
     assert_eq!(events[0].occurrence.attempt, Some(1));
     assert!(events[0].body.is_some());
     assert_eq!(task.state(), &state_before);
+}
+
+#[test]
+fn gate_result_written_without_a_step_never_moves_the_gate_with_the_same_attempt_number() {
+    let mut task = task_in_its_second_gate_attempt();
+    let state_before = task.state().clone();
+    let results_of_a_gate_of_an_earlier_visit = [
+        EventKind::GateCommandFinished {
+            command: "cargo test".to_owned(),
+            exit_code: Some(101),
+        },
+        EventKind::GateFinished { passed: true },
+        EventKind::GateCancelled,
+    ];
+
+    for result in results_of_a_gate_of_an_earlier_visit {
+        let moment = task.next_moment();
+        task.append_without_applying(Occurrence {
+            task: Some(TASK_NUMBER),
+            attempt: Some(2),
+            ..Occurrence::new(moment, result)
+        });
+    }
+
+    assert_eq!(task.folded_from_the_journal(), state_before);
 }
 
 #[test]

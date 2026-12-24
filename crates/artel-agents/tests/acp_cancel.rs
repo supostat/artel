@@ -148,3 +148,53 @@ async fn cancel_without_an_open_turn_leaves_the_next_turn_alone() {
     assert_eq!(drafts_told_in(&turn), vec![message(1, "The only turn")]);
     assert_eq!(turn.last(), Some(&ended(1, "end_turn")));
 }
+
+#[tokio::test]
+async fn only_the_updates_that_come_after_the_cancel_are_marked_late() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(&stage.agent_playing("cancelled_turn"), stage.setup())
+        .await;
+    session.prompt(7, "Build it").unwrap();
+    let before_the_cancel = [
+        next_event(&mut session).await,
+        next_event(&mut session).await,
+    ];
+
+    session.cancel().unwrap();
+    let after_the_cancel = rest_of_the_turn(&mut session).await;
+
+    assert_eq!(
+        lateness_of_the_drafts_in(&before_the_cancel),
+        [false, false]
+    );
+    assert_eq!(lateness_of_the_drafts_in(&after_the_cancel), [true]);
+}
+
+#[tokio::test]
+async fn text_the_agent_said_before_the_cancel_is_told_on_time() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(&stage.agent_playing("hold"), stage.setup())
+        .await;
+    session.prompt(1, "Hold on").unwrap();
+    let nothing_is_told_while_the_message_may_grow =
+        tokio::time::timeout(Duration::from_secs(1), session.next_event()).await;
+
+    session.cancel().unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
+
+    assert!(nothing_is_told_while_the_message_may_grow.is_err());
+    assert_eq!(drafts_told_in(&turn), vec![message(1, "Holding")]);
+    assert_eq!(lateness_of_the_drafts_in(&turn), [false]);
+}
+
+fn lateness_of_the_drafts_in(events: &[SessionEvent]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::Draft(draft) => Some(draft.came_late),
+            _ => None,
+        })
+        .collect()
+}

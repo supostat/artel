@@ -2,8 +2,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
-    AttentionAnswer, EventsSubscribe, Hello, ProjectAdd, ResponseError, ReviewRemark, TaskAddress,
-    TaskCreate, TaskList, TaskRestore,
+    AttentionAnswer, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove, ResponseError,
+    ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate, TaskList,
+    TaskRestore, WorktreeList, WorktreeRemove,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -20,11 +21,19 @@ const TASK_STOP: &str = "task.stop";
 const TASK_ABANDON: &str = "task.abandon";
 const TASK_SIGNAL_READY: &str = "task.signal_ready";
 const TASK_RESTORE: &str = "task.restore";
+const SESSION_SEND: &str = "session.send";
+const SESSION_SET_MODE: &str = "session.set_mode";
+const QUEUE_LIST: &str = "queue.list";
+const QUEUE_EDIT: &str = "queue.edit";
+const QUEUE_REMOVE: &str = "queue.remove";
 const ATTENTION_LIST: &str = "attention.list";
 const ATTENTION_ANSWER: &str = "attention.answer";
 const REVIEW_REMARK: &str = "review.remark";
 const REVIEW_APPROVE: &str = "review.approve";
 const REVIEW_REJECT: &str = "review.reject";
+const STATS_GATES: &str = "stats.gates";
+const WORKTREE_LIST: &str = "worktree.list";
+const WORKTREE_REMOVE: &str = "worktree.remove";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
@@ -40,11 +49,19 @@ pub enum Operation {
     TaskAbandon(TaskAddress),
     TaskSignalReady(TaskAddress),
     TaskRestore(TaskRestore),
+    SessionSend(SessionSend),
+    SessionSetMode(SessionSetMode),
+    QueueList(TaskAddress),
+    QueueEdit(QueueEdit),
+    QueueRemove(QueueRemove),
     AttentionList,
     AttentionAnswer(AttentionAnswer),
     ReviewRemark(ReviewRemark),
     ReviewApprove(TaskAddress),
     ReviewReject(TaskAddress),
+    StatsGates(StatsGates),
+    WorktreeList(WorktreeList),
+    WorktreeRemove(WorktreeRemove),
 }
 
 impl Operation {
@@ -62,11 +79,19 @@ impl Operation {
             Self::TaskAbandon(_) => TASK_ABANDON,
             Self::TaskSignalReady(_) => TASK_SIGNAL_READY,
             Self::TaskRestore(_) => TASK_RESTORE,
+            Self::SessionSend(_) => SESSION_SEND,
+            Self::SessionSetMode(_) => SESSION_SET_MODE,
+            Self::QueueList(_) => QUEUE_LIST,
+            Self::QueueEdit(_) => QUEUE_EDIT,
+            Self::QueueRemove(_) => QUEUE_REMOVE,
             Self::AttentionList => ATTENTION_LIST,
             Self::AttentionAnswer(_) => ATTENTION_ANSWER,
             Self::ReviewRemark(_) => REVIEW_REMARK,
             Self::ReviewApprove(_) => REVIEW_APPROVE,
             Self::ReviewReject(_) => REVIEW_REJECT,
+            Self::StatsGates(_) => STATS_GATES,
+            Self::WorktreeList(_) => WORKTREE_LIST,
+            Self::WorktreeRemove(_) => WORKTREE_REMOVE,
         }
     }
 
@@ -82,11 +107,19 @@ impl Operation {
             | Self::TaskStop(task)
             | Self::TaskAbandon(task)
             | Self::TaskSignalReady(task)
+            | Self::QueueList(task)
             | Self::ReviewApprove(task)
             | Self::ReviewReject(task) => serde_json::to_value(task),
             Self::TaskRestore(task_restore) => serde_json::to_value(task_restore),
             Self::AttentionAnswer(attention_answer) => serde_json::to_value(attention_answer),
             Self::ReviewRemark(review_remark) => serde_json::to_value(review_remark),
+            Self::SessionSend(session_send) => serde_json::to_value(session_send),
+            Self::SessionSetMode(session_set_mode) => serde_json::to_value(session_set_mode),
+            Self::QueueEdit(queue_edit) => serde_json::to_value(queue_edit),
+            Self::QueueRemove(queue_remove) => serde_json::to_value(queue_remove),
+            Self::StatsGates(stats_gates) => serde_json::to_value(stats_gates),
+            Self::WorktreeList(worktree_list) => serde_json::to_value(worktree_list),
+            Self::WorktreeRemove(worktree_remove) => serde_json::to_value(worktree_remove),
         }
     }
 
@@ -104,11 +137,19 @@ impl Operation {
             TASK_ABANDON => params_of(method, params).map(Self::TaskAbandon),
             TASK_SIGNAL_READY => params_of(method, params).map(Self::TaskSignalReady),
             TASK_RESTORE => params_of(method, params).map(Self::TaskRestore),
+            SESSION_SEND => params_of(method, params).map(Self::SessionSend),
+            SESSION_SET_MODE => params_of(method, params).map(Self::SessionSetMode),
+            QUEUE_LIST => params_of(method, params).map(Self::QueueList),
+            QUEUE_EDIT => params_of(method, params).map(Self::QueueEdit),
+            QUEUE_REMOVE => params_of(method, params).map(Self::QueueRemove),
             ATTENTION_LIST => without_params(method, &params).map(|()| Self::AttentionList),
             ATTENTION_ANSWER => params_of(method, params).map(Self::AttentionAnswer),
             REVIEW_REMARK => params_of(method, params).map(Self::ReviewRemark),
             REVIEW_APPROVE => params_of(method, params).map(Self::ReviewApprove),
             REVIEW_REJECT => params_of(method, params).map(Self::ReviewReject),
+            STATS_GATES => params_of(method, object_of(params)).map(Self::StatsGates),
+            WORKTREE_LIST => params_of(method, params).map(Self::WorktreeList),
+            WORKTREE_REMOVE => params_of(method, params).map(Self::WorktreeRemove),
             _ => Err(ResponseError::method_not_found(method)),
         }
     }

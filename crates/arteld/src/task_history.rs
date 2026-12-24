@@ -95,6 +95,7 @@ impl TaskHistory {
                     base: base.clone(),
                 });
             }
+            (EventKind::CopyRemoved { .. }, _) => self.copy = None,
             (EventKind::SessionOpened { .. }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {
                     self.agents_of_roles.insert(role.clone(), agent.clone());

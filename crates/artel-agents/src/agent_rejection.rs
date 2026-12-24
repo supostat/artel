@@ -23,6 +23,7 @@ impl AgentRejection {
                 )
             },
             body: None,
+            came_late: false,
         }
     }
 }

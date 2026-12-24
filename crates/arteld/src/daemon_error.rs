@@ -73,6 +73,15 @@ pub enum DaemonError {
     NoWorkingCopy { task: TaskAddress },
     #[error("task {task} runs a turn, a gate or a script of its copy now: stop it or wait")]
     TaskIsBusy { task: TaskAddress },
+    #[error("the text of a message is empty")]
+    EmptyMessage,
+    #[error("task {task} is not closed: its working copy is still in use")]
+    CopyOfOpenTask { task: TaskAddress },
+    #[error(
+        "the working copy of task {task} holds uncommitted changes: \
+         confirm that they may be discarded with the copy"
+    )]
+    CopyHoldsUncommittedChanges { task: TaskAddress },
     #[error("a remark names line {line} without the file the line is in")]
     RemarkLineWithoutFile { line: u32 },
     #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
@@ -113,6 +122,9 @@ impl DaemonError {
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
                 | Self::RemarkLineWithoutFile { .. }
+                | Self::EmptyMessage
+                | Self::CopyOfOpenTask { .. }
+                | Self::CopyHoldsUncommittedChanges { .. }
         )
     }
 }

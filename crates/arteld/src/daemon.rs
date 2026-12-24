@@ -1,3 +1,4 @@
+mod dialogue_operations;
 mod task_execution;
 mod task_operations;
 
@@ -47,6 +48,7 @@ pub struct Daemon {
     tasks: BTreeMap<TaskAddress, TaskRun>,
     reports: UnboundedSender<WorkReport>,
     last_session_serial: u64,
+    last_gate_serial: u64,
     _lock: DaemonLock,
 }
 
@@ -91,6 +93,7 @@ impl Daemon {
             tasks: BTreeMap::new(),
             reports,
             last_session_serial: 0,
+            last_gate_serial: 0,
             settings,
             _lock: lock,
         };
@@ -177,6 +180,11 @@ impl Daemon {
                 self.command_of_the_human(&task, TaskCommand::SignalReady(ReadySignal::FromHuman))
             }
             Operation::TaskRestore(task_restore) => self.restore_task(&task_restore),
+            Operation::SessionSend(session_send) => self.send_message(session_send),
+            Operation::SessionSetMode(session_set_mode) => self.switch_mode(&session_set_mode),
+            Operation::QueueList(task) => self.list_queue(&task),
+            Operation::QueueEdit(queue_edit) => self.edit_message(queue_edit),
+            Operation::QueueRemove(queue_remove) => self.remove_message(&queue_remove),
             Operation::AttentionList => self.list_attention(),
             Operation::AttentionAnswer(attention_answer) => self.answer_attention(attention_answer),
             Operation::ReviewRemark(review_remark) => self.add_remark(review_remark),
@@ -186,6 +194,9 @@ impl Daemon {
             Operation::ReviewReject(task) => {
                 self.command_of_the_human(&task, TaskCommand::RejectStep)
             }
+            Operation::StatsGates(stats_gates) => self.gate_statistics(&stats_gates),
+            Operation::WorktreeList(worktree_list) => self.list_copies(&worktree_list),
+            Operation::WorktreeRemove(worktree_remove) => self.remove_copy(&worktree_remove),
         }
     }
 

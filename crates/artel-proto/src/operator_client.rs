@@ -9,9 +9,11 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::{
     AttentionAnswer, ChosenAnswer, ClientError, DaemonFrame, DaemonGreeting, EventFeed,
-    EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedProject, ListedTask, Operation,
-    PROTOCOL_VERSION, ProjectAdd, Request, Response, Restoration, RestorePoint, ReviewRemark,
-    ShownTask, Subscription, TaskAddress, TaskCreate, TaskList, TaskRestore,
+    EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy, ListedGateTally,
+    ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation, PROTOCOL_VERSION,
+    ProjectAdd, QueueEdit, QueueRemove, Request, Response, Restoration, RestorePoint, ReviewRemark,
+    SessionSend, SessionSetMode, ShownTask, StatsGates, StepMode, Subscription, TaskAddress,
+    TaskCreate, TaskList, TaskRestore, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -113,6 +115,97 @@ impl OperatorClient {
             project: task.project.clone(),
             task: task.task,
             to,
+        }))
+        .await
+    }
+
+    pub async fn send_message(
+        &mut self,
+        task: &TaskAddress,
+        text: &str,
+        delivery: MessageDelivery,
+    ) -> Result<ListedMessage, ClientError> {
+        self.call(Operation::SessionSend(SessionSend {
+            project: task.project.clone(),
+            task: task.task,
+            text: text.to_owned(),
+            delivery,
+        }))
+        .await
+    }
+
+    pub async fn set_mode(
+        &mut self,
+        task: &TaskAddress,
+        mode: StepMode,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::SessionSetMode(SessionSetMode {
+            project: task.project.clone(),
+            task: task.task,
+            mode,
+        }))
+        .await
+    }
+
+    pub async fn list_queue(
+        &mut self,
+        task: &TaskAddress,
+    ) -> Result<Vec<ListedMessage>, ClientError> {
+        self.call(Operation::QueueList(task.clone())).await
+    }
+
+    pub async fn edit_message(
+        &mut self,
+        task: &TaskAddress,
+        message: u64,
+        text: &str,
+    ) -> Result<Vec<ListedMessage>, ClientError> {
+        self.call(Operation::QueueEdit(QueueEdit {
+            project: task.project.clone(),
+            task: task.task,
+            message,
+            text: text.to_owned(),
+        }))
+        .await
+    }
+
+    pub async fn remove_message(
+        &mut self,
+        task: &TaskAddress,
+        message: u64,
+    ) -> Result<Vec<ListedMessage>, ClientError> {
+        self.call(Operation::QueueRemove(QueueRemove {
+            project: task.project.clone(),
+            task: task.task,
+            message,
+        }))
+        .await
+    }
+
+    pub async fn gate_statistics(
+        &mut self,
+        only_project: Option<String>,
+    ) -> Result<Vec<ListedGateTally>, ClientError> {
+        self.call(Operation::StatsGates(StatsGates { only_project }))
+            .await
+    }
+
+    pub async fn list_copies(&mut self, project: &str) -> Result<Vec<ListedCopy>, ClientError> {
+        self.call(Operation::WorktreeList(WorktreeList {
+            project: project.to_owned(),
+        }))
+        .await
+    }
+
+    pub async fn remove_copy(
+        &mut self,
+        task: &TaskAddress,
+        discard_uncommitted_changes: bool,
+    ) -> Result<ListedCopy, ClientError> {
+        self.call(Operation::WorktreeRemove(WorktreeRemove {
+            project: task.project.clone(),
+            task: task.task,
+            discard_uncommitted_changes,
         }))
         .await
     }

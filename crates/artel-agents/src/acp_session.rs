@@ -151,6 +151,7 @@ impl AcpSession {
             .connection
             .send_notification(CancelNotification::new(self.session.clone()))
             .map_err(connection_closed)?;
+        self.finish_the_message();
         self.cancel_requested = true;
         self.answer_cancelled_to_the_open_permission_requests();
         Ok(())
@@ -307,12 +308,9 @@ impl AcpSession {
 
     fn draft(&mut self, kind: EventKind, body: String) {
         self.finish_the_message();
+        let draft = self.draft_of_an_update(kind, body);
         self.ready_events
-            .push_back(SessionEvent::Draft(Box::new(EventDraft::of_turn(
-                self.turn_of_an_update(),
-                kind,
-                Some(body),
-            ))));
+            .push_back(SessionEvent::Draft(Box::new(draft)));
     }
 
     fn finish_the_message(&mut self) {
@@ -320,16 +318,21 @@ impl AcpSession {
             return;
         }
         let message = std::mem::take(&mut self.unfinished_message);
+        let draft = self.draft_of_an_update(EventKind::AgentMessage, message);
         self.ready_events
-            .push_back(SessionEvent::Draft(Box::new(EventDraft::of_turn(
-                self.turn_of_an_update(),
-                EventKind::AgentMessage,
-                Some(message),
-            ))));
+            .push_back(SessionEvent::Draft(Box::new(draft)));
     }
 
-    fn turn_of_an_update(&self) -> Option<u64> {
-        self.open_turn.or(self.last_turn)
+    fn draft_of_an_update(&self, kind: EventKind, body: String) -> EventDraft {
+        match (self.open_turn, self.last_turn) {
+            (Some(open_turn), _) if !self.cancel_requested => {
+                EventDraft::of_turn(Some(open_turn), kind, Some(body))
+            }
+            (Some(stopped_or_ended_turn), _) | (None, Some(stopped_or_ended_turn)) => {
+                EventDraft::late_for_turn(stopped_or_ended_turn, kind, Some(body))
+            }
+            (None, None) => EventDraft::of_turn(None, kind, Some(body)),
+        }
     }
 
     fn answer_cancelled_to_the_open_permission_requests(&mut self) {

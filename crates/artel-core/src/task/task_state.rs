@@ -346,6 +346,7 @@ impl TaskState {
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::CopyCreated { .. }
+            | EventKind::CopyRemoved { .. }
             | EventKind::CheckpointSaved { .. }
             | EventKind::CheckpointRestored { .. }
             | EventKind::GateStarted { .. }
@@ -674,7 +675,7 @@ impl TaskState {
         occurrence: &Occurrence,
     ) {
         let command_passed = exit_code == Some(0);
-        if self.runs_gate_attempt(occurrence.attempt) && !command_passed {
+        if self.runs_the_gate_of(occurrence) && !command_passed {
             self.move_to(StepPhase::GateRunning {
                 failed_command: Some(FailedGateCommand {
                     command: command.to_owned(),
@@ -686,7 +687,7 @@ impl TaskState {
     }
 
     fn finish_gate(&mut self, passed: bool, occurrence: &Occurrence) {
-        if !self.runs_gate_attempt(occurrence.attempt) {
+        if !self.runs_the_gate_of(occurrence) {
             return;
         }
         let Some(StepVisit {
@@ -709,7 +710,7 @@ impl TaskState {
     }
 
     fn cancel_gate(&mut self, occurrence: &Occurrence) {
-        if !self.runs_gate_attempt(occurrence.attempt) {
+        if !self.runs_the_gate_of(occurrence) {
             return;
         }
         if let Activity::OnStep(visit) = &mut self.activity {
@@ -1582,6 +1583,13 @@ impl TaskState {
         self.visit().is_some_and(|visit| {
             matches!(visit.phase, StepPhase::GateRunning { .. }) && attempt == Some(visit.attempt)
         })
+    }
+
+    fn runs_the_gate_of(&self, occurrence: &Occurrence) -> bool {
+        let is_written_on_the_current_step = self
+            .current_step()
+            .is_some_and(|step| occurrence.step.as_deref() == Some(step.id.as_str()));
+        is_written_on_the_current_step && self.runs_gate_attempt(occurrence.attempt)
     }
 
     fn is_the_current_turn(&self, turn: u64) -> bool {
