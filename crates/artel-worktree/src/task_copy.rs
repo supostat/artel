@@ -60,20 +60,18 @@ impl TaskCopy {
         Ok(ScriptOutcome::new(Some(0), output))
     }
 
+    pub fn head_commit(&self) -> Result<String, CopyError> {
+        self.git().output_of(&["rev-parse", "HEAD"])
+    }
+
+    pub fn changes_since(&self, commit: &str) -> Result<String, CopyError> {
+        let tree = self.tree_of_the_files_as_they_are()?;
+        self.git()
+            .output_of(&["diff", "--no-color", "--no-ext-diff", commit, &tree])
+    }
+
     pub fn save_checkpoint(&self, checkpoint: Checkpoint) -> Result<(), CopyError> {
-        let scratch_directory =
-            tempfile::tempdir().map_err(CopyError::io(&std::env::temp_dir()))?;
-        let scratch_index = scratch_directory.path().join("index");
-        let index_of_the_copy = PathBuf::from(self.git().output_of(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "index",
-        ])?);
-        fs::copy(&index_of_the_copy, &scratch_index).map_err(CopyError::io(&index_of_the_copy))?;
-        let git_on_scratch_index = self.git().with_variable("GIT_INDEX_FILE", &scratch_index);
-        git_on_scratch_index.output_of(&["add", "--all"])?;
-        let tree = git_on_scratch_index.output_of(&["write-tree"])?;
+        let tree = self.tree_of_the_files_as_they_are()?;
         let commit = self
             .git()
             .with_variable("GIT_AUTHOR_NAME", CHECKPOINT_AUTHOR_NAME)
@@ -116,6 +114,22 @@ impl TaskCopy {
 
     pub(crate) fn git(&self) -> Git<'_> {
         Git::in_directory(&self.directory)
+    }
+
+    fn tree_of_the_files_as_they_are(&self) -> Result<String, CopyError> {
+        let scratch_directory =
+            tempfile::tempdir().map_err(CopyError::io(&std::env::temp_dir()))?;
+        let scratch_index = scratch_directory.path().join("index");
+        let index_of_the_copy = PathBuf::from(self.git().output_of(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+        ])?);
+        fs::copy(&index_of_the_copy, &scratch_index).map_err(CopyError::io(&index_of_the_copy))?;
+        let git_on_scratch_index = self.git().with_variable("GIT_INDEX_FILE", &scratch_index);
+        git_on_scratch_index.output_of(&["add", "--all"])?;
+        git_on_scratch_index.output_of(&["write-tree"])
     }
 
     fn run_through_shell(&self, command: &str) -> Result<(Option<i32>, String), CopyError> {

@@ -1,7 +1,10 @@
 use clap::Subcommand;
 
 use crate::agent_command::AgentCommand;
+use crate::attention_command::AttentionCommand;
 use crate::project_command::ProjectCommand;
+use crate::review_command::ReviewCommand;
+use crate::task_command::TaskCommand;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -9,6 +12,12 @@ pub enum Command {
     Project(ProjectCommand),
     #[command(subcommand, about = "Agents of the shared config")]
     Agent(AgentCommand),
+    #[command(subcommand, about = "Tasks and their steps")]
+    Task(TaskCommand),
+    #[command(subcommand, about = "What waits for you")]
+    Attention(AttentionCommand),
+    #[command(subcommand, about = "Review of the step that waits for approval")]
+    Review(ReviewCommand),
     #[command(about = "Print the events of the journals")]
     Feed {
         #[arg(long, value_name = "NAME", help = "Only the events of this project")]

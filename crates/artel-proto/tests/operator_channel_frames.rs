@@ -99,7 +99,7 @@ fn a_line_that_is_not_a_request_is_refused_with_the_code_of_its_fault() {
         (Some(4), ResponseError::INVALID_REQUEST)
     );
     assert_eq!(
-        refusal_of(r#"{"jsonrpc":"2.0","id":4,"method":"task.create"}"#),
+        refusal_of(r#"{"jsonrpc":"2.0","id":4,"method":"project.fly"}"#),
         (Some(4), ResponseError::METHOD_NOT_FOUND)
     );
     assert_eq!(

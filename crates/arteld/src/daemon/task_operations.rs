@@ -1,0 +1,363 @@
+use artel_core::attention::{AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption};
+use artel_core::settings::ProjectSettings;
+use artel_core::task::{Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState};
+use artel_core::workflow::WorkflowTemplate;
+use artel_proto::{
+    AttentionOption, ChosenAnswer, EventKind, ListedAttention, ListedTask, ResponseError,
+    Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask, StepProgress,
+    TaskAddress, TaskCreate, TaskList, TaskRestore,
+};
+use artel_worktree::Checkpoint;
+use jiff::Timestamp;
+
+use super::{Answer, Daemon};
+use crate::daemon_error::DaemonError;
+use crate::task_run::TaskRun;
+
+impl Daemon {
+    pub(super) fn create_task(&mut self, task_create: TaskCreate) -> Result<Answer, ResponseError> {
+        let TaskCreate {
+            project,
+            workflow,
+            title,
+        } = task_create;
+        self.journal(&project)?;
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(DaemonError::EmptyTitle.into());
+        }
+        let project_directory = self
+            .data_directory
+            .project_directory(&project)
+            .map_err(DaemonError::from)?;
+        let project_settings =
+            ProjectSettings::load(&project_directory, &self.settings).map_err(DaemonError::from)?;
+        let template = WorkflowTemplate::find(
+            &workflow,
+            &project_directory,
+            &self.data_directory,
+            project_settings.roles(),
+        )
+        .map_err(DaemonError::from)?;
+        let last_number_in_the_project = self
+            .tasks
+            .keys()
+            .filter(|task| task.project == project)
+            .map(|task| task.task)
+            .max()
+            .unwrap_or(0);
+        let task = TaskAddress {
+            project,
+            task: last_number_in_the_project + 1,
+        };
+        let mut creation =
+            TaskState::creation(task.task, title, &template, Timestamp::now()).into_iter();
+        let Some(task_created) = creation.next() else {
+            return Err(ResponseError::internal_error(
+                "the creation of a task gave no event",
+            ));
+        };
+        let task_created = self.record(&task.project, task_created, None)?;
+        let Some(run) = TaskRun::folded(task.task, std::slice::from_ref(&task_created)) else {
+            return Err(ResponseError::internal_error(
+                "the first event of a task does not create it",
+            ));
+        };
+        self.tasks.insert(task.clone(), run);
+        for occurrence in creation {
+            self.record(&task.project, occurrence, None)?;
+        }
+        self.let_the_task_move_again(&task);
+        Answer::of(self.listed_task(&task)?)
+    }
+
+    pub(super) fn list_tasks(&self, task_list: &TaskList) -> Result<Answer, ResponseError> {
+        if let Some(project) = &task_list.only_project {
+            self.journal(project)?;
+        }
+        Answer::of(
+            self.tasks
+                .iter()
+                .filter(|(task, _)| {
+                    task_list
+                        .only_project
+                        .as_ref()
+                        .is_none_or(|project| &task.project == project)
+                })
+                .map(|(task, run)| listed(task, run))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    pub(super) fn show_task(&self, task: &TaskAddress) -> Result<Answer, ResponseError> {
+        let run = self.run(task)?;
+        let current_step = run.state.current_step().map(|step| step.id.as_str());
+        let steps = run
+            .state
+            .steps()
+            .iter()
+            .map(|step| {
+                let is_current = current_step == Some(step.id.as_str());
+                let gate_record = run.history.gate_of(&step.id);
+                ShownStep {
+                    id: step.id.clone(),
+                    mode: run
+                        .state
+                        .current_mode()
+                        .filter(|_| is_current)
+                        .unwrap_or(step.mode),
+                    role: step.role.clone(),
+                    progress: if run.history.has_passed(&step.id) {
+                        StepProgress::Passed
+                    } else if is_current {
+                        StepProgress::Current
+                    } else {
+                        StepProgress::Waiting
+                    },
+                    gate: (!step.gate.is_empty()).then(|| ShownGate {
+                        commands: step.gate.clone(),
+                        state: gate_record.state,
+                        attempt: gate_record.attempt,
+                    }),
+                }
+            })
+            .collect();
+        Answer::of(ShownTask {
+            project: task.project.clone(),
+            task: task.task,
+            title: run.state.title().to_owned(),
+            workflow: run.history.workflow().to_owned(),
+            outcome: run.state.outcome(),
+            last_turn: run.state.last_turn(),
+            copy: run.history.copy().cloned(),
+            steps,
+            stalled: run.stalled.clone(),
+        })
+    }
+
+    pub(super) fn command_of_the_human(
+        &mut self,
+        task: &TaskAddress,
+        command: TaskCommand,
+    ) -> Result<Answer, ResponseError> {
+        self.handle(task, command, None)?;
+        self.let_the_task_move_again(task);
+        Answer::of(self.listed_task(task)?)
+    }
+
+    pub(super) fn answer_attention(
+        &mut self,
+        attention_answer: artel_proto::AttentionAnswer,
+    ) -> Result<Answer, ResponseError> {
+        let artel_proto::AttentionAnswer {
+            project,
+            task,
+            attention,
+            answer,
+        } = attention_answer;
+        self.command_of_the_human(
+            &TaskAddress { project, task },
+            TaskCommand::AnswerAttention {
+                attention,
+                answer: match answer {
+                    ChosenAnswer::Option(option) => AttentionAnswer::Option(option),
+                    ChosenAnswer::Text(text) => AttentionAnswer::Text(text),
+                },
+            },
+        )
+    }
+
+    pub(super) fn add_remark(
+        &mut self,
+        review_remark: ReviewRemark,
+    ) -> Result<Answer, ResponseError> {
+        let ReviewRemark {
+            project,
+            task,
+            text,
+            file,
+            line,
+        } = review_remark;
+        let place = match (file, line) {
+            (Some(file), line) => Some(RemarkPlace { file, line }),
+            (None, Some(line)) => return Err(DaemonError::RemarkLineWithoutFile { line }.into()),
+            (None, None) => None,
+        };
+        self.command_of_the_human(
+            &TaskAddress { project, task },
+            TaskCommand::AddRemark(Remark { text, place }),
+        )
+    }
+
+    pub(super) fn restore_task(
+        &mut self,
+        task_restore: &TaskRestore,
+    ) -> Result<Answer, ResponseError> {
+        let task = TaskAddress {
+            project: task_restore.project.clone(),
+            task: task_restore.task,
+        };
+        let run = self.run(&task)?;
+        if run.state.outcome().is_some() {
+            return Err(
+                DaemonError::from(TaskCommandRefusal::TaskClosed { task: task.task }).into(),
+            );
+        }
+        if run.has_a_turn_or_work_in_progress() {
+            return Err(DaemonError::TaskIsBusy { task }.into());
+        }
+        let Some(copy) = self
+            .copies_of(&task.project)?
+            .of_task(task.task)
+            .map_err(DaemonError::from)?
+        else {
+            return Err(DaemonError::NoWorkingCopy { task }.into());
+        };
+        let restored_checkpoint = match task_restore.to {
+            RestorePoint::BeforeTurn(turn) => Checkpoint::BeforeTurn { turn },
+            RestorePoint::BeforeRestore(event) => Checkpoint::BeforeRestore { event },
+        };
+        let saving_event = self.journal(&task.project)?.last_sequence_number() + 1;
+        copy.restore(restored_checkpoint, saving_event)
+            .map_err(DaemonError::from)?;
+        let restoration = Restoration {
+            restored: restored_checkpoint.reference(task.task),
+            saved_before_the_restore: Checkpoint::BeforeRestore {
+                event: saving_event,
+            }
+            .reference(task.task),
+            saving_event,
+        };
+        let checkpoint_saved = self.occurrence_of_task(
+            &task,
+            EventKind::CheckpointSaved {
+                reference: restoration.saved_before_the_restore.clone(),
+            },
+        )?;
+        self.record(&task.project, checkpoint_saved, None)?;
+        let checkpoint_restored = self.occurrence_of_task(
+            &task,
+            EventKind::CheckpointRestored {
+                reference: restoration.restored.clone(),
+            },
+        )?;
+        self.record(&task.project, checkpoint_restored, None)?;
+        Answer::of(restoration)
+    }
+
+    pub(super) fn list_attention(&self) -> Result<Answer, ResponseError> {
+        let mut listed_attention = Vec::new();
+        for (task, run) in &self.tasks {
+            for attention_item in run.state.attention_items() {
+                listed_attention.push(self.listed_attention_item(task, attention_item)?);
+            }
+        }
+        Answer::of(listed_attention)
+    }
+
+    fn listed_task(&self, task: &TaskAddress) -> Result<ListedTask, DaemonError> {
+        Ok(listed(task, self.run(task)?))
+    }
+
+    fn listed_attention_item(
+        &self,
+        task: &TaskAddress,
+        attention_item: AttentionItem,
+    ) -> Result<ListedAttention, DaemonError> {
+        let AttentionItem {
+            number,
+            step,
+            matter,
+            ..
+        } = attention_item;
+        let mut listed = ListedAttention {
+            project: task.project.clone(),
+            task: task.task,
+            number,
+            step,
+            reason: matter.reason(),
+            question: String::new(),
+            options: Vec::new(),
+            recommended: None,
+            rationale: None,
+            output: None,
+        };
+        match matter {
+            AttentionMatter::StepApproval(decision_point)
+            | AttentionMatter::AgentQuestion(decision_point)
+            | AttentionMatter::AttemptCeiling(decision_point)
+            | AttentionMatter::ReturnCeiling(decision_point) => {
+                listed.question = decision_point.question;
+                listed.options = decision_point
+                    .options
+                    .into_iter()
+                    .map(|option| AttentionOption {
+                        id: option.id,
+                        label: option.label,
+                    })
+                    .collect();
+                listed.recommended = decision_point.recommended;
+                listed.rationale = decision_point.rationale;
+            }
+            AttentionMatter::PermissionRequest(permission_request) => {
+                listed.question = permission_request.description;
+                listed.options = permission_request
+                    .options
+                    .into_iter()
+                    .map(|option| AttentionOption {
+                        id: option.id,
+                        label: option.name,
+                    })
+                    .collect();
+            }
+            AttentionMatter::Blocked { reason } => {
+                listed.question = format!("The agent cannot go on: {reason}");
+            }
+            AttentionMatter::CopySetupFailed { exit_code, output } => {
+                listed.question = match exit_code {
+                    Some(exit_code) => format!(
+                        "`setup` of the working copy failed with exit code {exit_code}. \
+                         Run it again or abandon the task?"
+                    ),
+                    None => "The working copy could not be prepared. \
+                             Try again or abandon the task?"
+                        .to_owned(),
+                };
+                listed.options = vec![
+                    AttentionOption {
+                        id: DecisionOption::RETRY.to_owned(),
+                        label: "Prepare the working copy again".to_owned(),
+                    },
+                    AttentionOption {
+                        id: DecisionOption::ABANDON.to_owned(),
+                        label: "Abandon the task".to_owned(),
+                    },
+                ];
+                listed.output = output
+                    .map(|output| {
+                        self.journal(&task.project)?
+                            .read_body(&output)
+                            .map_err(DaemonError::from)
+                    })
+                    .transpose()?
+                    .map(|output| String::from_utf8_lossy(&output).into_owned());
+            }
+            AttentionMatter::NoReadySignal => {
+                "The turn ended without a ready signal: signal that the step is ready \
+                 or tell the agent how to go on."
+                    .clone_into(&mut listed.question);
+            }
+        }
+        Ok(listed)
+    }
+}
+
+fn listed(task: &TaskAddress, run: &TaskRun) -> ListedTask {
+    ListedTask {
+        project: task.project.clone(),
+        task: task.task,
+        title: run.state.title().to_owned(),
+        step: run.state.current_step().map(|step| step.id.clone()),
+        outcome: run.state.outcome(),
+    }
+}

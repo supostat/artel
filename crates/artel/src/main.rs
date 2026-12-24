@@ -1,9 +1,15 @@
 mod agent_command;
+mod attention_command;
+mod attention_lines;
 mod command;
 mod command_line;
 mod console_error;
 mod feed_line;
 mod project_command;
+mod review_command;
+mod task_command;
+mod task_lines;
+mod wire_name;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,15 +19,22 @@ use std::process::ExitCode;
 
 use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
-use artel_proto::{AgentReach, ListedAgent, OperatorClient};
+use artel_proto::{
+    AgentReach, ChosenAnswer, ListedAgent, OperatorClient, RestorePoint, ReviewRemark,
+};
 use clap::Parser;
 
 use agent_command::AgentCommand;
+use attention_command::{AnswerArguments, AttentionCommand};
+use attention_lines::attention_lines;
 use command::Command;
 use command_line::CommandLine;
 use console_error::ConsoleError;
 use feed_line::feed_line;
 use project_command::ProjectCommand;
+use review_command::ReviewCommand;
+use task_command::{RestorePointArguments, TaskCommand};
+use task_lines::{listed_task_line, restoration_line, shown_task_lines};
 
 fn main() -> ExitCode {
     let command_line = CommandLine::parse();
@@ -53,6 +66,11 @@ async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
         }
         Command::Project(ProjectCommand::List) => list_projects(client).await,
         Command::Agent(AgentCommand::List) => list_agents(client).await,
+        Command::Task(task_command) => run_task_command(client, task_command).await,
+        Command::Attention(attention_command) => {
+            run_attention_command(client, attention_command).await
+        }
+        Command::Review(review_command) => run_review_command(client, review_command).await,
         Command::Feed {
             project,
             after,
@@ -90,6 +108,109 @@ async fn list_agents(mut client: OperatorClient) -> Result<(), ConsoleError> {
         print_line(&agent_line(&agent))?;
     }
     Ok(())
+}
+
+async fn run_task_command(
+    mut client: OperatorClient,
+    task_command: TaskCommand,
+) -> Result<(), ConsoleError> {
+    let changed_task = match task_command {
+        TaskCommand::Create {
+            project,
+            workflow,
+            title,
+        } => client.create_task(&project, &workflow, &title).await?,
+        TaskCommand::List { project } => {
+            for task in client.list_tasks(project).await? {
+                print_line(&listed_task_line(&task)?)?;
+            }
+            return Ok(());
+        }
+        TaskCommand::Show { task } => {
+            for line in shown_task_lines(&client.show_task(&task).await?)? {
+                print_line(&line)?;
+            }
+            return Ok(());
+        }
+        TaskCommand::Stop { task } => client.stop_task(&task).await?,
+        TaskCommand::Abandon { task } => client.abandon_task(&task).await?,
+        TaskCommand::SignalReady { task } => client.signal_ready(&task).await?,
+        TaskCommand::Restore { task, point } => {
+            let RestorePointArguments {
+                before_turn,
+                before_restore,
+            } = point;
+            let Some(restore_point) = before_turn
+                .map(RestorePoint::BeforeTurn)
+                .or(before_restore.map(RestorePoint::BeforeRestore))
+            else {
+                return Err(ConsoleError::NoRestorePoint);
+            };
+            let restoration = client.restore_task(&task, restore_point).await?;
+            return print_line(&restoration_line(&restoration));
+        }
+    };
+    print_line(&listed_task_line(&changed_task)?)
+}
+
+async fn run_attention_command(
+    mut client: OperatorClient,
+    attention_command: AttentionCommand,
+) -> Result<(), ConsoleError> {
+    match attention_command {
+        AttentionCommand::List => {
+            for attention in client.list_attention().await? {
+                for line in attention_lines(&attention)? {
+                    print_line(&line)?;
+                }
+            }
+            Ok(())
+        }
+        AttentionCommand::Answer {
+            task,
+            attention,
+            answer,
+        } => {
+            let AnswerArguments { option, text } = answer;
+            let Some(chosen_answer) = option
+                .map(ChosenAnswer::Option)
+                .or(text.map(ChosenAnswer::Text))
+            else {
+                return Err(ConsoleError::NoAnswer);
+            };
+            let answered_task = client
+                .answer_attention(&task, attention, chosen_answer)
+                .await?;
+            print_line(&listed_task_line(&answered_task)?)
+        }
+    }
+}
+
+async fn run_review_command(
+    mut client: OperatorClient,
+    review_command: ReviewCommand,
+) -> Result<(), ConsoleError> {
+    let reviewed_task = match review_command {
+        ReviewCommand::Remark {
+            task,
+            text,
+            file,
+            line,
+        } => {
+            client
+                .add_remark(ReviewRemark {
+                    project: task.project,
+                    task: task.task,
+                    text,
+                    file,
+                    line,
+                })
+                .await?
+        }
+        ReviewCommand::Approve { task } => client.approve_step(&task).await?,
+        ReviewCommand::Reject { task } => client.reject_step(&task).await?,
+    };
+    print_line(&listed_task_line(&reviewed_task)?)
 }
 
 async fn print_feed(

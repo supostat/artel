@@ -1,0 +1,19 @@
+load_session = false
+
+[[turn]]
+expect = ["Task: Add the cursor", "Write the plan into PLAN.md."]
+
+[[turn.action]]
+write_file = { path = "PLAN.md", content = "1. Keep a cursor per subscriber\n" }
+
+[[turn.action]]
+message = "The plan is in PLAN.md"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the plan."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+message = "Implemented the plan"

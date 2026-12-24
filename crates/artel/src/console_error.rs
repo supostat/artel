@@ -19,8 +19,12 @@ pub enum ConsoleError {
         #[source]
         source: io::Error,
     },
-    #[error("an event cannot be printed: {0}")]
-    UnprintableEvent(#[from] serde_json::Error),
+    #[error("an answer of arteld cannot be printed: {0}")]
+    UnprintableAnswer(#[from] serde_json::Error),
+    #[error("no restore point is named: pass --before-turn or --before-restore")]
+    NoRestorePoint,
+    #[error("no answer is given: pass --option or --text")]
+    NoAnswer,
     #[error("output: {0}")]
     Output(#[from] io::Error),
     #[error("the runtime of the command could not start: {source}")]

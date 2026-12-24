@@ -8,8 +8,10 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::{
-    ClientError, DaemonFrame, DaemonGreeting, EventFeed, EventsSubscribe, Hello, ListedAgent,
-    ListedProject, Operation, PROTOCOL_VERSION, ProjectAdd, Request, Response, Subscription,
+    AttentionAnswer, ChosenAnswer, ClientError, DaemonFrame, DaemonGreeting, EventFeed,
+    EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedProject, ListedTask, Operation,
+    PROTOCOL_VERSION, ProjectAdd, Request, Response, Restoration, RestorePoint, ReviewRemark,
+    ShownTask, Subscription, TaskAddress, TaskCreate, TaskList, TaskRestore,
 };
 
 pub struct OperatorClient {
@@ -62,6 +64,88 @@ impl OperatorClient {
 
     pub async fn list_agents(&mut self) -> Result<Vec<ListedAgent>, ClientError> {
         self.call(Operation::AgentList).await
+    }
+
+    pub async fn create_task(
+        &mut self,
+        project: &str,
+        workflow: &str,
+        title: &str,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskCreate(TaskCreate {
+            project: project.to_owned(),
+            workflow: workflow.to_owned(),
+            title: title.to_owned(),
+        }))
+        .await
+    }
+
+    pub async fn list_tasks(
+        &mut self,
+        only_project: Option<String>,
+    ) -> Result<Vec<ListedTask>, ClientError> {
+        self.call(Operation::TaskList(TaskList { only_project }))
+            .await
+    }
+
+    pub async fn show_task(&mut self, task: &TaskAddress) -> Result<ShownTask, ClientError> {
+        self.call(Operation::TaskShow(task.clone())).await
+    }
+
+    pub async fn stop_task(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskStop(task.clone())).await
+    }
+
+    pub async fn abandon_task(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskAbandon(task.clone())).await
+    }
+
+    pub async fn signal_ready(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskSignalReady(task.clone())).await
+    }
+
+    pub async fn restore_task(
+        &mut self,
+        task: &TaskAddress,
+        to: RestorePoint,
+    ) -> Result<Restoration, ClientError> {
+        self.call(Operation::TaskRestore(TaskRestore {
+            project: task.project.clone(),
+            task: task.task,
+            to,
+        }))
+        .await
+    }
+
+    pub async fn list_attention(&mut self) -> Result<Vec<ListedAttention>, ClientError> {
+        self.call(Operation::AttentionList).await
+    }
+
+    pub async fn answer_attention(
+        &mut self,
+        task: &TaskAddress,
+        attention: u64,
+        answer: ChosenAnswer,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::AttentionAnswer(AttentionAnswer {
+            project: task.project.clone(),
+            task: task.task,
+            attention,
+            answer,
+        }))
+        .await
+    }
+
+    pub async fn add_remark(&mut self, remark: ReviewRemark) -> Result<ListedTask, ClientError> {
+        self.call(Operation::ReviewRemark(remark)).await
+    }
+
+    pub async fn approve_step(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::ReviewApprove(task.clone())).await
+    }
+
+    pub async fn reject_step(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::ReviewReject(task.clone())).await
     }
 
     pub async fn subscribe(

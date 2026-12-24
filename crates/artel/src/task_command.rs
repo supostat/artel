@@ -1,0 +1,64 @@
+use artel_proto::TaskAddress;
+use clap::{Args, Subcommand};
+
+#[derive(Debug, Subcommand)]
+pub enum TaskCommand {
+    #[command(about = "Create a task from a workflow template")]
+    Create {
+        #[arg(help = "Name of the project")]
+        project: String,
+        #[arg(help = "Name of the workflow template")]
+        workflow: String,
+        #[arg(help = "Title of the task")]
+        title: String,
+    },
+    #[command(about = "List the tasks")]
+    List {
+        #[arg(long, value_name = "NAME", help = "Only the tasks of this project")]
+        project: Option<String>,
+    },
+    #[command(about = "Show the steps of a task and the state of their gates")]
+    Show {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Stop the running turn or gate, the step stays current")]
+    Stop {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Close the task as abandoned")]
+    Abandon {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Signal that the current step is ready for its gate")]
+    SignalReady {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Return the working copy to a restore point")]
+    Restore {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+        #[command(flatten)]
+        point: RestorePointArguments,
+    },
+}
+
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct RestorePointArguments {
+    #[arg(
+        long,
+        value_name = "TURN",
+        help = "The point saved before the turn with this number"
+    )]
+    pub before_turn: Option<u64>,
+    #[arg(
+        long,
+        value_name = "EVENT",
+        help = "The point saved before an earlier restore, by the number of its event"
+    )]
+    pub before_restore: Option<u64>,
+}

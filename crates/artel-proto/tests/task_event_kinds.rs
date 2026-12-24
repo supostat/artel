@@ -202,6 +202,67 @@ fn signal_gate_and_copy_kinds_carry_their_own_fields() {
 }
 
 #[test]
+fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
+    let kinds_and_fields = [
+        (
+            EventKind::CopyCreated {
+                directory: "/copies/demo-7".to_owned(),
+                branch: "task/7-add-the-cursor".to_owned(),
+                base: "0a1b2c".to_owned(),
+            },
+            json!({
+                "type": "copy_created",
+                "directory": "/copies/demo-7",
+                "branch": "task/7-add-the-cursor",
+                "base": "0a1b2c",
+            }),
+        ),
+        (
+            EventKind::CheckpointSaved {
+                reference: "refs/checkpoints/7/3".to_owned(),
+            },
+            json!({ "type": "checkpoint_saved", "reference": "refs/checkpoints/7/3" }),
+        ),
+        (
+            EventKind::CheckpointRestored {
+                reference: "refs/checkpoints/7/before-restore-41".to_owned(),
+            },
+            json!({
+                "type": "checkpoint_restored",
+                "reference": "refs/checkpoints/7/before-restore-41",
+            }),
+        ),
+        (
+            EventKind::GateStarted {
+                command: "make check".to_owned(),
+                pid: 4242,
+                started_at: Some("2026-12-23T18:45:00Z".parse().unwrap()),
+            },
+            json!({
+                "type": "gate_started",
+                "command": "make check",
+                "pid": 4242,
+                "started_at": "2026-12-23T18:45:00Z",
+            }),
+        ),
+        (
+            EventKind::GateStarted {
+                command: "make check".to_owned(),
+                pid: 4242,
+                started_at: None,
+            },
+            json!({ "type": "gate_started", "command": "make check", "pid": 4242 }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
 fn absent_optional_fields_of_a_kind_are_not_written() {
     let kinds_and_fields = [
         (

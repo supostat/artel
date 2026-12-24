@@ -1,0 +1,25 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "first\n" }
+
+[[turn.action]]
+run = "git add notes.txt; git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the notes'"
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "second\n" }
+
+[[turn.action]]
+write_file = { path = "extra.txt", content = "extra\n" }
+
+[[turn.action]]
+run = "git add notes.txt; git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Rewrite the notes'"
+
+[[turn]]
+
+[[turn.action]]
+message = "Third turn"

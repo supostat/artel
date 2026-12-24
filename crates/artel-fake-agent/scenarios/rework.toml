@@ -1,0 +1,37 @@
+load_session = false
+
+[[turn]]
+expect = ["Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "draft\n" }
+
+[[turn.action]]
+message = "Implemented"
+
+[[turn]]
+expect = ["Describe what you did."]
+
+[[turn.action]]
+message = "Ready for the review"
+
+[[turn]]
+expect = [
+    "The human rejected step `describe`, the task is back on step `implement`.",
+    "1. feature.txt:1: Name the cursor",
+    "2. README.md: Mention the cursor",
+    "3. Keep it short",
+    "Implement the feature.",
+]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+message = "Reworked"
+
+[[turn]]
+expect = ["Describe what you did."]
+
+[[turn.action]]
+message = "Ready again"

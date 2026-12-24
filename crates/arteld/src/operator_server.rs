@@ -6,13 +6,19 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use crate::daemon::Daemon;
 use crate::operator_socket::OperatorSocket;
 use crate::stop_signals::StopSignals;
+use crate::work_report::WorkReport;
 
 enum FromClient {
     Line { connection: u64, line: String },
     Left { connection: u64 },
 }
 
-pub async fn serve(socket: OperatorSocket, mut daemon: Daemon, mut stop_signals: StopSignals) {
+pub async fn serve(
+    socket: OperatorSocket,
+    mut daemon: Daemon,
+    mut received_reports: UnboundedReceiver<WorkReport>,
+    mut stop_signals: StopSignals,
+) {
     let (from_clients, mut received_from_clients) = mpsc::unbounded_channel();
     let mut last_connection = 0;
     loop {
@@ -31,6 +37,9 @@ pub async fn serve(socket: OperatorSocket, mut daemon: Daemon, mut stop_signals:
                 }
                 FromClient::Left { connection } => daemon.close_connection(connection),
             },
+            Some(report) = received_reports.recv() => {
+                tokio::task::block_in_place(|| daemon.take_report(report));
+            }
         }
     }
 }

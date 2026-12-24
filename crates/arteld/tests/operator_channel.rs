@@ -185,7 +185,7 @@ fn a_line_that_is_not_a_request_gets_an_error_and_the_connection_goes_on() {
     let mut connection = RawConnection::open(&stage);
 
     let unparsed = connection.answer_to(json!("not a request"));
-    let unknown = connection.answer_to(json!({"jsonrpc": "2.0", "id": 3, "method": "task.create"}));
+    let unknown = connection.answer_to(json!({"jsonrpc": "2.0", "id": 3, "method": "project.fly"}));
     let greeting = connection.answer_to(json!({
         "jsonrpc": "2.0",
         "id": 4,

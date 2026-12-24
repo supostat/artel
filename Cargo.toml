@@ -9,9 +9,11 @@ repository = "https://github.com/supostat/artel"
 
 [workspace.dependencies]
 agent-client-protocol = "5"
+artel-agents = { path = "crates/artel-agents", version = "0.0.1" }
 artel-core = { path = "crates/artel-core", version = "0.0.1" }
 artel-fake-agent = { path = "crates/artel-fake-agent" }
 artel-proto = { path = "crates/artel-proto", version = "0.0.1" }
+artel-worktree = { path = "crates/artel-worktree", version = "0.0.1" }
 clap = { version = "4", features = ["derive"] }
 escargot = "1"
 jiff = { version = "1", features = ["serde"] }

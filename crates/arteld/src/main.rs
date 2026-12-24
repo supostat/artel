@@ -1,21 +1,32 @@
+mod agent_session;
 mod capabilities_of_agents;
 mod command_line;
 mod connection;
+mod copy_preparation;
 mod daemon;
 mod daemon_error;
 mod daemon_lock;
 mod feed_scope;
+mod gate_run;
 mod operator_server;
 mod operator_socket;
 mod project_repository;
+mod session_briefing;
+mod session_command;
+mod session_engagement;
+mod session_request;
 mod shared_config_file;
 mod stop_signals;
+mod task_history;
+mod task_run;
+mod work_report;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use artel_core::settings::DEFAULT_CONFIG_DIRECTORY_IN_HOME;
 use clap::Parser;
+use tokio::sync::mpsc;
 
 use command_line::CommandLine;
 use daemon::Daemon;
@@ -40,8 +51,9 @@ async fn serve_until_stopped(command_line: CommandLine) -> Result<(), DaemonErro
         .config_dir
         .unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
     let stop_signals = StopSignals::listen()?;
-    let daemon = Daemon::start(&config_directory, &home_directory)?;
+    let (reports, received_reports) = mpsc::unbounded_channel();
+    let daemon = Daemon::start(&config_directory, &home_directory, reports)?;
     let socket = OperatorSocket::bind(daemon.operator_socket())?;
-    operator_server::serve(socket, daemon, stop_signals).await;
+    operator_server::serve(socket, daemon, received_reports, stop_signals).await;
     Ok(())
 }

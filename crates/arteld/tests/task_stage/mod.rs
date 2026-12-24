@@ -1,0 +1,266 @@
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use artel_fake_agent::{ScenarioState, workspace_binary};
+use artel_proto::{Event, EventKind};
+
+use crate::daemon_stage::{DaemonStage, LONGEST_WAIT, RunningDaemon, git, write};
+
+pub const PROJECT: &str = "web";
+pub const TASK_TITLE: &str = "Add the cursor";
+pub const SCRIPTED_AGENT: &str = "scripted";
+
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
+
+pub struct TaskStage {
+    daemon: Option<RunningDaemon>,
+    pub stage: DaemonStage,
+}
+
+impl TaskStage {
+    pub fn with_one_agent(arteld: impl Into<PathBuf>, scenario: &str) -> Self {
+        Self::with_agents(
+            arteld,
+            &[(SCRIPTED_AGENT, scenario)],
+            &format!("implement = [{SCRIPTED_AGENT:?}]"),
+        )
+    }
+
+    pub fn with_agents(
+        arteld: impl Into<PathBuf>,
+        agents_and_scenarios: &[(&str, &str)],
+        roles: &str,
+    ) -> Self {
+        let stage = DaemonStage::new(arteld);
+        let mut shared_config = String::new();
+        for (agent, scenario) in agents_and_scenarios {
+            shared_config.push_str(&format!(
+                "[agents.{agent}]\nkind = \"acp\"\ncommand = [{:?}, \"--scenario\", {:?}, \"--state\", {:?}]\nenv = [\"PATH\"]\n",
+                fake_agent(),
+                scenario_file(scenario),
+                state_directory_of(&stage, agent),
+            ));
+        }
+        shared_config.push_str(&format!("[roles]\n{roles}\n"));
+        stage.write_shared_config(&shared_config);
+        stage.repository(REPOSITORY_DIRECTORY);
+        Self {
+            daemon: Some(stage.start_daemon()),
+            stage,
+        }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.stage.root()
+    }
+
+    pub fn repository(&self) -> PathBuf {
+        self.stage.root().join(REPOSITORY_DIRECTORY)
+    }
+
+    pub fn commit_into_repository(&self, file: &str, contents: &str) {
+        let repository = self.repository();
+        write(&repository.join(file), contents);
+        git(&repository, &["add", "--all"]);
+        git(
+            &repository,
+            &["commit", "--quiet", "--message", &format!("Add {file}")],
+        );
+    }
+
+    pub fn write_workflow(&self, name: &str, steps: &str) {
+        self.stage.write_into_data_directory(
+            &format!("workflows/{name}.toml"),
+            &format!("name = {name:?}\n{steps}"),
+        );
+    }
+
+    pub fn write_project_config(&self, contents: &str) {
+        self.stage
+            .write_into_data_directory(&format!("projects/{PROJECT}/config.toml"), contents);
+    }
+
+    pub fn state_of(&self, agent: &str) -> ScenarioState {
+        ScenarioState::open(&state_directory_of(&self.stage, agent)).unwrap()
+    }
+
+    pub fn prompt_of_turn(&self, agent: &str, turn_of_the_agent: u64) -> String {
+        self.state_of(agent).prompt_of(turn_of_the_agent).unwrap()
+    }
+
+    pub fn events(&self) -> Vec<Event> {
+        let journal_directory = self.project_directory().join("journal");
+        let Ok(entries) = fs::read_dir(&journal_directory) else {
+            return Vec::new();
+        };
+        let mut day_files: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+        day_files.sort();
+        day_files
+            .iter()
+            .flat_map(|day_file| {
+                let written = fs::read_to_string(day_file).unwrap();
+                let written_whole = written
+                    .rfind('\n')
+                    .map_or("", |end_of_the_last_whole_line| {
+                        &written[..end_of_the_last_whole_line]
+                    });
+                written_whole
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect::<Vec<Event>>()
+            })
+            .collect()
+    }
+
+    pub fn events_of_the_task(&self) -> Vec<Event> {
+        self.events()
+            .into_iter()
+            .filter(|event| event.occurrence.task.is_some())
+            .collect()
+    }
+
+    pub fn events_when(&self, awaited: &str, is_reached: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+        let waiting_since = Instant::now();
+        loop {
+            let events = self.events_of_the_task();
+            if is_reached(&events) {
+                return events;
+            }
+            assert!(
+                waiting_since.elapsed() < LONGEST_WAIT,
+                "{awaited} did not happen; the journal holds {:#?}",
+                names_of(&events)
+            );
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
+    }
+
+    pub fn events_with(&self, count: usize, kind_name: &str) -> Vec<Event> {
+        self.events_when(&format!("event `{kind_name}` number {count}"), |events| {
+            events
+                .iter()
+                .filter(|event| name_of(event) == kind_name)
+                .count()
+                >= count
+        })
+    }
+
+    pub fn events_with_attention(&self, count: usize, reason: &str) -> Vec<Event> {
+        self.events_when(&format!("attention `{reason}` number {count}"), |events| {
+            attentions_raised(events, reason).len() >= count
+        })
+    }
+
+    pub fn body_text(&self, event: &Event) -> String {
+        let body = event.body.as_ref().expect("the event carries no text");
+        fs::read_to_string(self.project_directory().join("bodies").join(body.as_str())).unwrap()
+    }
+
+    pub fn copy_directory(&self) -> PathBuf {
+        let events = self.events_with(1, "copy_created");
+        let Some(EventKind::CopyCreated { directory, .. }) = events
+            .iter()
+            .map(|event| &event.occurrence.kind)
+            .find(|kind| matches!(kind, EventKind::CopyCreated { .. }))
+        else {
+            panic!("no copy was created");
+        };
+        PathBuf::from(directory)
+    }
+
+    pub fn stop_daemon(&mut self) {
+        self.daemon.take().expect("arteld runs").stop();
+    }
+
+    pub fn start_daemon_again(&mut self) {
+        assert!(self.daemon.is_none(), "arteld runs already");
+        self.daemon = Some(self.stage.start_daemon());
+    }
+
+    fn project_directory(&self) -> PathBuf {
+        self.stage.data_directory().join("projects").join(PROJECT)
+    }
+}
+
+impl Drop for TaskStage {
+    fn drop(&mut self) {
+        let Some(daemon) = self.daemon.take() else {
+            return;
+        };
+        if !thread::panicking() {
+            daemon.stop();
+        }
+    }
+}
+
+pub fn name_of(event: &Event) -> String {
+    serde_json::to_value(&event.occurrence.kind).unwrap()["type"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub fn names_of(events: &[Event]) -> Vec<String> {
+    events.iter().map(name_of).collect()
+}
+
+pub fn events_named<'events>(events: &'events [Event], kind_name: &str) -> Vec<&'events Event> {
+    events
+        .iter()
+        .filter(|event| name_of(event) == kind_name)
+        .collect()
+}
+
+pub fn attentions_raised<'events>(events: &'events [Event], reason: &str) -> Vec<&'events Event> {
+    events
+        .iter()
+        .filter(|event| {
+            let written = serde_json::to_value(&event.occurrence.kind).unwrap();
+            written["type"] == "attention_raised" && written["reason"] == reason
+        })
+        .collect()
+}
+
+pub fn process_is_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+pub fn wait_until(awaited: &str, is_reached: impl Fn() -> bool) {
+    let waiting_since = Instant::now();
+    while !is_reached() {
+        assert!(
+            waiting_since.elapsed() < LONGEST_WAIT,
+            "{awaited} did not happen"
+        );
+        thread::sleep(PAUSE_BETWEEN_LOOKS);
+    }
+}
+
+const REPOSITORY_DIRECTORY: &str = "web-repository";
+
+fn state_directory_of(stage: &DaemonStage, agent: &str) -> PathBuf {
+    stage.root().join("agent-states").join(agent)
+}
+
+fn fake_agent() -> &'static Path {
+    static FAKE_AGENT: OnceLock<PathBuf> = OnceLock::new();
+    FAKE_AGENT.get_or_init(|| workspace_binary("artel-fake-agent", "artel-fake-agent").unwrap())
+}
+
+fn scenario_file(scenario: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../artel-fake-agent/scenarios")
+        .join(format!("{scenario}.toml"))
+}

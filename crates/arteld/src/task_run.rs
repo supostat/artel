@@ -1,0 +1,90 @@
+use std::thread::JoinHandle;
+
+use artel_core::task::{Effect, TaskState};
+use artel_proto::Event;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::agent_session::AgentSession;
+use crate::gate_run::GateRun;
+use crate::session_command::SessionCommand;
+use crate::task_history::TaskHistory;
+
+pub struct TaskRun {
+    pub state: TaskState,
+    pub history: TaskHistory,
+    pub work: Option<Work>,
+    pub session: Option<AgentSession>,
+    pub stalled: Option<String>,
+}
+
+pub enum Work {
+    PreparingCopy,
+    OpeningSession {
+        serial: u64,
+        role: String,
+        commands: UnboundedSender<SessionCommand>,
+        thread_of_the_session: JoinHandle<()>,
+    },
+    SavingCheckpoint {
+        turn: u64,
+        output_tail_lines: u32,
+    },
+    RunningGate(GateRun),
+    FoldingCopy,
+}
+
+impl TaskRun {
+    pub fn folded(task: u64, events: &[Event]) -> Option<Self> {
+        Some(Self {
+            state: TaskState::fold(task, events)?,
+            history: TaskHistory::of(task, events),
+            work: None,
+            session: None,
+            stalled: None,
+        })
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        self.state.apply(event);
+        self.history.apply(event);
+    }
+
+    pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {
+        let work_is_still_awaited = match (&self.work, awaited_effect) {
+            (None | Some(Work::PreparingCopy | Work::FoldingCopy), _) => true,
+            (
+                Some(Work::OpeningSession { role, .. }),
+                Some(Effect::OpenSession { role: awaited }),
+            ) => role == awaited,
+            (Some(Work::OpeningSession { .. }), Some(Effect::StartTurn { .. })) => {
+                self.session.is_none()
+            }
+            (
+                Some(Work::SavingCheckpoint { turn, .. }),
+                Some(Effect::StartTurn { turn: due, .. }),
+            ) => turn == due,
+            (Some(Work::RunningGate(gate)), Some(Effect::RunGate { attempt, .. })) => {
+                gate.attempt() == *attempt
+            }
+            _ => false,
+        };
+        if !work_is_still_awaited {
+            self.work = None;
+        }
+        if self.state.outcome().is_some() {
+            self.session = None;
+        }
+    }
+
+    pub fn runs_gate_attempt(&self, attempt: u64) -> bool {
+        matches!(&self.work, Some(Work::RunningGate(gate)) if gate.attempt() == attempt)
+    }
+
+    pub fn has_a_turn_or_work_in_progress(&self) -> bool {
+        self.work.is_some()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.open_turn.is_some())
+    }
+}

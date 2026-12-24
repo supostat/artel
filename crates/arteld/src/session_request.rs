@@ -1,0 +1,13 @@
+use std::path::PathBuf;
+
+use artel_agents::Casting;
+use artel_core::settings::Roles;
+
+pub struct SessionRequest {
+    pub roles: Roles,
+    pub role: String,
+    pub casting: Casting,
+    pub copy_directory: PathBuf,
+    pub share_targets: Vec<PathBuf>,
+    pub agent_of_the_live_session: Option<String>,
+}

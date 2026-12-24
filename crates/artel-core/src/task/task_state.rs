@@ -345,6 +345,10 @@ impl TaskState {
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
+            | EventKind::CopyCreated { .. }
+            | EventKind::CheckpointSaved { .. }
+            | EventKind::CheckpointRestored { .. }
+            | EventKind::GateStarted { .. }
             | EventKind::AgentStarted { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::AgentRejected { .. }
@@ -471,7 +475,7 @@ impl TaskState {
         let task_is_closed = matches!(self.activity, Activity::Closed { .. });
         let copy_before = self.copy.clone();
         self.copy = match (script, copy_before) {
-            (CopyScript::Setup, CopyState::Unprepared) if !task_is_closed => {
+            (CopyScript::Setup, CopyState::Unprepared) => {
                 if exit_code == Some(0) {
                     CopyState::Ready
                 } else {

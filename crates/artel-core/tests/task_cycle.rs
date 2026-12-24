@@ -119,6 +119,17 @@ fn failed_copy_setup_starts_no_turn() {
 }
 
 #[test]
+fn copy_prepared_after_the_task_was_abandoned_is_still_folded() {
+    let mut task = TaskInJournal::created_from(PLAN_THEN_IMPLEMENT);
+    task.handle(TaskCommand::Abandon);
+    assert_eq!(task.effects(), []);
+
+    task.prepare_the_copy();
+
+    assert_eq!(task.effects(), [Effect::FoldCopy]);
+}
+
+#[test]
 fn prepared_copy_asks_for_a_session_of_the_role_of_the_step() {
     let mut task = TaskInJournal::created_from(PLAN_THEN_IMPLEMENT);
 

@@ -40,10 +40,21 @@ pub enum EventKind {
         #[serde(rename = "human_wait")]
         human_wait_milliseconds: u64,
     },
+    CopyCreated {
+        directory: String,
+        branch: String,
+        base: String,
+    },
     CopyScriptFinished {
         script: CopyScript,
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+    },
+    CheckpointSaved {
+        reference: String,
+    },
+    CheckpointRestored {
+        reference: String,
     },
     AgentStarted {
         pid: u32,
@@ -82,6 +93,12 @@ pub enum EventKind {
     TurnInterrupted,
     ReadySignalled {
         source: SignalSource,
+    },
+    GateStarted {
+        command: String,
+        pid: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        started_at: Option<Timestamp>,
     },
     GateCommandFinished {
         command: String,

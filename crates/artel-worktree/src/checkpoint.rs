@@ -5,7 +5,7 @@ pub enum Checkpoint {
 }
 
 impl Checkpoint {
-    pub(crate) fn reference(self, task: u64) -> String {
+    pub fn reference(self, task: u64) -> String {
         match self {
             Self::BeforeTurn { turn } => format!("refs/checkpoints/{task}/{turn}"),
             Self::BeforeRestore { event } => {

@@ -2,15 +2,18 @@
 name = "arteld"
 version = "0.0.1"
 edition.workspace = true
-description = "Daemon of Artel: operator channel, project registry and journals"
+description = "Daemon of Artel: operator channel, project registry, journals and task runs"
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+artel-agents.workspace = true
 artel-core.workspace = true
 artel-proto.workspace = true
+artel-worktree.workspace = true
 clap.workspace = true
 jiff.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -19,6 +22,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-th
 toml_edit.workspace = true
 
 [dev-dependencies]
+artel-fake-agent.workspace = true
 artel-proto = { workspace = true, features = ["client"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["time"] }

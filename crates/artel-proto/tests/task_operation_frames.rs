@@ -1,0 +1,393 @@
+use artel_proto::{
+    AttentionAnswer, AttentionOption, AttentionReason, ChosenAnswer, GateState, ListedAttention,
+    ListedTask, Operation, Request, Restoration, RestorePoint, ReviewRemark, ShownCopy, ShownGate,
+    ShownStep, ShownTask, StepMode, StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome,
+    TaskRestore,
+};
+use serde_json::{Value, json};
+
+const INVALID_PARAMS: i64 = -32602;
+
+fn task_one_of_demo() -> TaskAddress {
+    TaskAddress {
+        project: "demo".to_owned(),
+        task: 1,
+    }
+}
+
+fn request_line(method: &str, params: &Value) -> String {
+    json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}).to_string()
+}
+
+#[test]
+fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
+    let address = json!({"project": "demo", "task": 1});
+    let operations_and_frames = [
+        (
+            Operation::TaskCreate(TaskCreate {
+                project: "demo".to_owned(),
+                workflow: "feature".to_owned(),
+                title: "Add the cursor".to_owned(),
+            }),
+            "task.create",
+            json!({"project": "demo", "workflow": "feature", "title": "Add the cursor"}),
+        ),
+        (
+            Operation::TaskList(TaskList {
+                only_project: Some("demo".to_owned()),
+            }),
+            "task.list",
+            json!({"only_project": "demo"}),
+        ),
+        (
+            Operation::TaskShow(task_one_of_demo()),
+            "task.show",
+            address.clone(),
+        ),
+        (
+            Operation::TaskStop(task_one_of_demo()),
+            "task.stop",
+            address.clone(),
+        ),
+        (
+            Operation::TaskAbandon(task_one_of_demo()),
+            "task.abandon",
+            address.clone(),
+        ),
+        (
+            Operation::TaskSignalReady(task_one_of_demo()),
+            "task.signal_ready",
+            address.clone(),
+        ),
+        (
+            Operation::TaskRestore(TaskRestore {
+                project: "demo".to_owned(),
+                task: 1,
+                to: RestorePoint::BeforeTurn(2),
+            }),
+            "task.restore",
+            json!({"project": "demo", "task": 1, "to": {"before_turn": 2}}),
+        ),
+        (
+            Operation::TaskRestore(TaskRestore {
+                project: "demo".to_owned(),
+                task: 1,
+                to: RestorePoint::BeforeRestore(41),
+            }),
+            "task.restore",
+            json!({"project": "demo", "task": 1, "to": {"before_restore": 41}}),
+        ),
+        (
+            Operation::AttentionAnswer(AttentionAnswer {
+                project: "demo".to_owned(),
+                task: 1,
+                attention: 17,
+                answer: ChosenAnswer::Option("approve".to_owned()),
+            }),
+            "attention.answer",
+            json!({"project": "demo", "task": 1, "attention": 17, "answer": {"option": "approve"}}),
+        ),
+        (
+            Operation::AttentionAnswer(AttentionAnswer {
+                project: "demo".to_owned(),
+                task: 1,
+                attention: 17,
+                answer: ChosenAnswer::Text("Use the cursor".to_owned()),
+            }),
+            "attention.answer",
+            json!({
+                "project": "demo",
+                "task": 1,
+                "attention": 17,
+                "answer": {"text": "Use the cursor"},
+            }),
+        ),
+        (
+            Operation::ReviewRemark(ReviewRemark {
+                project: "demo".to_owned(),
+                task: 1,
+                text: "Name the cursor".to_owned(),
+                file: Some("src/feed.rs".to_owned()),
+                line: Some(12),
+            }),
+            "review.remark",
+            json!({
+                "project": "demo",
+                "task": 1,
+                "text": "Name the cursor",
+                "file": "src/feed.rs",
+                "line": 12,
+            }),
+        ),
+        (
+            Operation::ReviewRemark(ReviewRemark {
+                project: "demo".to_owned(),
+                task: 1,
+                text: "Too long".to_owned(),
+                file: None,
+                line: None,
+            }),
+            "review.remark",
+            json!({"project": "demo", "task": 1, "text": "Too long"}),
+        ),
+        (
+            Operation::ReviewApprove(task_one_of_demo()),
+            "review.approve",
+            address.clone(),
+        ),
+        (
+            Operation::ReviewReject(task_one_of_demo()),
+            "review.reject",
+            address,
+        ),
+    ];
+
+    for (operation, method, params) in operations_and_frames {
+        let request = Request { id: 7, operation };
+        let line = request.to_line().unwrap();
+
+        assert!(!line.contains('\n'), "a frame takes exactly one line");
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
+        );
+        assert_eq!(Request::from_line(&line).unwrap(), request);
+    }
+}
+
+#[test]
+fn the_attention_queue_is_asked_for_without_params() {
+    let request = Request {
+        id: 7,
+        operation: Operation::AttentionList,
+    };
+    let line = request.to_line().unwrap();
+
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"jsonrpc": "2.0", "id": 7, "method": "attention.list"})
+    );
+    assert_eq!(Request::from_line(&line).unwrap(), request);
+}
+
+#[test]
+fn a_task_list_without_params_covers_every_project() {
+    let request = Request::from_line(r#"{"jsonrpc":"2.0","id":1,"method":"task.list"}"#).unwrap();
+
+    assert_eq!(request.operation, Operation::TaskList(TaskList::default()));
+}
+
+#[test]
+fn params_with_an_unknown_field_or_two_restore_points_are_refused() {
+    let refused_lines = [
+        request_line(
+            "task.show",
+            &json!({"project": "demo", "task": 1, "verbose": true}),
+        ),
+        request_line(
+            "task.restore",
+            &json!({"project": "demo", "task": 1, "to": {"before_turn": 2, "before_restore": 41}}),
+        ),
+        request_line(
+            "attention.answer",
+            &json!({"project": "demo", "task": 1, "attention": 17, "answer": {}}),
+        ),
+    ];
+
+    for line in refused_lines {
+        let refusal = Request::from_line(&line).unwrap_err();
+
+        assert_eq!(refusal.id, Some(7), "line: {line}");
+        assert_eq!(
+            refusal.outcome.unwrap_err().code,
+            INVALID_PARAMS,
+            "line: {line}"
+        );
+    }
+}
+
+#[test]
+fn a_task_address_is_written_as_the_project_a_slash_and_the_number() {
+    let address: TaskAddress = "demo/12".parse().unwrap();
+
+    assert_eq!(
+        address,
+        TaskAddress {
+            project: "demo".to_owned(),
+            task: 12
+        }
+    );
+    assert_eq!(address.to_string(), "demo/12");
+    for not_an_address in ["demo", "demo/", "/12", "demo/twelve", "demo/-1"] {
+        assert_eq!(
+            not_an_address.parse::<TaskAddress>().unwrap_err(),
+            format!("`{not_an_address}` is not a task address: expected <project>/<number>")
+        );
+    }
+}
+
+#[test]
+fn a_listed_task_names_its_step_or_its_outcome() {
+    let running = ListedTask {
+        project: "demo".to_owned(),
+        task: 1,
+        title: "Add the cursor".to_owned(),
+        step: Some("plan".to_owned()),
+        outcome: None,
+    };
+    let closed = ListedTask {
+        step: None,
+        outcome: Some(TaskOutcome::Abandoned),
+        ..running.clone()
+    };
+
+    assert_eq!(
+        serde_json::to_value(&running).unwrap(),
+        json!({"project": "demo", "task": 1, "title": "Add the cursor", "step": "plan"})
+    );
+    assert_eq!(
+        serde_json::to_value(&closed).unwrap(),
+        json!({"project": "demo", "task": 1, "title": "Add the cursor", "outcome": "abandoned"})
+    );
+}
+
+#[test]
+fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
+    let shown = ShownTask {
+        project: "demo".to_owned(),
+        task: 1,
+        title: "Add the cursor".to_owned(),
+        workflow: "feature".to_owned(),
+        outcome: None,
+        last_turn: 3,
+        copy: Some(ShownCopy {
+            directory: "/copies/demo-1".to_owned(),
+            branch: "task/1-add-the-cursor".to_owned(),
+            base: "0a1b2c".to_owned(),
+        }),
+        steps: vec![
+            ShownStep {
+                id: "plan".to_owned(),
+                mode: StepMode::Dialog,
+                role: "implement".to_owned(),
+                progress: StepProgress::Passed,
+                gate: None,
+            },
+            ShownStep {
+                id: "implement".to_owned(),
+                mode: StepMode::Auto,
+                role: "implement".to_owned(),
+                progress: StepProgress::Current,
+                gate: Some(ShownGate {
+                    commands: vec!["make check".to_owned()],
+                    state: GateState::Failed,
+                    attempt: Some(2),
+                }),
+            },
+            ShownStep {
+                id: "review".to_owned(),
+                mode: StepMode::Dialog,
+                role: "review".to_owned(),
+                progress: StepProgress::Waiting,
+                gate: Some(ShownGate {
+                    commands: vec!["make lint".to_owned()],
+                    state: GateState::NotRun,
+                    attempt: None,
+                }),
+            },
+        ],
+        stalled: None,
+    };
+
+    let json = serde_json::to_value(&shown).unwrap();
+
+    assert_eq!(
+        json,
+        json!({
+            "project": "demo",
+            "task": 1,
+            "title": "Add the cursor",
+            "workflow": "feature",
+            "last_turn": 3,
+            "copy": {
+                "directory": "/copies/demo-1",
+                "branch": "task/1-add-the-cursor",
+                "base": "0a1b2c",
+            },
+            "steps": [
+                {"id": "plan", "mode": "dialog", "role": "implement", "progress": "passed"},
+                {
+                    "id": "implement",
+                    "mode": "auto",
+                    "role": "implement",
+                    "progress": "current",
+                    "gate": {"commands": ["make check"], "state": "failed", "attempt": 2},
+                },
+                {
+                    "id": "review",
+                    "mode": "dialog",
+                    "role": "review",
+                    "progress": "waiting",
+                    "gate": {"commands": ["make lint"], "state": "not_run"},
+                },
+            ],
+        })
+    );
+    assert_eq!(serde_json::from_value::<ShownTask>(json).unwrap(), shown);
+}
+
+#[test]
+fn a_listed_attention_item_carries_its_question_options_and_output() {
+    let item = ListedAttention {
+        project: "demo".to_owned(),
+        task: 1,
+        number: 17,
+        step: None,
+        reason: AttentionReason::CopySetupFailed,
+        question: "`setup` of the working copy failed with exit code 4.".to_owned(),
+        options: vec![AttentionOption {
+            id: "retry".to_owned(),
+            label: "Prepare the working copy again".to_owned(),
+        }],
+        recommended: None,
+        rationale: None,
+        output: Some("$ npm ci\nno network\n".to_owned()),
+    };
+
+    let json = serde_json::to_value(&item).unwrap();
+
+    assert_eq!(
+        json,
+        json!({
+            "project": "demo",
+            "task": 1,
+            "number": 17,
+            "reason": "copy_setup_failed",
+            "question": "`setup` of the working copy failed with exit code 4.",
+            "options": [{"id": "retry", "label": "Prepare the working copy again"}],
+            "output": "$ npm ci\nno network\n",
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<ListedAttention>(json).unwrap(),
+        item
+    );
+}
+
+#[test]
+fn a_restoration_names_both_restore_points_and_the_saving_event() {
+    let restoration = Restoration {
+        restored: "refs/checkpoints/1/2".to_owned(),
+        saved_before_the_restore: "refs/checkpoints/1/before-restore-41".to_owned(),
+        saving_event: 41,
+    };
+
+    assert_eq!(
+        serde_json::to_value(&restoration).unwrap(),
+        json!({
+            "restored": "refs/checkpoints/1/2",
+            "saved_before_the_restore": "refs/checkpoints/1/before-restore-41",
+            "saving_event": 41,
+        })
+    );
+}

@@ -77,6 +77,22 @@ impl ProjectCopies {
         Ok(copy)
     }
 
+    pub fn setup(&self) -> &[String] {
+        self.settings.setup()
+    }
+
+    pub fn teardown(&self) -> &[String] {
+        self.settings.teardown()
+    }
+
+    pub fn share_targets(&self) -> Vec<PathBuf> {
+        self.settings
+            .share()
+            .iter()
+            .map(|path| self.repository.join(path))
+            .collect()
+    }
+
     pub fn list(&self) -> Result<Vec<TaskCopy>, CopyError> {
         let root = resolved(&self.root)?;
         let worktrees = self.git().output_of(&["worktree", "list", "--porcelain"])?;

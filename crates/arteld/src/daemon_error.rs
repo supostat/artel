@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use artel_core::data_directory::DataDirectoryError;
 use artel_core::journal::JournalError;
 use artel_core::settings::SettingsError;
-use artel_proto::ResponseError;
+use artel_core::task::TaskCommandRefusal;
+use artel_proto::{ResponseError, TaskAddress};
+use artel_worktree::{CopyError, CopySettingsError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -55,6 +57,30 @@ pub enum DaemonError {
     },
     #[error("the journal of project `{project}` is not open")]
     JournalNotOpen { project: String },
+    #[error("project `{project}` is not registered")]
+    UnknownProject { project: String },
+    #[error("there is no task {task}")]
+    NoSuchTask { task: TaskAddress },
+    #[error("the title of a task is empty")]
+    EmptyTitle,
+    #[error(transparent)]
+    TaskCommand(#[from] TaskCommandRefusal),
+    #[error("config of the project: {0}")]
+    CopySettings(#[from] CopySettingsError),
+    #[error(transparent)]
+    Copy(#[from] CopyError),
+    #[error("task {task} has no working copy")]
+    NoWorkingCopy { task: TaskAddress },
+    #[error("task {task} runs a turn, a gate or a script of its copy now: stop it or wait")]
+    TaskIsBusy { task: TaskAddress },
+    #[error("a remark names line {line} without the file the line is in")]
+    RemarkLineWithoutFile { line: u32 },
+    #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
+    CheckpointNotSaved {
+        task: TaskAddress,
+        turn: u64,
+        failure: String,
+    },
     #[error("an event cannot be written as a frame of the operator channel: {source}")]
     UnwritableFrame {
         #[source]
@@ -78,6 +104,15 @@ impl DaemonError {
                 | Self::SharedConfigSyntax { .. }
                 | Self::ProjectsAreNotATable { .. }
                 | Self::DataDirectoryMoved { .. }
+                | Self::UnknownProject { .. }
+                | Self::NoSuchTask { .. }
+                | Self::EmptyTitle
+                | Self::TaskCommand(_)
+                | Self::CopySettings(_)
+                | Self::Copy(CopyError::CheckpointNotFound { .. })
+                | Self::NoWorkingCopy { .. }
+                | Self::TaskIsBusy { .. }
+                | Self::RemarkLineWithoutFile { .. }
         )
     }
 }

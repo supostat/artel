@@ -1,3 +1,6 @@
+mod task_execution;
+mod task_operations;
+
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -6,10 +9,11 @@ use std::path::{Path, PathBuf};
 use artel_core::data_directory::{ConfigRevision, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{AgentDescription, SharedSettings};
+use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
     AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
     ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, Request, Response,
-    ResponseError, Subscription,
+    ResponseError, Subscription, TaskAddress,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -24,6 +28,8 @@ use crate::feed_scope::FeedScope;
 use crate::operator_socket::OperatorSocket;
 use crate::project_repository::ProjectRepository;
 use crate::shared_config_file::SharedConfigFile;
+use crate::task_run::TaskRun;
+use crate::work_report::WorkReport;
 
 const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
 
@@ -38,6 +44,9 @@ pub struct Daemon {
     journals: BTreeMap<String, Journal>,
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
+    tasks: BTreeMap<TaskAddress, TaskRun>,
+    reports: UnboundedSender<WorkReport>,
+    last_session_serial: u64,
     _lock: DaemonLock,
 }
 
@@ -57,7 +66,11 @@ impl Answer {
 }
 
 impl Daemon {
-    pub fn start(config_directory: &Path, home_directory: &Path) -> Result<Self, DaemonError> {
+    pub fn start(
+        config_directory: &Path,
+        home_directory: &Path,
+        reports: UnboundedSender<WorkReport>,
+    ) -> Result<Self, DaemonError> {
         let settings = SharedSettings::load(config_directory, home_directory)?;
         OperatorSocket::refuse_a_path_that_does_not_fit(
             &DataDirectory::at(settings.data_directory()).operator_socket(),
@@ -75,11 +88,15 @@ impl Daemon {
             journals: BTreeMap::new(),
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            reports,
+            last_session_serial: 0,
             settings,
             _lock: lock,
         };
         daemon.open_the_journals_of_new_projects()?;
         daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
+        daemon.drive_every_task();
         Ok(daemon)
     }
 
@@ -139,8 +156,8 @@ impl Daemon {
                     operation.method()
                 )));
             }
-            if let Some(settings_changed) = self.read_the_settings_as_they_are_now()? {
-                self.record_in_every_journal(&settings_changed)?;
+            if self.take_in_the_changes_of_the_settings()? {
+                self.drive_every_task();
             }
         }
         match operation {
@@ -150,6 +167,24 @@ impl Daemon {
             Operation::AgentList => Answer::of(self.listed_agents()),
             Operation::EventsSubscribe(events_subscribe) => {
                 self.subscribe(connection, events_subscribe)
+            }
+            Operation::TaskCreate(task_create) => self.create_task(task_create),
+            Operation::TaskList(task_list) => self.list_tasks(&task_list),
+            Operation::TaskShow(task) => self.show_task(&task),
+            Operation::TaskStop(task) => self.command_of_the_human(&task, TaskCommand::Stop),
+            Operation::TaskAbandon(task) => self.command_of_the_human(&task, TaskCommand::Abandon),
+            Operation::TaskSignalReady(task) => {
+                self.command_of_the_human(&task, TaskCommand::SignalReady(ReadySignal::FromHuman))
+            }
+            Operation::TaskRestore(task_restore) => self.restore_task(&task_restore),
+            Operation::AttentionList => self.list_attention(),
+            Operation::AttentionAnswer(attention_answer) => self.answer_attention(attention_answer),
+            Operation::ReviewRemark(review_remark) => self.add_remark(review_remark),
+            Operation::ReviewApprove(task) => {
+                self.command_of_the_human(&task, TaskCommand::ApproveStep)
+            }
+            Operation::ReviewReject(task) => {
+                self.command_of_the_human(&task, TaskCommand::RejectStep)
             }
         }
     }
@@ -192,7 +227,7 @@ impl Daemon {
         self.shared_config_file
             .register_project(&name, repository.root_as_text())?;
         let settings_changed = self.read_the_settings_as_they_are_now()?;
-        self.record(
+        self.record_kind(
             &name,
             EventKind::ProjectRegistered {
                 path: repository.root_as_text().to_owned(),
@@ -201,6 +236,7 @@ impl Daemon {
         if let Some(settings_changed) = settings_changed {
             self.record_in_every_journal(&settings_changed)?;
         }
+        self.drive_every_task();
         Answer::of(ListedProject {
             name,
             path: repository.root().to_owned(),
@@ -326,6 +362,8 @@ impl Daemon {
             let settings = &self.settings;
             self.journals
                 .retain(|project, _| settings.project(project).is_some());
+            self.tasks
+                .retain(|task, _| settings.project(&task.project).is_some());
         }
         let anything_changed = shared_config_changed || config_revision != self.config_revision;
         self.config_revision = config_revision;
@@ -336,6 +374,14 @@ impl Daemon {
                 .clone()
                 .filter(|_| shared_config_changed),
         }))
+    }
+
+    fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
+        let Some(settings_changed) = self.read_the_settings_as_they_are_now()? else {
+            return Ok(false);
+        };
+        self.record_in_every_journal(&settings_changed)?;
+        Ok(true)
     }
 
     fn open_the_journals_of_new_projects(&mut self) -> Result<(), DaemonError> {
@@ -355,6 +401,16 @@ impl Daemon {
         for (project, journal, events_written_earlier) in opened_journals {
             for event in &events_written_earlier {
                 self.capabilities_of_agents.learn_from(event);
+                if let (EventKind::TaskCreated { .. }, Some(task)) =
+                    (&event.occurrence.kind, event.occurrence.task)
+                    && let Some(run) = TaskRun::folded(task, &events_written_earlier)
+                {
+                    let address = TaskAddress {
+                        project: project.clone(),
+                        task,
+                    };
+                    self.tasks.insert(address, run);
+                }
             }
             self.journals.insert(project, journal);
         }
@@ -364,23 +420,40 @@ impl Daemon {
     fn record_in_every_journal(&mut self, kind: &EventKind) -> Result<(), DaemonError> {
         let projects: Vec<String> = self.journals.keys().cloned().collect();
         for project in projects {
-            self.record(&project, kind.clone())?;
+            self.record_kind(&project, kind.clone())?;
         }
         Ok(())
     }
 
-    fn record(&mut self, project: &str, kind: EventKind) -> Result<(), DaemonError> {
+    fn record_kind(&mut self, project: &str, kind: EventKind) -> Result<Event, DaemonError> {
+        self.record(project, Occurrence::new(Timestamp::now(), kind), None)
+    }
+
+    fn record(
+        &mut self,
+        project: &str,
+        occurrence: Occurrence,
+        body: Option<&[u8]>,
+    ) -> Result<Event, DaemonError> {
         let occurrence = Occurrence {
             config_revision: Some(self.config_revision.commit().to_owned()),
-            ..Occurrence::new(Timestamp::now(), kind)
+            ..occurrence
         };
         let Some(journal) = self.journals.get_mut(project) else {
             return Err(DaemonError::JournalNotOpen {
                 project: project.to_owned(),
             });
         };
-        let event = journal.append(occurrence)?;
+        let event = match body {
+            Some(body) => journal.append_with_body(occurrence, body)?,
+            None => journal.append(occurrence)?,
+        };
         self.capabilities_of_agents.learn_from(&event);
+        for (task, run) in &mut self.tasks {
+            if task.project == event.project {
+                run.apply(&event);
+            }
+        }
         let event_line = DaemonFrame::Event(Box::new(event.clone()))
             .to_line()
             .map_err(|source| DaemonError::UnwritableFrame { source })?;
@@ -389,13 +462,15 @@ impl Daemon {
                 connection.send_line(event_line.clone());
             }
         }
-        Ok(())
+        Ok(event)
     }
 
-    fn journal(&self, project: &str) -> Result<&Journal, ResponseError> {
+    fn journal(&self, project: &str) -> Result<&Journal, DaemonError> {
         self.journals
             .get(project)
-            .ok_or_else(|| ResponseError::refused(format!("project `{project}` is not registered")))
+            .ok_or_else(|| DaemonError::UnknownProject {
+                project: project.to_owned(),
+            })
     }
 
     fn connection(&self, connection: u64) -> Result<&Connection, ResponseError> {

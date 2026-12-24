@@ -4,10 +4,10 @@ use std::process::Stdio;
 use artel_core::settings::AcpAgent;
 use jiff::Timestamp;
 use rustix::process::Pid;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 
 use super::process_group::ProcessGroup;
+use super::process_start_time::start_time_of_process;
 use super::{AgentProcessError, PushGuard};
 
 const OWN_PROCESS_GROUP: i32 = 0;
@@ -63,7 +63,7 @@ impl AgentProcess {
             ))));
         };
         let group = ProcessGroup::led_by(leader, child, stderr);
-        match start_time_of(pid) {
+        match start_time_of_process(pid) {
             Some(started_at) => Ok(Self {
                 pid,
                 started_at,
@@ -77,16 +77,4 @@ impl AgentProcess {
             }),
         }
     }
-}
-
-fn start_time_of(pid: u32) -> Option<Timestamp> {
-    let pid = sysinfo::Pid::from_u32(pid);
-    let mut system = System::new();
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        false,
-        ProcessRefreshKind::nothing(),
-    );
-    let seconds_since_the_epoch = i64::try_from(system.process(pid)?.start_time()).ok()?;
-    Timestamp::from_second(seconds_since_the_epoch).ok()
 }
