@@ -108,6 +108,7 @@ pub enum EventKind {
     TurnEnded {
         stop_reason: String,
     },
+    TurnTimedOut,
     TurnInterrupted,
     ReadySignalled {
         source: SignalSource,

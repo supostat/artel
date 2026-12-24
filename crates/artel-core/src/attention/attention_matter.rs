@@ -25,6 +25,11 @@ pub enum AttentionMatter {
         rejections: Option<BodyReference>,
     },
     NoReadySignal,
+    TurnTimedOut,
+    TurnsKeepFailing {
+        failed_turns_in_a_row: u64,
+        last_failure: Option<BodyReference>,
+    },
 }
 
 impl AttentionMatter {
@@ -39,6 +44,8 @@ impl AttentionMatter {
             Self::CopySetupFailed { .. } => AttentionReason::CopySetupFailed,
             Self::NoAgentEngaged { .. } => AttentionReason::NoAgentEngaged,
             Self::NoReadySignal => AttentionReason::NoReadySignal,
+            Self::TurnTimedOut => AttentionReason::TurnTimedOut,
+            Self::TurnsKeepFailing { .. } => AttentionReason::TurnsKeepFailing,
         }
     }
 
@@ -52,7 +59,9 @@ impl AttentionMatter {
             | Self::Blocked { .. }
             | Self::CopySetupFailed { .. }
             | Self::NoAgentEngaged { .. }
-            | Self::NoReadySignal => None,
+            | Self::NoReadySignal
+            | Self::TurnTimedOut
+            | Self::TurnsKeepFailing { .. } => None,
         }
     }
 }

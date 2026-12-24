@@ -30,6 +30,9 @@ pub enum TaskCommand {
         stop_reason: String,
         usage: Option<Value>,
     },
+    RecordTurnTimedOut {
+        turn: u64,
+    },
     RecordTurnInterrupted {
         turn: u64,
     },

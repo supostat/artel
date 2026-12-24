@@ -22,6 +22,7 @@ mod step_visit;
 mod task_command;
 mod task_command_refusal;
 mod task_state;
+mod turn_course;
 mod turn_prompt;
 mod turn_signal;
 

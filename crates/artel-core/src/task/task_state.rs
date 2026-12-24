@@ -17,6 +17,7 @@ use super::session::Session;
 use super::standstill::Standstill;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
+use super::turn_course::TurnCourse;
 use super::turn_signal::TurnSignal;
 use super::{
     Effect, FailedGateCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
@@ -29,6 +30,7 @@ use crate::attention::{
 use crate::workflow::{Step, WorkflowTemplate};
 
 const SEQUENCE_NUMBER_BEFORE_THE_JOURNAL_ASSIGNS_ONE: u64 = 0;
+const FAILED_TURNS_BEFORE_THE_HUMAN_IS_ASKED: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskState {
@@ -286,7 +288,8 @@ impl TaskState {
             EventKind::ToolsConnected => self.connect_tools(),
             EventKind::TurnStarted => self.start_turn(occurrence),
             EventKind::TurnEnded { .. } => self.end_turn(occurrence),
-            EventKind::TurnInterrupted => self.interrupt_turn(occurrence),
+            EventKind::TurnTimedOut => self.let_the_turn_time_out(occurrence),
+            EventKind::TurnInterrupted => self.interrupt_turn(body, occurrence),
             EventKind::TurnStopped => self.request_the_stop_of_turn(occurrence),
             EventKind::ReadySignalled { source } => self.accept_ready_signal(*source, occurrence),
             EventKind::ToolAsk {
@@ -386,18 +389,8 @@ impl TaskState {
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
         self.session = None;
-        if let Some(StepPhase::TurnRunning {
-            turn,
-            signal,
-            stop_requested,
-            ..
-        }) = self.phase().cloned()
-        {
-            self.move_to(StepPhase::TurnOrphaned {
-                turn,
-                signal,
-                stop_requested,
-            });
+        if let Some(StepPhase::TurnRunning { turn, course, .. }) = self.phase().cloned() {
+            self.move_to(StepPhase::TurnOrphaned { turn, course });
         }
     }
 
@@ -427,6 +420,7 @@ impl TaskState {
             attempt: 1,
             attempts_allowed: u64::from(entered_step.max_attempts),
             reminded: false,
+            failed_turns_in_a_row: 0,
             notes: vec![note],
             phase: StepPhase::QUIET,
             failed_engagement: None,
@@ -577,7 +571,11 @@ impl TaskState {
 
     fn start_turn(&mut self, occurrence: &Occurrence) {
         let next_turn = self.last_turn + 1;
-        if !self.turn_is_due() || occurrence.turn != Some(next_turn) {
+        let step_stands = matches!(self.phase(), Some(StepPhase::Standing { .. }));
+        if !step_stands
+            || !self.is_written_on_the_current_step(occurrence)
+            || occurrence.turn != Some(next_turn)
+        {
             return;
         }
         self.last_turn = next_turn;
@@ -588,8 +586,7 @@ impl TaskState {
             visit.phase = StepPhase::TurnRunning {
                 turn: next_turn,
                 started_at: occurrence.time,
-                signal: None,
-                stop_requested: false,
+                course: TurnCourse::default(),
             };
         }
     }
@@ -598,8 +595,7 @@ impl TaskState {
         let Some(StepPhase::TurnRunning {
             turn,
             started_at,
-            signal,
-            stop_requested,
+            course,
         }) = self.phase().cloned()
         else {
             return;
@@ -609,30 +605,32 @@ impl TaskState {
         }
         self.agent_milliseconds += milliseconds_between(started_at, occurrence.time);
         self.permission_requests.clear();
-        let phase = match (stop_requested, signal) {
-            (true, _) => StepPhase::QUIET,
-            (false, Some(TurnSignal::Ready)) => self.phase_after_ready_signal(),
-            (false, Some(TurnSignal::Blocked { reason })) => StepPhase::Standing {
-                cause: Standstill::Blocked { reason },
-            },
-            (false, None) => self.standstill_without_ready_signal(),
+        self.forget_the_failed_turns();
+        let phase = match course {
+            TurnCourse {
+                stop_requested: true,
+                ..
+            } => StepPhase::QUIET,
+            TurnCourse {
+                signal: Some(signal),
+                ..
+            } => self.phase_after_signal(signal),
+            TurnCourse {
+                timed_out: true, ..
+            } => self.standstill_after_interruption(Standstill::TurnTimedOut),
+            _ => self.standstill_without_ready_signal(),
         };
         self.move_to(phase);
     }
 
-    fn interrupt_turn(&mut self, occurrence: &Occurrence) {
-        let (turn, signal, stop_requested, running_since) = match self.phase().cloned() {
+    fn interrupt_turn(&mut self, failure: Option<&BodyReference>, occurrence: &Occurrence) {
+        let (turn, course, running_since) = match self.phase().cloned() {
             Some(StepPhase::TurnRunning {
                 turn,
                 started_at,
-                signal,
-                stop_requested,
-            }) => (turn, signal, stop_requested, Some(started_at)),
-            Some(StepPhase::TurnOrphaned {
-                turn,
-                signal,
-                stop_requested,
-            }) => (turn, signal, stop_requested, None),
+                course,
+            }) => (turn, course, Some(started_at)),
+            Some(StepPhase::TurnOrphaned { turn, course }) => (turn, course, None),
             _ => return,
         };
         if occurrence.turn != Some(turn) {
@@ -643,69 +641,98 @@ impl TaskState {
         }
         self.session = None;
         self.permission_requests.clear();
-        let phase = match (stop_requested, signal) {
-            (true, _) => StepPhase::QUIET,
-            (false, Some(TurnSignal::Ready)) => self.phase_after_ready_signal(),
-            (false, Some(TurnSignal::Blocked { reason })) => StepPhase::Standing {
-                cause: Standstill::Blocked { reason },
-            },
-            (false, None) => self.standstill_after_interruption(),
+        let failed_by_itself =
+            running_since.is_some() && !course.stop_requested && !course.timed_out;
+        if failed_by_itself {
+            self.count_the_failed_turn();
+        }
+        let phase = match course {
+            TurnCourse {
+                stop_requested: true,
+                ..
+            } => self.standstill_after_interruption(Standstill::StoppedByTheHuman),
+            TurnCourse {
+                signal: Some(signal),
+                ..
+            } => self.phase_after_signal(signal),
+            TurnCourse {
+                timed_out: true, ..
+            } => self.standstill_after_interruption(Standstill::TurnTimedOut),
+            _ if failed_by_itself && self.failed_turns_wait_for_the_human() => self
+                .standstill_after_interruption(Standstill::TurnsKeepFailing {
+                    last_failure: failure.cloned(),
+                }),
+            _ => self.standstill_after_interruption(Standstill::Quiet),
         };
         self.move_to(phase);
     }
 
+    fn count_the_failed_turn(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.failed_turns_in_a_row += 1;
+        }
+    }
+
+    fn forget_the_failed_turns(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.failed_turns_in_a_row = 0;
+        }
+    }
+
+    fn failed_turns_wait_for_the_human(&self) -> bool {
+        self.visit().is_some_and(|visit| {
+            visit.mode == StepMode::Auto
+                && visit.failed_turns_in_a_row >= FAILED_TURNS_BEFORE_THE_HUMAN_IS_ASKED
+        })
+    }
+
+    fn let_the_turn_time_out(&mut self, occurrence: &Occurrence) {
+        if let Some(course) = self.course_of_the_running_turn(occurrence.turn) {
+            course.timed_out = true;
+        }
+    }
+
     fn request_the_stop_of_turn(&mut self, occurrence: &Occurrence) {
-        if let Activity::OnStep(StepVisit {
-            phase:
-                StepPhase::TurnRunning {
-                    turn,
-                    stop_requested,
-                    ..
-                },
-            ..
-        }) = &mut self.activity
-            && occurrence.turn == Some(*turn)
-        {
-            *stop_requested = true;
+        if let Some(course) = self.course_of_the_running_turn(occurrence.turn) {
+            course.stop_requested = true;
         }
     }
 
     fn accept_ready_signal(&mut self, source: SignalSource, occurrence: &Occurrence) {
-        match (self.phase().cloned(), source) {
-            (
-                Some(StepPhase::TurnRunning {
-                    turn,
-                    started_at,
-                    stop_requested,
-                    ..
-                }),
-                _,
-            ) if source == SignalSource::Human || occurrence.turn == Some(turn) => {
-                self.move_to(StepPhase::TurnRunning {
-                    turn,
-                    started_at,
-                    signal: Some(TurnSignal::Ready),
-                    stop_requested,
-                });
-            }
+        let signalled_turn = match (self.phase(), source) {
             (Some(StepPhase::Standing { .. }), SignalSource::Human) => {
                 let phase = self.phase_after_ready_signal();
                 self.move_to(phase);
+                return;
             }
-            _ => {}
+            (Some(StepPhase::TurnRunning { turn, .. }), SignalSource::Human) => Some(*turn),
+            _ => occurrence.turn,
+        };
+        if let Some(course) = self.course_of_the_running_turn(signalled_turn) {
+            course.signal = Some(TurnSignal::Ready);
         }
     }
 
     fn take_blocked_signal(&mut self, reason: &str, occurrence: &Occurrence) {
-        if let Activity::OnStep(StepVisit {
-            phase: StepPhase::TurnRunning { turn, signal, .. },
-            ..
-        }) = &mut self.activity
-            && occurrence.turn == Some(*turn)
-        {
-            *signal = Some(TurnSignal::Blocked {
+        if let Some(course) = self.course_of_the_running_turn(occurrence.turn) {
+            course.signal = Some(TurnSignal::Blocked {
                 reason: reason.to_owned(),
             });
+        }
+    }
+
+    fn course_of_the_running_turn(&mut self, turn: Option<u64>) -> Option<&mut TurnCourse> {
+        match &mut self.activity {
+            Activity::OnStep(StepVisit {
+                phase:
+                    StepPhase::TurnRunning {
+                        turn: running,
+                        course,
+                        ..
+                    },
+                ..
+            }) if turn == Some(*running) => Some(course),
+            _ => None,
         }
     }
 
@@ -797,11 +824,13 @@ impl TaskState {
                     visit.notes.retain(|note| note != &HarnessNote::Reminder);
                     visit.reminded = false;
                 }
-                let waits_for_the_ready_signal = visit.phase
-                    == StepPhase::Standing {
-                        cause: Standstill::NoReadySignal,
-                    };
-                if waits_for_the_ready_signal {
+                let waits_for_what_a_dialog_does_not_ask = matches!(
+                    visit.phase,
+                    StepPhase::Standing {
+                        cause: Standstill::NoReadySignal | Standstill::TurnsKeepFailing { .. },
+                    }
+                );
+                if waits_for_what_a_dialog_does_not_ask {
                     visit.phase = StepPhase::QUIET;
                 }
             }
@@ -893,10 +922,21 @@ impl TaskState {
                 self.engage_an_agent_again();
             }
             (
+                AttentionSubject::TurnTimedOut | AttentionSubject::TurnsKeepFailing,
+                Some(DecisionOption::RETRY),
+            ) => {
+                self.forget_the_failed_turns();
+                self.move_to(StepPhase::Standing {
+                    cause: Standstill::RetryAsked,
+                });
+            }
+            (
                 AttentionSubject::AttemptCeiling
                 | AttentionSubject::ReturnCeiling
                 | AttentionSubject::CopySetupFailed
-                | AttentionSubject::NoAgentEngaged,
+                | AttentionSubject::NoAgentEngaged
+                | AttentionSubject::TurnTimedOut
+                | AttentionSubject::TurnsKeepFailing,
                 Some(DecisionOption::ABANDON),
             ) => {
                 self.activity = Activity::Closing {
@@ -980,6 +1020,15 @@ impl TaskState {
         }
     }
 
+    fn phase_after_signal(&mut self, signal: TurnSignal) -> StepPhase {
+        match signal {
+            TurnSignal::Ready => self.phase_after_ready_signal(),
+            TurnSignal::Blocked { reason } => StepPhase::Standing {
+                cause: Standstill::Blocked { reason },
+            },
+        }
+    }
+
     fn phase_after_ready_signal(&mut self) -> StepPhase {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.reminded = false;
@@ -1035,7 +1084,7 @@ impl TaskState {
         }
     }
 
-    fn standstill_after_interruption(&mut self) -> StepPhase {
+    fn standstill_after_interruption(&mut self, cause: Standstill) -> StepPhase {
         let task_title = self.title.clone();
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.notes.push(HarnessNote::Interruption {
@@ -1043,7 +1092,7 @@ impl TaskState {
                 instruction: self.steps[visit.step].instruction.clone(),
             });
         }
-        StepPhase::QUIET
+        StepPhase::Standing { cause }
     }
 
     fn returns_are_exhausted(&self) -> bool {
@@ -1077,7 +1126,7 @@ impl TaskState {
         if self.failed_engagement().is_some() {
             awaited.push(AttentionSubject::NoAgentEngaged);
         }
-        awaited.extend(self.phase().and_then(StepPhase::awaited_subject));
+        awaited.extend(self.subject_of_the_phase());
         awaited.extend(self.questions.iter().map(|asked_question| {
             AttentionSubject::AgentQuestion {
                 asked: asked_question.asked,
@@ -1089,6 +1138,15 @@ impl TaskState {
             }
         }));
         awaited
+    }
+
+    fn subject_of_the_phase(&self) -> Option<AttentionSubject> {
+        let subject = self.phase()?.awaited_subject()?;
+        let settled_by_the_words_of_the_human = matches!(
+            subject,
+            AttentionSubject::TurnTimedOut | AttentionSubject::TurnsKeepFailing
+        ) && self.turn_is_due();
+        (!settled_by_the_words_of_the_human).then_some(subject)
     }
 
     fn attends_to(&self, subject: &AttentionSubject) -> bool {
@@ -1122,6 +1180,20 @@ impl TaskState {
                 AttentionMatter::ReturnCeiling(DecisionPoint::return_ceiling(self.current_step()?))
             }
             AttentionSubject::NoReadySignal => AttentionMatter::NoReadySignal,
+            AttentionSubject::TurnTimedOut => AttentionMatter::TurnTimedOut,
+            AttentionSubject::TurnsKeepFailing => {
+                let visit = self.visit()?;
+                let StepPhase::Standing {
+                    cause: Standstill::TurnsKeepFailing { last_failure },
+                } = &visit.phase
+                else {
+                    return None;
+                };
+                AttentionMatter::TurnsKeepFailing {
+                    failed_turns_in_a_row: visit.failed_turns_in_a_row,
+                    last_failure: last_failure.clone(),
+                }
+            }
             AttentionSubject::Blocked => {
                 let StepPhase::Standing {
                     cause: Standstill::Blocked { reason },
@@ -1218,7 +1290,11 @@ impl TaskState {
         match self.phase()? {
             StepPhase::TurnRunning {
                 turn,
-                stop_requested: false,
+                course:
+                    TurnCourse {
+                        stop_requested: false,
+                        ..
+                    },
                 ..
             } if self.messages.holds_unsent_for_now() => {
                 Some(self.occurrence_of_turn(time, *turn, EventKind::TurnStopped))
@@ -1327,6 +1403,9 @@ impl TaskState {
                 occurrence.usage = usage;
                 occurrence.duration_milliseconds = self.milliseconds_of_running_turn(turn, time);
                 occurrence
+            }
+            TaskCommand::RecordTurnTimedOut { turn } => {
+                self.occurrence_of_turn(time, turn, EventKind::TurnTimedOut)
             }
             TaskCommand::RecordTurnInterrupted { turn } => {
                 self.occurrence_of_turn(time, turn, EventKind::TurnInterrupted)
@@ -1502,7 +1581,10 @@ impl TaskState {
                 resolved_by_choice(option)
             }
             (
-                AttentionSubject::CopySetupFailed | AttentionSubject::NoAgentEngaged,
+                AttentionSubject::CopySetupFailed
+                | AttentionSubject::NoAgentEngaged
+                | AttentionSubject::TurnTimedOut
+                | AttentionSubject::TurnsKeepFailing,
                 AttentionAnswer::Option(option),
             ) if option == DecisionOption::RETRY || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
@@ -1533,6 +1615,8 @@ impl TaskState {
                 | AttentionSubject::ReturnCeiling
                 | AttentionSubject::CopySetupFailed
                 | AttentionSubject::NoAgentEngaged
+                | AttentionSubject::TurnTimedOut
+                | AttentionSubject::TurnsKeepFailing
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),
@@ -1608,7 +1692,11 @@ impl TaskState {
             },
             StepPhase::TurnRunning {
                 turn,
-                stop_requested: true,
+                course:
+                    TurnCourse {
+                        stop_requested: true,
+                        ..
+                    },
                 ..
             } => vec![Effect::CancelTurn { turn: *turn }],
             StepPhase::GateRunning { .. } => vec![Effect::RunGate {
@@ -1623,7 +1711,15 @@ impl TaskState {
     fn due_prompt(&self, visit: &StepVisit) -> Option<TurnPrompt> {
         let stands_free_for_a_turn =
             matches!(visit.phase, StepPhase::Standing { .. }) && self.questions.is_empty();
-        let harness_starts_the_turn = visit.mode == StepMode::Auto && !visit.notes.is_empty();
+        let harness_starts_the_turn = match &visit.phase {
+            StepPhase::Standing {
+                cause: Standstill::Quiet,
+            } => visit.mode == StepMode::Auto && !visit.notes.is_empty(),
+            StepPhase::Standing {
+                cause: Standstill::RetryAsked,
+            } => true,
+            _ => false,
+        };
         let turn_is_due =
             stands_free_for_a_turn && (harness_starts_the_turn || self.holds_words_of_the_human());
         turn_is_due.then(|| TurnPrompt {
@@ -1745,10 +1841,13 @@ impl TaskState {
     }
 
     fn runs_the_gate_of(&self, occurrence: &Occurrence) -> bool {
-        let is_written_on_the_current_step = self
-            .current_step()
-            .is_some_and(|step| occurrence.step.as_deref() == Some(step.id.as_str()));
-        is_written_on_the_current_step && self.runs_gate_attempt(occurrence.attempt)
+        self.is_written_on_the_current_step(occurrence)
+            && self.runs_gate_attempt(occurrence.attempt)
+    }
+
+    fn is_written_on_the_current_step(&self, occurrence: &Occurrence) -> bool {
+        self.current_step()
+            .is_some_and(|step| occurrence.step.as_deref() == Some(step.id.as_str()))
     }
 
     fn is_the_current_turn(&self, turn: u64) -> bool {

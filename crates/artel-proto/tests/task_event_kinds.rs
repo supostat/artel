@@ -126,6 +126,7 @@ fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
         (EventKind::StepEntered, "step_entered"),
         (EventKind::StepPassed, "step_passed"),
         (EventKind::TurnStarted, "turn_started"),
+        (EventKind::TurnTimedOut, "turn_timed_out"),
         (EventKind::TurnInterrupted, "turn_interrupted"),
         (EventKind::StepApproved, "step_approved"),
         (EventKind::StepRejected, "step_rejected"),

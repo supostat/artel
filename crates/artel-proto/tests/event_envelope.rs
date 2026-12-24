@@ -1,4 +1,6 @@
-use artel_proto::{BodyReference, Event, EventKind, Occurrence, SCHEMA_VERSION};
+use artel_proto::{
+    AttentionReason, BodyReference, CopyScript, Event, EventKind, Occurrence, SCHEMA_VERSION,
+};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -230,4 +232,101 @@ fn event_without_a_kind_is_rejected() {
     let outcome = serde_json::from_value::<Event>(event_without_type);
 
     assert!(outcome.unwrap_err().to_string().contains("type"));
+}
+
+#[test]
+fn kinds_and_fields_about_time_limits_survive_a_serialization_round_trip() {
+    for (kind, written) in [
+        (EventKind::TurnTimedOut, json!({ "type": "turn_timed_out" })),
+        (
+            EventKind::AttentionRaised {
+                reason: AttentionReason::TurnTimedOut,
+            },
+            json!({ "type": "attention_raised", "reason": "turn_timed_out" }),
+        ),
+        (
+            EventKind::AttentionRaised {
+                reason: AttentionReason::TurnsKeepFailing,
+            },
+            json!({ "type": "attention_raised", "reason": "turns_keep_failing" }),
+        ),
+        (
+            EventKind::GateCommandFinished {
+                command: "cargo test".to_owned(),
+                exit_code: None,
+                timed_out: true,
+            },
+            json!({ "type": "gate_command_finished", "command": "cargo test", "timed_out": true }),
+        ),
+        (
+            EventKind::CopyScriptFinished {
+                script: CopyScript::Teardown,
+                exit_code: None,
+                timed_out: true,
+            },
+            json!({ "type": "copy_script_finished", "script": "teardown", "timed_out": true }),
+        ),
+    ] {
+        let event = Event::new(
+            9,
+            "demo",
+            Occurrence {
+                task: Some(3),
+                turn: Some(2),
+                ..Occurrence::new(time("2026-12-24T12:00:00Z"), kind)
+            },
+            None,
+        );
+
+        let json = serde_json::to_value(&event).unwrap();
+        let read_back: Event = serde_json::from_value(json.clone()).unwrap();
+
+        for (field, value) in written.as_object().unwrap() {
+            assert_eq!(&json[field], value);
+        }
+        assert_eq!(read_back, event);
+        assert!(read_back.unknown_fields.is_empty());
+    }
+}
+
+#[test]
+fn command_written_before_the_time_limits_is_read_as_one_that_kept_its_limit() {
+    for (written_earlier, kind) in [
+        (
+            json!({
+                "v": 1,
+                "seq": 9,
+                "time": "2026-12-23T18:45:00Z",
+                "project": "demo",
+                "type": "gate_command_finished",
+                "command": "cargo test",
+                "exit_code": 101
+            }),
+            EventKind::GateCommandFinished {
+                command: "cargo test".to_owned(),
+                exit_code: Some(101),
+                timed_out: false,
+            },
+        ),
+        (
+            json!({
+                "v": 1,
+                "seq": 10,
+                "time": "2026-12-23T18:45:00Z",
+                "project": "demo",
+                "type": "copy_script_finished",
+                "script": "setup"
+            }),
+            EventKind::CopyScriptFinished {
+                script: CopyScript::Setup,
+                exit_code: None,
+                timed_out: false,
+            },
+        ),
+    ] {
+        let event: Event = serde_json::from_value(written_earlier.clone()).unwrap();
+
+        assert_eq!(event.occurrence.kind, kind);
+        assert_eq!(serde_json::to_value(&event).unwrap(), written_earlier);
+    }
 }

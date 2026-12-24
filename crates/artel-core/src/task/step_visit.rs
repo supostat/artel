@@ -11,6 +11,7 @@ pub(super) struct StepVisit {
     pub(super) attempt: u64,
     pub(super) attempts_allowed: u64,
     pub(super) reminded: bool,
+    pub(super) failed_turns_in_a_row: u64,
     pub(super) notes: Vec<HarnessNote>,
     pub(super) phase: StepPhase,
     pub(super) failed_engagement: Option<FailedEngagement>,

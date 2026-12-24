@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use super::FailedGateCommand;
 use super::attention_subject::AttentionSubject;
 use super::standstill::Standstill;
-use super::turn_signal::TurnSignal;
+use super::turn_course::TurnCourse;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StepPhase {
@@ -13,13 +13,11 @@ pub(super) enum StepPhase {
     TurnRunning {
         turn: u64,
         started_at: Timestamp,
-        signal: Option<TurnSignal>,
-        stop_requested: bool,
+        course: TurnCourse,
     },
     TurnOrphaned {
         turn: u64,
-        signal: Option<TurnSignal>,
-        stop_requested: bool,
+        course: TurnCourse,
     },
     GateRunning {
         failed_command: Option<FailedGateCommand>,
@@ -50,7 +48,13 @@ impl StepPhase {
                 cause: Standstill::Blocked { .. },
             } => Some(AttentionSubject::Blocked),
             Self::Standing {
-                cause: Standstill::Quiet,
+                cause: Standstill::TurnTimedOut,
+            } => Some(AttentionSubject::TurnTimedOut),
+            Self::Standing {
+                cause: Standstill::TurnsKeepFailing { .. },
+            } => Some(AttentionSubject::TurnsKeepFailing),
+            Self::Standing {
+                cause: Standstill::Quiet | Standstill::StoppedByTheHuman | Standstill::RetryAsked,
             }
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }

@@ -12,4 +12,6 @@ pub enum AttentionReason {
     CopySetupFailed,
     NoAgentEngaged,
     NoReadySignal,
+    TurnTimedOut,
+    TurnsKeepFailing,
 }

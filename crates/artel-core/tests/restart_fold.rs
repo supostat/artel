@@ -1,6 +1,6 @@
 mod task_in_journal;
 
-use artel_core::attention::DecisionOption;
+use artel_core::attention::{AttentionMatter, DecisionOption};
 use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand};
 use artel_proto::{AttentionReason, EventKind, MessageDelivery};
 use task_in_journal::{TASK_TITLE, TaskInJournal, kinds, prompt_of};
@@ -235,4 +235,96 @@ fn journal_cut_between_the_events_of_one_command_is_completed_after_the_restart(
     assert_eq!(events_of_the_green_gate.len(), 3);
     assert_eq!(completion, events_of_the_green_gate[1..]);
     assert_eq!(folded.pending_effects(), []);
+}
+
+#[test]
+fn turn_over_its_limit_that_the_restart_interrupted_still_waits_for_the_human() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    let turn = task.start_the_due_turn();
+    task.handle(TaskCommand::RecordTurnTimedOut { turn });
+
+    let events = task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.answer(events[2].sequence_number, DecisionOption::RETRY);
+
+    assert_eq!(
+        kinds(&events),
+        [
+            EventKind::DaemonStarted,
+            EventKind::TurnInterrupted,
+            EventKind::AttentionRaised {
+                reason: AttentionReason::TurnTimedOut,
+            },
+        ]
+    );
+    assert_eq!(effects_after_the_restart, []);
+    assert_eq!(task.effects(), open_session_asked_for_implement());
+}
+
+#[test]
+fn item_about_a_turn_over_its_limit_survives_the_restart() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    let turn = task.start_the_due_turn();
+    task.handle(TaskCommand::RecordTurnTimedOut { turn });
+    let raised_by = task.end_turn(turn)[1].sequence_number;
+
+    let events = task.restart_the_daemon();
+
+    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    let attention_item = task.only_attention_item();
+    assert_eq!(attention_item.matter, AttentionMatter::TurnTimedOut);
+    assert_eq!(attention_item.number, raised_by);
+    assert_eq!(task.effects(), []);
+}
+
+#[test]
+fn restart_in_the_middle_of_a_turn_is_not_counted_as_a_failed_turn() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    for _ in 1..=2 {
+        let turn = task.start_the_due_turn();
+        task.interrupt_turn(turn, "the agent closed the connection");
+        task.open_session_for("implement", "claude");
+    }
+    task.start_the_due_turn();
+
+    let events = task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.open_session_for("implement", "claude");
+    let turn = task.start_the_due_turn();
+    task.interrupt_turn(turn, "the agent closed the connection");
+
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted, EventKind::TurnInterrupted]
+    );
+    assert_eq!(
+        effects_after_the_restart,
+        open_session_asked_for_implement()
+    );
+    assert!(matches!(
+        task.only_attention_item().matter,
+        AttentionMatter::TurnsKeepFailing {
+            failed_turns_in_a_row: 3,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn stopped_turn_that_the_restart_interrupted_waits_for_a_message_and_keeps_its_note() {
+    let mut task = task_before_its_first_turn(IMPLEMENT_WITH_A_GATE);
+    task.start_the_due_turn();
+    task.handle(TaskCommand::Stop);
+
+    task.restart_the_daemon();
+    let effects_after_the_restart = task.effects();
+    task.queue_message(MessageDelivery::AfterTurn, "Продолжай.");
+    task.open_session_for("implement", "claude");
+
+    assert_eq!(effects_after_the_restart, []);
+    assert_eq!(task.state().attention_items(), []);
+    assert!(matches!(
+        task.due_prompt().notes[..],
+        [HarnessNote::Interruption { .. }]
+    ));
 }

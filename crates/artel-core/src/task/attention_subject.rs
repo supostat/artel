@@ -9,6 +9,8 @@ pub(super) enum AttentionSubject {
     Blocked,
     CopySetupFailed,
     NoAgentEngaged,
+    TurnTimedOut,
+    TurnsKeepFailing,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -23,6 +25,8 @@ impl AttentionSubject {
             Self::Blocked => AttentionReason::Blocked,
             Self::CopySetupFailed => AttentionReason::CopySetupFailed,
             Self::NoAgentEngaged => AttentionReason::NoAgentEngaged,
+            Self::TurnTimedOut => AttentionReason::TurnTimedOut,
+            Self::TurnsKeepFailing => AttentionReason::TurnsKeepFailing,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

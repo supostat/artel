@@ -347,6 +347,23 @@ impl Daemon {
                 listed.options = retry_or_abandon("Engage an agent again");
                 listed.output = self.text_of_body(task, rejections)?;
             }
+            AttentionMatter::TurnTimedOut => {
+                "The turn of the agent was stopped because it ran longer than its time limit. \
+                 Give the step another turn or abandon the task?"
+                    .clone_into(&mut listed.question);
+                listed.options = retry_or_abandon("Give the step another turn");
+            }
+            AttentionMatter::TurnsKeepFailing {
+                failed_turns_in_a_row,
+                last_failure,
+            } => {
+                listed.question = format!(
+                    "The turns of the agent keep failing: {failed_turns_in_a_row} in a row. \
+                     Give the step another turn or abandon the task?"
+                );
+                listed.options = retry_or_abandon("Give the step another turn");
+                listed.output = self.text_of_body(task, last_failure)?;
+            }
             AttentionMatter::NoReadySignal => {
                 "The turn ended without a ready signal: signal that the step is ready \
                  or tell the agent how to go on."

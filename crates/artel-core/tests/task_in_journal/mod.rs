@@ -173,6 +173,10 @@ impl TaskInJournal {
         })
     }
 
+    pub fn interrupt_turn(&mut self, turn: u64, failure: &str) -> Vec<Event> {
+        self.handle_with_output(TaskCommand::RecordTurnInterrupted { turn }, failure)
+    }
+
     pub fn run_a_turn_with_the_ready_signal_of_the_agent(&mut self) -> Vec<Event> {
         let turn = self.start_the_due_turn();
         self.handle(TaskCommand::SignalReady(ReadySignal::FromAgent { turn }));
