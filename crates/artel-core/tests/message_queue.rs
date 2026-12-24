@@ -303,7 +303,10 @@ fn message_sent_while_the_step_waits_for_approval_is_delivered_after_the_decisio
 
     assert_eq!(effects_before_the_decision, []);
     let prompt = task.due_prompt();
-    assert!(matches!(prompt.notes[..], [HarnessNote::Rework { .. }]));
+    assert!(matches!(
+        prompt.notes[..],
+        [HarnessNote::Rework { .. }, HarnessNote::Instruction { .. }]
+    ));
     assert!(
         task.render(&prompt)
             .ends_with("Составь план.\n\nВ плане нет раздела про откат."),

@@ -4,7 +4,7 @@ mod task_stage;
 
 use std::fs;
 
-use artel_proto::{AttentionReason, ChosenAnswer, Event, EventKind};
+use artel_proto::{AttentionReason, ChosenAnswer, Event, EventKind, MessageDelivery};
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, names_of, process_is_alive, wait_until};
 
@@ -103,6 +103,43 @@ async fn agent_that_cannot_load_sessions_gets_a_new_session_with_a_briefing_afte
         prompt.starts_with("You continue a task that another session worked on.")
             && prompt.contains("+cursor")
             && prompt.ends_with(&format!("\n\n{NOTE_ABOUT_THE_INTERRUPTION}")),
+        "prompt: {prompt}"
+    );
+}
+
+#[tokio::test]
+async fn new_session_after_a_crash_gets_the_message_that_the_crashed_turn_carried() {
+    let stage = stage_playing("crash-after-a-message");
+    let mut client = client_with_the_project(&stage).await;
+    let task = created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "permission");
+    let request = only_attention_item(&mut client).await;
+    soon(client.send_message(
+        &task,
+        "Keep one cursor per subscriber",
+        MessageDelivery::AfterTurn,
+    ))
+    .await
+    .unwrap();
+
+    soon(client.answer_attention(
+        &task,
+        request.number,
+        ChosenAnswer::Option("allow".to_owned()),
+    ))
+    .await
+    .unwrap();
+    let events = stage.events_with(1, "task_closed");
+
+    assert_eq!(events_named(&events, "turn_interrupted").len(), 1);
+    assert_eq!(sessions_opened(&events), ["session-1", "session-2"]);
+    let prompt = stage.prompt_of_turn(SCRIPTED_AGENT, 3);
+    assert!(
+        prompt.ends_with(&format!(
+            "{NOTE_ABOUT_THE_INTERRUPTION}\n\n\
+             The interrupted turn began with these words of the human. \
+             Act on what is not done yet.\n\nKeep one cursor per subscriber"
+        )),
         "prompt: {prompt}"
     );
 }

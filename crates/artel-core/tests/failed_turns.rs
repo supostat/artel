@@ -450,7 +450,7 @@ fn turn_of_a_dialog_over_its_limit_is_shown_and_retry_gives_it_a_turn() {
 }
 
 #[test]
-fn failed_turns_of_a_dialog_leave_a_note_and_never_ask() {
+fn failed_turns_of_a_dialog_leave_their_words_and_never_ask() {
     let mut task = task_with_a_session(DIALOG_PLAN);
 
     for _ in 1..=4 {
@@ -463,7 +463,16 @@ fn failed_turns_of_a_dialog_leave_a_note_and_never_ask() {
 
     task.queue_message(MessageDelivery::AfterTurn, "Продолжай.");
     task.open_session_for("implement", "claude");
-    assert_eq!(task.due_prompt().notes, [interruption_of("Составь план.")]);
+    let prompt = task.due_prompt();
+    let [
+        interruption,
+        HarnessNote::WordsOfTheInterruptedTurn { messages, .. },
+    ] = &prompt.notes[..]
+    else {
+        panic!("the words of the failed turns are lost: {prompt:?}");
+    };
+    assert_eq!(interruption, &interruption_of("Составь план."));
+    assert_eq!(messages.len(), 4);
 }
 
 #[test]

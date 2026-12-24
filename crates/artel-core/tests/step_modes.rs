@@ -205,7 +205,7 @@ fn rework_of_a_dialog_step_waits_for_the_human() {
     assert_eq!(effects_after_the_rejection, []);
     assert!(matches!(
         task.due_prompt().notes[..],
-        [HarnessNote::Rework { .. }]
+        [HarnessNote::Rework { .. }, HarnessNote::Instruction { .. }]
     ));
 }
 

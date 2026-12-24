@@ -25,6 +25,7 @@ mod task_state;
 mod turn_course;
 mod turn_prompt;
 mod turn_signal;
+mod words_of_the_human;
 
 pub use effect::Effect;
 pub use failed_gate_command::FailedGateCommand;

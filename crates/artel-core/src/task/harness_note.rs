@@ -1,6 +1,7 @@
 use artel_proto::BodyReference;
 
-use super::{FailedGateCommand, Remark, Rework, last_lines};
+use super::words_of_the_human::words_of_the_human;
+use super::{FailedGateCommand, QuestionAnswer, Remark, Rework, last_lines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessNote {
@@ -13,14 +14,16 @@ pub enum HarnessNote {
         failed_command: Option<FailedGateCommand>,
     },
     Rework {
-        task_title: String,
         step: String,
-        instruction: String,
         rework: Rework,
     },
     Interruption {
         task_title: String,
         instruction: String,
+    },
+    WordsOfTheInterruptedTurn {
+        answers: Vec<QuestionAnswer>,
+        messages: Vec<BodyReference>,
     },
     Reminder,
     ReadySignalDropped,
@@ -53,22 +56,18 @@ impl HarnessNote {
                     output_tail_lines,
                 )
             }
-            Self::Rework {
-                task_title,
-                step,
-                instruction,
-                rework,
-            } => format!(
-                "{}\n\n{}",
-                rework_text(step, rework),
-                step_brief(task_title, instruction)
-            ),
+            Self::Rework { step, rework } => rework_text(step, rework),
             Self::Interruption {
                 task_title,
                 instruction,
             } => format!(
                 "The previous turn was interrupted before it finished. Continue the step.\n\n{}",
                 step_brief(task_title, instruction)
+            ),
+            Self::WordsOfTheInterruptedTurn { answers, messages } => format!(
+                "The interrupted turn began with these words of the human. \
+                 Act on what is not done yet.\n\n{}",
+                words_of_the_human(answers, messages, read_body)?.join("\n\n")
             ),
             Self::ReadySignalDropped => "The step was signalled ready, but a message of the human \
                                          waited to be read, so the signal is dropped. Act on the \

@@ -2,10 +2,10 @@ mod task_in_journal;
 
 use artel_core::attention::DecisionOption;
 use artel_core::task::{
-    Effect, HarnessNote, Remark, RemarkPlace, Rework, TaskCommand, TaskCommandRefusal,
+    Effect, HarnessNote, Remark, RemarkPlace, Rework, TaskCommand, TaskCommandRefusal, TurnPrompt,
 };
 use artel_proto::{AttentionReason, EventKind, TaskOutcome};
-use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, prompt_of};
+use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds};
 
 const IMPLEMENT_THEN_REVIEW_WITH_ONE_RETURN: &str = r#"
 name = "feature"
@@ -125,15 +125,23 @@ fn rejection_returns_to_the_step_of_on_fail_with_all_remarks_in_one_turn() {
     assert_eq!(events[2].occurrence.step.as_deref(), Some("review"));
     assert_eq!(events[3].occurrence.step.as_deref(), Some("implement"));
     assert_eq!(task.state().remarks(), []);
-    let rework_prompt = prompt_of(HarnessNote::Rework {
-        task_title: TASK_TITLE.to_owned(),
-        step: "implement".to_owned(),
-        instruction: "Реализуй.".to_owned(),
-        rework: Rework {
-            rejected_step: "review".to_owned(),
-            remarks: vec![remark_in_code(), remark_on_a_file(), remark_in_general()],
-        },
-    });
+    let rework_prompt = TurnPrompt {
+        notes: vec![
+            HarnessNote::Rework {
+                step: "implement".to_owned(),
+                rework: Rework {
+                    rejected_step: "review".to_owned(),
+                    remarks: vec![remark_in_code(), remark_on_a_file(), remark_in_general()],
+                },
+            },
+            HarnessNote::Instruction {
+                task_title: TASK_TITLE.to_owned(),
+                instruction: "Реализуй.".to_owned(),
+            },
+        ],
+        answers: Vec::new(),
+        messages: Vec::new(),
+    };
     assert_eq!(
         task.effects(),
         [Effect::StartTurn {
@@ -270,7 +278,7 @@ fn one_more_return_at_the_ceiling_delivers_the_remarks_of_the_last_review() {
         ] if choice == DecisionOption::CONTINUE
     ));
     let prompt = task.due_prompt();
-    let [HarnessNote::Rework { rework, .. }] = &prompt.notes[..] else {
+    let [HarnessNote::Rework { rework, .. }, _] = &prompt.notes[..] else {
         panic!("no rework turn is due: {:?}", task.effects());
     };
     assert_eq!(rework.remarks, [remark_on_a_file()]);

@@ -402,17 +402,13 @@ impl TaskState {
         if occurrence.step.as_deref() != Some(entered_step.id.as_str()) {
             return;
         }
-        let note = match rework {
-            Some(rework) => HarnessNote::Rework {
-                task_title: self.title.clone(),
-                step: entered_step.id.clone(),
-                instruction: entered_step.instruction.clone(),
-                rework: rework.clone(),
-            },
-            None => HarnessNote::Instruction {
-                task_title: self.title.clone(),
-                instruction: entered_step.instruction.clone(),
-            },
+        let rework_note = rework.as_ref().map(|rework| HarnessNote::Rework {
+            step: entered_step.id.clone(),
+            rework: rework.clone(),
+        });
+        let instruction = HarnessNote::Instruction {
+            task_title: self.title.clone(),
+            instruction: entered_step.instruction.clone(),
         };
         self.activity = Activity::OnStep(StepVisit {
             step: *step,
@@ -421,7 +417,7 @@ impl TaskState {
             attempts_allowed: u64::from(entered_step.max_attempts),
             reminded: false,
             failed_turns_in_a_row: 0,
-            notes: vec![note],
+            notes: rework_note.into_iter().chain([instruction]).collect(),
             phase: StepPhase::QUIET,
             failed_engagement: None,
         });
@@ -578,6 +574,9 @@ impl TaskState {
         {
             return;
         }
+        let Some(prompt) = self.visit().map(|visit| self.next_prompt(visit)) else {
+            return;
+        };
         self.last_turn = next_turn;
         self.answers_to_deliver.clear();
         self.messages.send_all_with(next_turn);
@@ -586,7 +585,7 @@ impl TaskState {
             visit.phase = StepPhase::TurnRunning {
                 turn: next_turn,
                 started_at: occurrence.time,
-                course: TurnCourse::default(),
+                course: TurnCourse::begun_with(prompt),
             };
         }
     }
@@ -646,25 +645,29 @@ impl TaskState {
         if failed_by_itself {
             self.count_the_failed_turn();
         }
-        let phase = match course {
-            TurnCourse {
-                stop_requested: true,
-                ..
-            } => self.standstill_after_interruption(Standstill::StoppedByTheHuman),
-            TurnCourse {
-                signal: Some(signal),
-                ..
-            } => self.phase_after_signal(signal),
-            TurnCourse {
-                timed_out: true, ..
-            } => self.standstill_after_interruption(Standstill::TurnTimedOut),
-            _ if failed_by_itself && self.failed_turns_wait_for_the_human() => self
-                .standstill_after_interruption(Standstill::TurnsKeepFailing {
-                    last_failure: failure.cloned(),
-                }),
-            _ => self.standstill_after_interruption(Standstill::Quiet),
+        if let (false, Some(signal)) = (course.stop_requested, course.signal) {
+            let phase = self.phase_after_signal(signal);
+            self.move_to(phase);
+            return;
+        }
+        let cause = if course.stop_requested {
+            Standstill::StoppedByTheHuman
+        } else if course.timed_out {
+            Standstill::TurnTimedOut
+        } else if failed_by_itself && self.failed_turns_wait_for_the_human() {
+            Standstill::TurnsKeepFailing {
+                last_failure: failure.cloned(),
+            }
+        } else {
+            Standstill::Quiet
         };
+        let phase = self.standstill_after_interruption(cause);
         self.move_to(phase);
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit
+                .notes
+                .extend(course.prompt.notes_to_repeat_after_an_interruption());
+        }
     }
 
     fn count_the_failed_turn(&mut self) {
@@ -1722,7 +1725,11 @@ impl TaskState {
         };
         let turn_is_due =
             stands_free_for_a_turn && (harness_starts_the_turn || self.holds_words_of_the_human());
-        turn_is_due.then(|| TurnPrompt {
+        turn_is_due.then(|| self.next_prompt(visit))
+    }
+
+    fn next_prompt(&self, visit: &StepVisit) -> TurnPrompt {
+        TurnPrompt {
             notes: visit.notes.clone(),
             answers: self.answers_to_deliver.clone(),
             messages: self
@@ -1730,7 +1737,7 @@ impl TaskState {
                 .unsent()
                 .filter_map(|message| message.text.clone())
                 .collect(),
-        })
+        }
     }
 
     fn turn_is_due(&self) -> bool {

@@ -1,0 +1,29 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "edit-outside"
+title = "Edit outside.txt next to the copy"
+kind = "edit"
+paths = ["../outside.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn]]
+expect = ["Keep one cursor per subscriber"]
+
+[[turn.action]]
+exit = 7
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Keep one cursor per subscriber"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "Every subscriber has a cursor." } }
