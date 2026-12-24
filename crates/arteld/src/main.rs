@@ -15,6 +15,7 @@ mod operator_server;
 mod operator_socket;
 mod processes_of_the_earlier_daemon;
 mod project_repository;
+mod provider_pause;
 mod reasons_by_agent;
 mod session_briefing;
 mod session_command;

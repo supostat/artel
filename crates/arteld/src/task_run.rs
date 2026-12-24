@@ -8,6 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::agent_session::AgentSession;
 use crate::copy_script_run::CopyScriptRun;
 use crate::gate_run::GateRun;
+use crate::provider_pause::ProviderPause;
 use crate::session_command::SessionCommand;
 use crate::task_history::TaskHistory;
 
@@ -16,6 +17,7 @@ pub struct TaskRun {
     pub history: TaskHistory,
     pub work: Option<Work>,
     pub session: Option<AgentSession>,
+    pub provider_pause: Option<ProviderPause>,
     pub stalled: Option<String>,
 }
 
@@ -45,6 +47,7 @@ impl TaskRun {
             history: TaskHistory::of(task, events),
             work: None,
             session: None,
+            provider_pause: None,
             stalled: None,
         })
     }
@@ -76,12 +79,22 @@ impl TaskRun {
         if !work_is_still_awaited {
             self.work = None;
         }
+        if !self.waits_out_the_awaited_pause(awaited_effect) {
+            self.provider_pause = None;
+        }
         if self.state.outcome().is_some() {
             self.session = None;
             if let Some(Work::PreparingCopy(setup)) = &self.work {
                 setup.stop();
             }
         }
+    }
+
+    pub fn waits_out_the_awaited_pause(&self, awaited_effect: Option<&Effect>) -> bool {
+        matches!(
+            (&self.provider_pause, awaited_effect),
+            (Some(pause), Some(Effect::WaitForTheProvider { until })) if pause.lasts_until(*until)
+        )
     }
 
     pub fn runs_gate(&self, serial: u64) -> bool {

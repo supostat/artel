@@ -43,6 +43,9 @@ pub enum WorkNews {
         attempt: u64,
         passed: bool,
     },
+    ProviderPauseWaitedOut {
+        until: Timestamp,
+    },
     FromSession {
         session: u64,
         event: SessionEvent,

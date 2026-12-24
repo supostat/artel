@@ -18,7 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml_edit.workspace = true
 
 [dev-dependencies]
@@ -26,4 +26,4 @@ artel-fake-agent.workspace = true
 artel-proto = { workspace = true, features = ["client"] }
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process", "time"] }
+tokio = { workspace = true, features = ["process"] }

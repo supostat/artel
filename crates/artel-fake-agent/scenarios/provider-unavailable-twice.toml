@@ -1,0 +1,19 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Overloaded", error_kind = "overloaded" }
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read README.md", kind = "read" }
+
+[[turn.action]]
+hold = true

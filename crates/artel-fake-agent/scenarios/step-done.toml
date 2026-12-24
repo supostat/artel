@@ -1,0 +1,7 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "Nothing to add." } }

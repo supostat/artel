@@ -6,7 +6,9 @@ use artel_agents::harness_tools::HarnessToolCall;
 use artel_agents::{Casting, EventDraft, SessionEvent, SessionLimits};
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
-use artel_proto::{CopyScript, Event, EventKind, Occurrence, ShownCopy, TaskAddress};
+use artel_proto::{
+    CopyScript, Event, EventKind, Occurrence, ProviderFailure, ShownCopy, TaskAddress,
+};
 use artel_worktree::{Checkpoint, CopyError, CopySettings, ProjectCopies};
 use jiff::Timestamp;
 use serde_json::json;
@@ -18,6 +20,7 @@ use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::gate_run::GateRun;
+use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
 use crate::session_briefing::SessionBriefing;
 use crate::session_command::SessionCommand;
@@ -166,7 +169,8 @@ impl Daemon {
             return Ok(());
         }
         match awaited_effect {
-            None | Some(Effect::WaitForTheProvider { .. }) => Ok(()),
+            None => Ok(()),
+            Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
             Some(Effect::PrepareCopy) => self.prepare_copy(task),
             Some(Effect::OpenSession { role, .. }) => self.open_session(task, role),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
@@ -176,6 +180,18 @@ impl Daemon {
             }) => self.run_gate(task, attempt, commands),
             Some(Effect::FoldCopy) => self.fold_copy(task),
         }
+    }
+
+    fn wait_for_the_provider(
+        &mut self,
+        task: &TaskAddress,
+        until: Timestamp,
+    ) -> Result<(), DaemonError> {
+        let reports = self.reports.clone();
+        self.run_mut(task)?
+            .provider_pause
+            .get_or_insert_with(|| ProviderPause::begin(until, task.clone(), reports));
+        Ok(())
     }
 
     fn prepare_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
@@ -320,7 +336,7 @@ impl Daemon {
                 Ok(())
             }
             _ => {
-                self.handle(task, interruption_without_a_provider_failure(turn), None)?;
+                self.handle(task, interruption_of_turn(turn, None), None)?;
                 Ok(())
             }
         }
@@ -484,6 +500,17 @@ impl Daemon {
                 };
                 self.record(&task.project, result_of_a_stopped_gate, None)?;
                 Ok(())
+            }
+            WorkNews::ProviderPauseWaitedOut { until } => {
+                let run = self.run_mut(task)?;
+                if run
+                    .provider_pause
+                    .take_if(|pause| pause.lasts_until(until))
+                    .is_none()
+                {
+                    return Ok(());
+                }
+                self.record_what_follows_from_the_journal(task)
             }
             WorkNews::FromSession { session, event } => {
                 self.take_session_event(task, session, event)
@@ -749,7 +776,7 @@ impl Daemon {
                     occurrence,
                     body.as_deref().map(str::as_bytes),
                 )?;
-                Ok(())
+                self.record_what_follows_from_the_journal(task)
             }
             SessionEvent::ToolsConnected => {
                 self.handle(task, TaskCommand::RecordToolsConnected, None)?;
@@ -783,9 +810,13 @@ impl Daemon {
                 )?;
                 Ok(())
             }
-            SessionEvent::TurnFailed { turn, failure, .. } => {
+            SessionEvent::TurnFailed {
+                turn,
+                failure,
+                provider_failure,
+            } => {
                 run.session = None;
-                self.record_failed_turn(task, turn, &failure)
+                self.record_failed_turn(task, turn, provider_failure, &failure)
             }
             SessionEvent::Closed { reason } => {
                 let turn_cut_short = session.open_turn;
@@ -794,7 +825,7 @@ impl Daemon {
                 let agent = session.agent.clone();
                 run.session = None;
                 match turn_cut_short {
-                    Some(turn) => self.record_failed_turn(task, turn, &reason),
+                    Some(turn) => self.record_failed_turn(task, turn, None, &reason),
                     None if ended_before_its_first_turn => {
                         self.record_lost_engagement(task, &agent, &reason)
                     }
@@ -856,11 +887,12 @@ impl Daemon {
         &mut self,
         task: &TaskAddress,
         turn: u64,
+        provider_failure: Option<ProviderFailure>,
         failure: &str,
     ) -> Result<(), DaemonError> {
         self.handle(
             task,
-            interruption_without_a_provider_failure(turn),
+            interruption_of_turn(turn, provider_failure),
             Some(failure.as_bytes()),
         )?;
         Ok(())
@@ -908,10 +940,10 @@ impl Daemon {
     }
 }
 
-fn interruption_without_a_provider_failure(turn: u64) -> TaskCommand {
+fn interruption_of_turn(turn: u64, provider_failure: Option<ProviderFailure>) -> TaskCommand {
     TaskCommand::RecordTurnInterrupted {
         turn,
-        provider_failure: None,
+        provider_failure,
         candidates: Vec::new(),
     }
 }

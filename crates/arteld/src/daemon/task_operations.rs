@@ -380,10 +380,10 @@ impl Daemon {
                 last_failure,
             } => {
                 let next_turn = next_turn_at
-                    .map(|moment| format!(" The next turn starts at {moment}."))
+                    .map(|moment| format!(" The next turn starts at {moment:.0}."))
                     .unwrap_or_default();
                 listed.question = format!(
-                    "{} cannot reach its provider since {began_at}.{next_turn} \
+                    "{} cannot reach its provider since {began_at:.0}.{next_turn} \
                      Give the step a turn now or abandon the task?",
                     shown_agent(agent)
                 );
