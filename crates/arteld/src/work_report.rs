@@ -34,6 +34,7 @@ pub enum WorkNews {
         attempt: u64,
         command: String,
         exit_code: Option<i32>,
+        timed_out: bool,
         duration_milliseconds: u64,
         output: String,
     },

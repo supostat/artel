@@ -113,6 +113,7 @@ fn failed_copy_setup_starts_no_turn() {
     task.handle(TaskCommand::RecordCopyScript {
         script: CopyScript::Setup,
         exit_code: Some(2),
+        timed_out: false,
     });
 
     assert_eq!(task.effects(), []);
@@ -350,6 +351,7 @@ fn folded_copy_of_a_closed_task_leaves_nothing_to_do() {
     task.handle(TaskCommand::RecordCopyScript {
         script: CopyScript::Teardown,
         exit_code: Some(0),
+        timed_out: false,
     });
 
     assert_eq!(task.effects(), []);

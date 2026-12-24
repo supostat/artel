@@ -6,7 +6,10 @@ use super::{DecisionPoint, PermissionRequest};
 pub enum AttentionMatter {
     StepApproval(DecisionPoint),
     AgentQuestion(DecisionPoint),
-    AttemptCeiling(DecisionPoint),
+    AttemptCeiling {
+        decision_point: DecisionPoint,
+        output: Option<BodyReference>,
+    },
     ReturnCeiling(DecisionPoint),
     PermissionRequest(PermissionRequest),
     Blocked {
@@ -14,6 +17,7 @@ pub enum AttentionMatter {
     },
     CopySetupFailed {
         exit_code: Option<i32>,
+        timed_out: bool,
         output: Option<BodyReference>,
     },
     NoAgentEngaged {
@@ -28,7 +32,7 @@ impl AttentionMatter {
         match self {
             Self::StepApproval(_) => AttentionReason::Approval,
             Self::AgentQuestion(_) => AttentionReason::AgentQuestion,
-            Self::AttemptCeiling(_) => AttentionReason::AttemptCeiling,
+            Self::AttemptCeiling { .. } => AttentionReason::AttemptCeiling,
             Self::ReturnCeiling(_) => AttentionReason::ReturnCeiling,
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
@@ -42,7 +46,7 @@ impl AttentionMatter {
         match self {
             Self::StepApproval(decision_point)
             | Self::AgentQuestion(decision_point)
-            | Self::AttemptCeiling(decision_point)
+            | Self::AttemptCeiling { decision_point, .. }
             | Self::ReturnCeiling(decision_point) => Some(decision_point),
             Self::PermissionRequest(_)
             | Self::Blocked { .. }

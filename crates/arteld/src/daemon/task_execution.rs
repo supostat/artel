@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 
 use artel_agents::harness_tools::HarnessToolCall;
 use artel_agents::{Casting, EventDraft, SessionEvent};
@@ -95,6 +96,11 @@ impl Daemon {
             .ok_or_else(|| DaemonError::NoSuchTask { task: task.clone() })
     }
 
+    pub(super) fn project_settings(&self, project: &str) -> Result<ProjectSettings, DaemonError> {
+        let project_directory = self.data_directory.project_directory(project)?;
+        Ok(ProjectSettings::load(&project_directory, &self.settings)?)
+    }
+
     pub(super) fn copies_of(&self, project: &str) -> Result<ProjectCopies, DaemonError> {
         let Some(registered) = self.settings.project(project) else {
             return Err(DaemonError::UnknownProject {
@@ -102,7 +108,7 @@ impl Daemon {
             });
         };
         let project_directory = self.data_directory.project_directory(project)?;
-        let project_settings = ProjectSettings::load(&project_directory, &self.settings)?;
+        let project_settings = self.project_settings(project)?;
         Ok(ProjectCopies::new(
             project,
             registered.path(),
@@ -171,6 +177,7 @@ impl Daemon {
 
     fn prepare_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
+        let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let title = run.state.title().to_owned();
@@ -178,7 +185,7 @@ impl Daemon {
             Some(_) => CopyInTheJournal::Recorded,
             None => CopyInTheJournal::Missing,
         };
-        let (setup, watch) = CopyScriptRun::with_its_watch();
+        let (setup, watch) = CopyScriptRun::with_its_watch(time_limit);
         run.work = Some(Work::PreparingCopy(setup));
         let task = task.clone();
         thread::spawn(move || {
@@ -194,8 +201,9 @@ impl Daemon {
 
     fn fold_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
+        let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
-        let (teardown, watch) = CopyScriptRun::with_its_watch();
+        let (teardown, watch) = CopyScriptRun::with_its_watch(time_limit);
         self.run_mut(task)?.work = Some(Work::FoldingCopy {
             _teardown_ends_when_dropped: teardown,
         });
@@ -213,8 +221,7 @@ impl Daemon {
     }
 
     fn open_session(&mut self, task: &TaskAddress, role: String) -> Result<(), DaemonError> {
-        let project_directory = self.data_directory.project_directory(&task.project)?;
-        let project_settings = ProjectSettings::load(&project_directory, &self.settings)?;
+        let project_settings = self.project_settings(&task.project)?;
         let share_targets = self.copies_of(&task.project)?.share_targets();
         self.last_session_serial += 1;
         let serial = self.last_session_serial;
@@ -268,9 +275,7 @@ impl Daemon {
         } else {
             None
         };
-        let project_directory = self.data_directory.project_directory(&task.project)?;
-        let output_tail_lines =
-            ProjectSettings::load(&project_directory, &self.settings)?.gate_output_tail();
+        let output_tail_lines = self.project_settings(&task.project)?.gate_output_tail();
         let copies = self.copies_of(&task.project)?;
         let reports = self.reports.clone();
         self.run_mut(task)?.work = Some(Work::SavingCheckpoint {
@@ -322,6 +327,15 @@ impl Daemon {
         attempt: u64,
         commands: Vec<String>,
     ) -> Result<(), DaemonError> {
+        let time_limit_of_a_command = match self
+            .run(task)?
+            .state
+            .current_step()
+            .and_then(|step| step.gate_timeout_milliseconds)
+        {
+            Some(milliseconds) => Duration::from_millis(milliseconds),
+            None => self.project_settings(&task.project)?.gate_timeout(),
+        };
         let reports = self.reports.clone();
         self.last_gate_serial += 1;
         let serial = self.last_gate_serial;
@@ -333,6 +347,7 @@ impl Daemon {
             attempt,
             &copy_directory,
             commands,
+            time_limit_of_a_command,
             reports,
         )));
         Ok(())
@@ -347,15 +362,20 @@ impl Daemon {
                     return Ok(());
                 }
                 run.work = None;
-                let (exit_code, output) = match teardown {
-                    Ok(outcome) => (outcome.exit_code(), outcome.output().to_owned()),
-                    Err(failure) => (None, failure),
+                let (exit_code, timed_out, output) = match teardown {
+                    Ok(outcome) => (
+                        outcome.exit_code(),
+                        outcome.timed_out(),
+                        outcome.output().to_owned(),
+                    ),
+                    Err(failure) => (None, false, failure),
                 };
                 self.handle(
                     task,
                     TaskCommand::RecordCopyScript {
                         script: CopyScript::Teardown,
                         exit_code,
+                        timed_out,
                     },
                     Some(output.as_bytes()),
                 )?;
@@ -401,6 +421,7 @@ impl Daemon {
                 attempt,
                 command,
                 exit_code,
+                timed_out,
                 duration_milliseconds,
                 output,
             } => {
@@ -411,6 +432,7 @@ impl Daemon {
                             attempt,
                             command,
                             exit_code,
+                            timed_out,
                             duration_milliseconds,
                         },
                         Some(output.as_bytes()),
@@ -422,7 +444,11 @@ impl Daemon {
                     duration_milliseconds: Some(duration_milliseconds),
                     ..occurrence_that_came_late(
                         task,
-                        EventKind::GateCommandFinished { command, exit_code },
+                        EventKind::GateCommandFinished {
+                            command,
+                            exit_code,
+                            timed_out,
+                        },
                     )
                 };
                 self.record(
@@ -486,15 +512,20 @@ impl Daemon {
             )?;
             self.record(&task.project, copy_created, None)?;
         }
-        let (exit_code, output) = match preparation.setup {
-            Ok(outcome) => (outcome.exit_code(), outcome.output().to_owned()),
-            Err(failure) => (None, failure),
+        let (exit_code, timed_out, output) = match preparation.setup {
+            Ok(outcome) => (
+                outcome.exit_code(),
+                outcome.timed_out(),
+                outcome.output().to_owned(),
+            ),
+            Err(failure) => (None, false, failure),
         };
         self.handle(
             task,
             TaskCommand::RecordCopyScript {
                 script: CopyScript::Setup,
                 exit_code,
+                timed_out,
             },
             Some(output.as_bytes()),
         )?;

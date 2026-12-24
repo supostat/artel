@@ -149,6 +149,7 @@ fn signal_gate_and_copy_kinds_carry_their_own_fields() {
             EventKind::CopyScriptFinished {
                 script: CopyScript::Teardown,
                 exit_code: Some(0),
+                timed_out: false,
             },
             json!({ "type": "copy_script_finished", "script": "teardown", "exit_code": 0 }),
         ),
@@ -174,8 +175,25 @@ fn signal_gate_and_copy_kinds_carry_their_own_fields() {
             EventKind::GateCommandFinished {
                 command: "cargo test".to_owned(),
                 exit_code: Some(101),
+                timed_out: false,
             },
             json!({ "type": "gate_command_finished", "command": "cargo test", "exit_code": 101 }),
+        ),
+        (
+            EventKind::GateCommandFinished {
+                command: "cargo test".to_owned(),
+                exit_code: None,
+                timed_out: true,
+            },
+            json!({ "type": "gate_command_finished", "command": "cargo test", "timed_out": true }),
+        ),
+        (
+            EventKind::CopyScriptFinished {
+                script: CopyScript::Setup,
+                exit_code: None,
+                timed_out: true,
+            },
+            json!({ "type": "copy_script_finished", "script": "setup", "timed_out": true }),
         ),
         (
             EventKind::GateFinished { passed: false },
@@ -278,6 +296,7 @@ fn absent_optional_fields_of_a_kind_are_not_written() {
             EventKind::GateCommandFinished {
                 command: "cargo test".to_owned(),
                 exit_code: None,
+                timed_out: false,
             },
             json!({ "type": "gate_command_finished", "command": "cargo test" }),
         ),

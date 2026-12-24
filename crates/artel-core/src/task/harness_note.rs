@@ -1,6 +1,6 @@
 use artel_proto::BodyReference;
 
-use super::{FailedGateCommand, Remark, Rework};
+use super::{FailedGateCommand, Remark, Rework, last_lines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessNote {
@@ -109,12 +109,6 @@ fn gate_failure_text(
     }
     text.push_str("\n\nFix the cause and signal again that the step is ready.");
     text
-}
-
-fn last_lines(text: &str, line_count: u32) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let kept_line_count = usize::try_from(line_count).unwrap_or(usize::MAX);
-    lines[lines.len().saturating_sub(kept_line_count)..].join("\n")
 }
 
 fn rework_text(step: &str, rework: &Rework) -> String {

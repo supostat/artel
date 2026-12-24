@@ -73,6 +73,7 @@ async fn gate_interrupted_by_the_restart_runs_again_as_the_same_attempt() {
                 &EventKind::GateCommandFinished {
                     command: command.clone(),
                     exit_code: Some(0),
+                    timed_out: false,
                 }
             ),
             (Some(1), &EventKind::GateFinished { passed: true }),

@@ -272,8 +272,12 @@ impl TaskState {
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
-            EventKind::CopyScriptFinished { script, exit_code } => {
-                self.finish_copy_script(*script, *exit_code, body);
+            EventKind::CopyScriptFinished {
+                script,
+                exit_code,
+                timed_out,
+            } => {
+                self.finish_copy_script(*script, *exit_code, *timed_out, body);
             }
             EventKind::SessionOpened { session } => self.open_session(session, occurrence),
             EventKind::EngagementFailed { reason } => {
@@ -313,8 +317,20 @@ impl TaskState {
                 occurrence,
             ),
             EventKind::PermissionDecided { request, .. } => self.settle_permission_request(request),
-            EventKind::GateCommandFinished { command, exit_code } => {
-                self.finish_gate_command(command, *exit_code, body, occurrence);
+            EventKind::GateCommandFinished {
+                command,
+                exit_code,
+                timed_out,
+            } => {
+                let failed_command = FailedGateCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: *timed_out,
+                    output: body.cloned(),
+                };
+                if *exit_code != Some(0) {
+                    self.fail_gate_command(failed_command, occurrence);
+                }
             }
             EventKind::GateFinished { passed } => self.finish_gate(*passed, occurrence),
             EventKind::GateCancelled => self.cancel_gate(occurrence),
@@ -480,6 +496,7 @@ impl TaskState {
         &mut self,
         script: CopyScript,
         exit_code: Option<i32>,
+        timed_out: bool,
         output: Option<&BodyReference>,
     ) {
         let task_is_closed = matches!(self.activity, Activity::Closed { .. });
@@ -491,6 +508,7 @@ impl TaskState {
                 } else {
                     CopyState::SetupFailed {
                         exit_code,
+                        timed_out,
                         output: output.cloned(),
                     }
                 }
@@ -712,21 +730,10 @@ impl TaskState {
             .retain(|permission_request| permission_request.request != request);
     }
 
-    fn finish_gate_command(
-        &mut self,
-        command: &str,
-        exit_code: Option<i32>,
-        output: Option<&BodyReference>,
-        occurrence: &Occurrence,
-    ) {
-        let command_passed = exit_code == Some(0);
-        if self.runs_the_gate_of(occurrence) && !command_passed {
+    fn fail_gate_command(&mut self, failed_command: FailedGateCommand, occurrence: &Occurrence) {
+        if self.runs_the_gate_of(occurrence) {
             self.move_to(StepPhase::GateRunning {
-                failed_command: Some(FailedGateCommand {
-                    command: command.to_owned(),
-                    exit_code,
-                    output: output.cloned(),
-                }),
+                failed_command: Some(failed_command),
             });
         }
     }
@@ -1100,11 +1107,16 @@ impl TaskState {
                 let StepPhase::AtAttemptCeiling { failed_command } = &visit.phase else {
                     return None;
                 };
-                AttentionMatter::AttemptCeiling(DecisionPoint::attempt_ceiling(
-                    &self.steps[visit.step],
-                    visit.attempt,
-                    failed_command.as_ref().map(FailedGateCommand::failure),
-                ))
+                AttentionMatter::AttemptCeiling {
+                    decision_point: DecisionPoint::attempt_ceiling(
+                        &self.steps[visit.step],
+                        visit.attempt,
+                        failed_command.as_ref().map(FailedGateCommand::failure),
+                    ),
+                    output: failed_command
+                        .as_ref()
+                        .and_then(|failed_command| failed_command.output.clone()),
+                }
             }
             AttentionSubject::ReturnCeiling => {
                 AttentionMatter::ReturnCeiling(DecisionPoint::return_ceiling(self.current_step()?))
@@ -1122,11 +1134,17 @@ impl TaskState {
                 }
             }
             AttentionSubject::CopySetupFailed => {
-                let CopyState::SetupFailed { exit_code, output } = &self.copy else {
+                let CopyState::SetupFailed {
+                    exit_code,
+                    timed_out,
+                    output,
+                } = &self.copy
+                else {
                     return None;
                 };
                 AttentionMatter::CopySetupFailed {
                     exit_code: *exit_code,
+                    timed_out: *timed_out,
                     output: output.clone(),
                 }
             }
@@ -1265,9 +1283,18 @@ impl TaskState {
         time: Timestamp,
     ) -> Result<Occurrence, TaskCommandRefusal> {
         Ok(match command {
-            TaskCommand::RecordCopyScript { script, exit_code } => {
-                self.occurrence(time, EventKind::CopyScriptFinished { script, exit_code })
-            }
+            TaskCommand::RecordCopyScript {
+                script,
+                exit_code,
+                timed_out,
+            } => self.occurrence(
+                time,
+                EventKind::CopyScriptFinished {
+                    script,
+                    exit_code,
+                    timed_out,
+                },
+            ),
             TaskCommand::RecordSessionOpened {
                 role,
                 agent,
@@ -1350,12 +1377,17 @@ impl TaskState {
                 attempt,
                 command,
                 exit_code,
+                timed_out,
                 duration_milliseconds,
             } => {
                 let mut occurrence = self.occurrence_of_gate_attempt(
                     time,
                     attempt,
-                    EventKind::GateCommandFinished { command, exit_code },
+                    EventKind::GateCommandFinished {
+                        command,
+                        exit_code,
+                        timed_out,
+                    },
                 );
                 occurrence.duration_milliseconds = Some(duration_milliseconds);
                 occurrence

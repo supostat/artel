@@ -69,6 +69,7 @@ async fn failed_setup_is_shown_to_the_human_with_its_output_and_no_turn_starts()
         EventKind::CopyScriptFinished {
             script: CopyScript::Setup,
             exit_code: Some(4),
+            timed_out: false,
         }
     );
     assert_eq!(failure.reason, AttentionReason::CopySetupFailed);
@@ -117,10 +118,12 @@ async fn answer_retry_runs_setup_again_in_the_same_copy_and_the_first_turn_start
             &EventKind::CopyScriptFinished {
                 script: CopyScript::Setup,
                 exit_code: Some(4),
+                timed_out: false,
             },
             &EventKind::CopyScriptFinished {
                 script: CopyScript::Setup,
                 exit_code: Some(0),
+                timed_out: false,
             },
         ]
     );
@@ -187,6 +190,7 @@ async fn copy_that_cannot_be_created_is_shown_with_the_reason_and_can_be_abandon
         EventKind::CopyScriptFinished {
             script: CopyScript::Teardown,
             exit_code: None,
+            timed_out: false,
         }
     );
     assert_eq!(
@@ -271,10 +275,12 @@ async fn setup_that_does_not_end_is_stopped_when_its_task_is_abandoned() {
             &EventKind::CopyScriptFinished {
                 script: CopyScript::Setup,
                 exit_code: None,
+                timed_out: false,
             },
             &EventKind::CopyScriptFinished {
                 script: CopyScript::Teardown,
                 exit_code: Some(0),
+                timed_out: false,
             },
         ]
     );

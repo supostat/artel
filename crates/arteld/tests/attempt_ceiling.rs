@@ -107,6 +107,7 @@ async fn third_red_gate_stops_the_step_and_the_answer_abandon_closes_the_task() 
         EventKind::CopyScriptFinished {
             script: CopyScript::Teardown,
             exit_code: Some(0),
+            timed_out: false,
         }
     );
     assert_eq!(

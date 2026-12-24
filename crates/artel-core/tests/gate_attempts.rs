@@ -1,6 +1,6 @@
 mod task_in_journal;
 
-use artel_core::attention::{AttentionAnswer, DecisionOption};
+use artel_core::attention::{AttentionAnswer, AttentionMatter, DecisionOption};
 use artel_core::task::{Effect, FailedGateCommand, HarnessNote, TaskCommand, TaskCommandRefusal};
 use artel_proto::{AttentionReason, EventKind, TaskOutcome};
 use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds, prompt_of};
@@ -73,6 +73,7 @@ fn red_gate_gives_the_agent_a_turn_about_the_failed_command() {
                 failed_command: Some(FailedGateCommand {
                     command: "cargo test".to_owned(),
                     exit_code: Some(101),
+                    timed_out: false,
                     output: output_of_the_command,
                 }),
             }),
@@ -104,6 +105,51 @@ fn turn_after_a_red_gate_carries_the_tail_of_the_output() {
 }
 
 #[test]
+fn gate_over_its_time_limit_spends_the_attempt_and_the_agent_learns_why() {
+    let mut task = task_with_a_running_gate(IMPLEMENT_WITH_TWO_ATTEMPTS);
+
+    let events = task.time_out_the_gate_on("cargo test", "running 2 tests\n");
+
+    assert_eq!(kinds(&events), [EventKind::GateFinished { passed: false }]);
+    let prompt = task.due_prompt();
+    assert_eq!(
+        task.render(&prompt),
+        "Gate attempt 1 failed: `cargo test` was stopped because it ran longer than its time \
+         limit.\n\n\
+         The end of its output:\n\
+         running 2 tests\n\n\
+         Fix the cause and signal again that the step is ready."
+    );
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    assert_eq!(task.state().attempt(), Some(2));
+}
+
+#[test]
+fn ceiling_after_a_time_limit_carries_the_reason_and_the_output() {
+    let mut task = task_with_a_running_gate(IMPLEMENT_WITH_TWO_ATTEMPTS);
+    task.fail_the_gate_on("cargo test", 101, TEST_OUTPUT);
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+
+    task.time_out_the_gate_on("cargo test", "running 2 tests\n");
+
+    let AttentionMatter::AttemptCeiling {
+        decision_point,
+        output: Some(output),
+    } = task.only_attention_item().matter
+    else {
+        panic!("no attempt ceiling with an output");
+    };
+    assert_eq!(
+        decision_point.rationale.as_deref(),
+        Some(
+            "The last attempt failed: `cargo test` was stopped because it ran longer than its \
+             time limit."
+        )
+    );
+    assert_eq!(task.body_text(&output), "running 2 tests\n");
+}
+
+#[test]
 fn command_that_passed_is_not_named_as_the_failed_one() {
     let mut task = task_with_a_running_gate(IMPLEMENT_WITH_TWO_ATTEMPTS);
     task.handle_with_output(
@@ -111,6 +157,7 @@ fn command_that_passed_is_not_named_as_the_failed_one() {
             attempt: 1,
             command: "cargo build".to_owned(),
             exit_code: Some(0),
+            timed_out: false,
             duration_milliseconds: 900,
         },
         "Finished",

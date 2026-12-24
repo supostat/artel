@@ -53,6 +53,7 @@ impl TasksInJournal {
                 TaskCommand::RecordCopyScript {
                     script: CopyScript::Setup,
                     exit_code: Some(0),
+                    timed_out: false,
                 },
             );
         }

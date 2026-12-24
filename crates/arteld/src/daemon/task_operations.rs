@@ -1,6 +1,9 @@
-use artel_core::attention::{AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption};
-use artel_core::settings::ProjectSettings;
-use artel_core::task::{Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState};
+use artel_core::attention::{
+    AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
+};
+use artel_core::task::{
+    Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState, last_lines,
+};
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
     AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
@@ -31,8 +34,7 @@ impl Daemon {
             .data_directory
             .project_directory(&project)
             .map_err(DaemonError::from)?;
-        let project_settings =
-            ProjectSettings::load(&project_directory, &self.settings).map_err(DaemonError::from)?;
+        let project_settings = self.project_settings(&project)?;
         let template = WorkflowTemplate::find(
             &workflow,
             &project_directory,
@@ -289,19 +291,19 @@ impl Daemon {
         match matter {
             AttentionMatter::StepApproval(decision_point)
             | AttentionMatter::AgentQuestion(decision_point)
-            | AttentionMatter::AttemptCeiling(decision_point)
             | AttentionMatter::ReturnCeiling(decision_point) => {
-                listed.question = decision_point.question;
-                listed.options = decision_point
-                    .options
-                    .into_iter()
-                    .map(|option| AttentionOption {
-                        id: option.id,
-                        label: option.label,
-                    })
-                    .collect();
-                listed.recommended = decision_point.recommended;
-                listed.rationale = decision_point.rationale;
+                show_decision_point(&mut listed, decision_point);
+            }
+            AttentionMatter::AttemptCeiling {
+                decision_point,
+                output,
+            } => {
+                show_decision_point(&mut listed, decision_point);
+                if let Some(output) = self.text_of_body(task, output)? {
+                    let output_tail_lines =
+                        self.project_settings(&task.project)?.gate_output_tail();
+                    listed.output = Some(last_lines(&output, output_tail_lines));
+                }
             }
             AttentionMatter::PermissionRequest(permission_request) => {
                 listed.question = permission_request.description;
@@ -317,14 +319,21 @@ impl Daemon {
             AttentionMatter::Blocked { reason } => {
                 listed.question = format!("The agent cannot go on: {reason}");
             }
-            AttentionMatter::CopySetupFailed { exit_code, output } => {
-                listed.question = match exit_code {
-                    Some(exit_code) => format!(
+            AttentionMatter::CopySetupFailed {
+                exit_code,
+                timed_out,
+                output,
+            } => {
+                listed.question = match (timed_out, exit_code) {
+                    (true, _) => "`setup` of the working copy was stopped because it ran longer \
+                                  than its time limit. Run it again or abandon the task?"
+                        .to_owned(),
+                    (false, Some(exit_code)) => format!(
                         "`setup` of the working copy failed with exit code {exit_code}. \
                          Run it again or abandon the task?"
                     ),
-                    None => "The working copy could not be prepared. \
-                             Try again or abandon the task?"
+                    (false, None) => "The working copy could not be prepared. \
+                                      Try again or abandon the task?"
                         .to_owned(),
                 };
                 listed.options = retry_or_abandon("Prepare the working copy again");
@@ -358,6 +367,20 @@ impl Daemon {
         let written = self.journal(&task.project)?.read_body(&body)?;
         Ok(Some(String::from_utf8_lossy(&written).into_owned()))
     }
+}
+
+fn show_decision_point(listed: &mut ListedAttention, decision_point: DecisionPoint) {
+    listed.question = decision_point.question;
+    listed.options = decision_point
+        .options
+        .into_iter()
+        .map(|option| AttentionOption {
+            id: option.id,
+            label: option.label,
+        })
+        .collect();
+    listed.recommended = decision_point.recommended;
+    listed.rationale = decision_point.rationale;
 }
 
 fn retry_or_abandon(what_retry_does: &str) -> Vec<AttentionOption> {

@@ -140,6 +140,7 @@ fn failed_command_of_a_past_gate_attempt_is_recorded_and_changes_nothing() {
             attempt: 1,
             command: "cargo test".to_owned(),
             exit_code: Some(101),
+            timed_out: false,
             duration_milliseconds: 700,
         },
         "late output of the cancelled gate",
@@ -158,6 +159,7 @@ fn gate_result_written_without_a_step_never_moves_the_gate_with_the_same_attempt
         EventKind::GateCommandFinished {
             command: "cargo test".to_owned(),
             exit_code: Some(101),
+            timed_out: false,
         },
         EventKind::GateFinished { passed: true },
         EventKind::GateCancelled,

@@ -121,6 +121,7 @@ fn task_with_a_failed_copy_setup() -> (TaskInJournal, u64) {
         TaskCommand::RecordCopyScript {
             script: CopyScript::Setup,
             exit_code: Some(2),
+            timed_out: false,
         },
         "npm ERR! network unreachable",
     );
@@ -652,6 +653,7 @@ fn failed_copy_setup_shows_the_exit_code_and_the_output_of_the_script() {
     assert_eq!(attention_item.number, raised_by);
     let AttentionMatter::CopySetupFailed {
         exit_code,
+        timed_out: false,
         output: Some(output),
     } = attention_item.matter
     else {
@@ -660,6 +662,26 @@ fn failed_copy_setup_shows_the_exit_code_and_the_output_of_the_script() {
     assert_eq!(exit_code, Some(2));
     assert_eq!(task.body_text(&output), "npm ERR! network unreachable");
     assert_eq!(task.effects(), []);
+}
+
+#[test]
+fn copy_setup_over_its_time_limit_is_told_apart_from_a_failed_one() {
+    let mut task = TaskInJournal::created_from(PLAN_WITH_APPROVAL);
+
+    task.handle(TaskCommand::RecordCopyScript {
+        script: CopyScript::Setup,
+        exit_code: None,
+        timed_out: true,
+    });
+
+    assert_eq!(
+        task.only_attention_item().matter,
+        AttentionMatter::CopySetupFailed {
+            exit_code: None,
+            timed_out: true,
+            output: None,
+        }
+    );
 }
 
 #[test]

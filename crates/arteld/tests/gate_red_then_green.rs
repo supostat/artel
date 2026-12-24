@@ -68,6 +68,7 @@ async fn red_gate_gives_the_agent_the_end_of_its_output_and_the_second_attempt_p
         EventKind::GateCommandFinished {
             command: "sh check.sh".to_owned(),
             exit_code: Some(7),
+            timed_out: false,
         }
     );
     assert_eq!(red_command.occurrence.attempt, Some(1));
@@ -78,6 +79,7 @@ async fn red_gate_gives_the_agent_the_end_of_its_output_and_the_second_attempt_p
         EventKind::GateCommandFinished {
             command: "sh check.sh".to_owned(),
             exit_code: Some(0),
+            timed_out: false,
         }
     );
     assert_eq!(stage.body_text(green_command), OUTPUT_OF_THE_GREEN_CHECK);
@@ -156,6 +158,7 @@ gate = ["echo first", "echo second; exit 3", "echo third"]
                 EventKind::GateCommandFinished {
                     command: "echo first".to_owned(),
                     exit_code: Some(0),
+                    timed_out: false,
                 },
                 "first\n".to_owned()
             ),
@@ -163,6 +166,7 @@ gate = ["echo first", "echo second; exit 3", "echo third"]
                 EventKind::GateCommandFinished {
                     command: "echo second; exit 3".to_owned(),
                     exit_code: Some(3),
+                    timed_out: false,
                 },
                 "second\n".to_owned()
             ),

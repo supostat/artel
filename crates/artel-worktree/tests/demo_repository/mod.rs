@@ -24,6 +24,10 @@ impl ScriptWatch for NeverStopped {
         false
     }
 
+    fn time_is_up(&self) -> bool {
+        false
+    }
+
     fn command_started(&self, _shell: u32) {}
 
     fn command_ended(&self) {}

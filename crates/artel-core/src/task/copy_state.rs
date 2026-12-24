@@ -6,6 +6,7 @@ pub(super) enum CopyState {
     Ready,
     SetupFailed {
         exit_code: Option<i32>,
+        timed_out: bool,
         output: Option<BodyReference>,
     },
     Folded,

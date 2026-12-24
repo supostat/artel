@@ -152,11 +152,16 @@ fn setup_and_teardown_of_the_settings_run_as_scripts_of_the_copy() {
 #[derive(Default)]
 struct StoppedAfterTheFirstCommand {
     a_command_ended: Cell<bool>,
+    by_the_time_limit: bool,
 }
 
 impl ScriptWatch for StoppedAfterTheFirstCommand {
     fn stop_is_requested(&self) -> bool {
-        self.a_command_ended.get()
+        self.a_command_ended.get() && !self.by_the_time_limit
+    }
+
+    fn time_is_up(&self) -> bool {
+        self.a_command_ended.get() && self.by_the_time_limit
     }
 
     fn command_started(&self, _shell: u32) {}
@@ -170,6 +175,10 @@ struct KilledAtTheStart;
 
 impl ScriptWatch for KilledAtTheStart {
     fn stop_is_requested(&self) -> bool {
+        false
+    }
+
+    fn time_is_up(&self) -> bool {
         false
     }
 
@@ -229,6 +238,29 @@ fn script_stopped_between_commands_does_not_start_the_next_one() {
 
     assert!(!outcome.succeeded());
     assert_eq!(outcome.exit_code(), None);
+    assert!(!outcome.timed_out());
+    assert_eq!(outcome.output(), "$ echo first\nfirst\n");
+    assert!(!copy.directory().join("never.log").exists());
+}
+
+#[test]
+fn script_whose_time_is_up_does_not_start_the_next_command_and_says_why() {
+    let repository = DemoRepository::new();
+    let copy = copy_in(&repository);
+
+    let outcome = copy
+        .run_script(
+            &commands(&["echo first", "echo after > never.log"]),
+            &StoppedAfterTheFirstCommand {
+                by_the_time_limit: true,
+                ..StoppedAfterTheFirstCommand::default()
+            },
+        )
+        .unwrap();
+
+    assert!(!outcome.succeeded());
+    assert_eq!(outcome.exit_code(), None);
+    assert!(outcome.timed_out());
     assert_eq!(outcome.output(), "$ echo first\nfirst\n");
     assert!(!copy.directory().join("never.log").exists());
 }

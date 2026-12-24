@@ -1,4 +1,6 @@
+use std::cell::OnceCell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use artel_worktree::ScriptWatch;
 
@@ -10,13 +12,17 @@ pub struct CopyScriptRun {
 
 pub struct CopyScriptWatch {
     stop: Arc<ShellStop>,
+    time_limit: Duration,
+    deadline: OnceCell<Option<Instant>>,
 }
 
 impl CopyScriptRun {
-    pub fn with_its_watch() -> (Self, CopyScriptWatch) {
+    pub fn with_its_watch(time_limit: Duration) -> (Self, CopyScriptWatch) {
         let stop = Arc::new(ShellStop::default());
         let watch = CopyScriptWatch {
             stop: Arc::clone(&stop),
+            time_limit,
+            deadline: OnceCell::new(),
         };
         (Self { stop }, watch)
     }
@@ -37,8 +43,15 @@ impl ScriptWatch for CopyScriptWatch {
         self.stop.is_requested()
     }
 
+    fn time_is_up(&self) -> bool {
+        self.stop.time_is_up()
+    }
+
     fn command_started(&self, shell: u32) {
-        self.stop.watch(shell);
+        let deadline_of_the_script = *self
+            .deadline
+            .get_or_init(|| Instant::now().checked_add(self.time_limit));
+        self.stop.watch(shell, deadline_of_the_script);
     }
 
     fn command_ended(&self) {

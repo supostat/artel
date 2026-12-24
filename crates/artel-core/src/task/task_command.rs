@@ -9,6 +9,7 @@ pub enum TaskCommand {
     RecordCopyScript {
         script: CopyScript,
         exit_code: Option<i32>,
+        timed_out: bool,
     },
     RecordSessionOpened {
         role: String,
@@ -49,6 +50,7 @@ pub enum TaskCommand {
         attempt: u64,
         command: String,
         exit_code: Option<i32>,
+        timed_out: bool,
         duration_milliseconds: u64,
     },
     RecordGateFinished {

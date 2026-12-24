@@ -5,7 +5,7 @@ use artel_core::attention::{
 };
 use artel_core::settings::DecisionMode;
 use artel_core::task::TaskCommand;
-use artel_proto::CopyScript;
+use artel_proto::{CopyScript, EventKind};
 use task_in_journal::TaskInJournal;
 
 const PLAN_WITH_APPROVAL: &str = r#"
@@ -195,24 +195,34 @@ fn recommendation_that_is_not_among_the_options_is_not_shown() {
 #[test]
 fn attempt_ceiling_asks_for_more_attempts_or_abandoning() {
     let task = task_at_the_attempt_ceiling();
+    let output_of_the_command = task
+        .events()
+        .into_iter()
+        .find(|event| matches!(event.occurrence.kind, EventKind::GateCommandFinished { .. }))
+        .unwrap()
+        .body;
+    assert!(output_of_the_command.is_some());
 
     let attention_item = task.only_attention_item();
 
     assert_eq!(
         attention_item.matter,
-        AttentionMatter::AttemptCeiling(DecisionPoint {
-            question: "The gate of step `implement` failed on attempt 1, the last one allowed. \
-                       Give the step more attempts or abandon the task?"
-                .to_owned(),
-            options: vec![
-                option("continue", "Allow more attempts: 1"),
-                option("abandon", "Abandon the task"),
-            ],
-            recommended: None,
-            rationale: Some(
-                "The last attempt failed: `cargo test` exited with code 101.".to_owned()
-            ),
-        })
+        AttentionMatter::AttemptCeiling {
+            decision_point: DecisionPoint {
+                question: "The gate of step `implement` failed on attempt 1, the last one \
+                           allowed. Give the step more attempts or abandon the task?"
+                    .to_owned(),
+                options: vec![
+                    option("continue", "Allow more attempts: 1"),
+                    option("abandon", "Abandon the task"),
+                ],
+                recommended: None,
+                rationale: Some(
+                    "The last attempt failed: `cargo test` exited with code 101.".to_owned()
+                ),
+            },
+            output: output_of_the_command,
+        }
     );
 }
 
@@ -279,6 +289,7 @@ fn items_that_are_not_decisions_carry_no_decision_point() {
     task.handle(TaskCommand::RecordCopyScript {
         script: CopyScript::Setup,
         exit_code: Some(2),
+        timed_out: false,
     });
 
     let attention_item = task.only_attention_item();

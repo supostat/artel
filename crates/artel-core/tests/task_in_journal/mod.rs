@@ -115,6 +115,7 @@ impl TaskInJournal {
         self.handle(TaskCommand::RecordCopyScript {
             script: CopyScript::Setup,
             exit_code: Some(0),
+            timed_out: false,
         });
     }
 
@@ -194,7 +195,28 @@ impl TaskInJournal {
                 attempt,
                 command: command.to_owned(),
                 exit_code: Some(exit_code),
+                timed_out: false,
                 duration_milliseconds: 1_500,
+            },
+            output,
+        );
+        self.handle(TaskCommand::RecordGateFinished {
+            attempt,
+            passed: false,
+        })
+    }
+
+    pub fn time_out_the_gate_on(&mut self, command: &str, output: &str) -> Vec<Event> {
+        let Effect::RunGate { attempt, .. } = self.only_effect() else {
+            panic!("no gate is due: {:?}", self.effects());
+        };
+        self.handle_with_output(
+            TaskCommand::RecordGateCommand {
+                attempt,
+                command: command.to_owned(),
+                exit_code: None,
+                timed_out: true,
+                duration_milliseconds: 900_000,
             },
             output,
         );

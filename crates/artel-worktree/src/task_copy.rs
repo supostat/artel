@@ -4,9 +4,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::command_output::CommandOutput;
 use super::git::Git;
-use super::{Checkpoint, CopyError, ScriptOutcome, ScriptWatch};
+use super::{Checkpoint, CommandOutput, CopyError, ScriptOutcome, ScriptWatch};
 
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
@@ -54,8 +53,11 @@ impl TaskCopy {
     ) -> Result<ScriptOutcome, CopyError> {
         let mut output = String::new();
         for command in commands {
-            if watch.stop_is_requested() {
-                return Ok(ScriptOutcome::new(None, output));
+            if watch.stop_is_requested() || watch.time_is_up() {
+                return Ok(ScriptOutcome::of_a_stopped_script(
+                    watch.time_is_up(),
+                    output,
+                ));
             }
             output.push_str(&format!("$ {command}\n"));
             let (exit_code, command_output) = self
@@ -65,11 +67,17 @@ impl TaskCopy {
             if !output.ends_with('\n') {
                 output.push('\n');
             }
+            if exit_code.is_none() {
+                return Ok(ScriptOutcome::of_a_stopped_script(
+                    watch.time_is_up(),
+                    output,
+                ));
+            }
             if exit_code != Some(0) {
-                return Ok(ScriptOutcome::new(exit_code, output));
+                return Ok(ScriptOutcome::of_a_script_that_ended(exit_code, output));
             }
         }
-        Ok(ScriptOutcome::new(Some(0), output))
+        Ok(ScriptOutcome::of_a_script_that_ended(Some(0), output))
     }
 
     pub fn head_commit(&self) -> Result<String, CopyError> {

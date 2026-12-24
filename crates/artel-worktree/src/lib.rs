@@ -13,6 +13,7 @@ mod title_slug;
 mod uncommitted_changes;
 
 pub use checkpoint::Checkpoint;
+pub use command_output::CommandOutput;
 pub use copy_error::CopyError;
 pub use copy_settings::CopySettings;
 pub use copy_settings_error::CopySettingsError;

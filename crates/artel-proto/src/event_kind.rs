@@ -1,3 +1,5 @@
+use std::ops::Not;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +51,8 @@ pub enum EventKind {
         script: CopyScript,
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Not::not")]
+        timed_out: bool,
     },
     CopyRemoved {
         directory: String,
@@ -118,6 +122,8 @@ pub enum EventKind {
         command: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Not::not")]
+        timed_out: bool,
     },
     GateFinished {
         passed: bool,

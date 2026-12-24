@@ -137,6 +137,7 @@ async fn result_of_a_stopped_gate_is_written_with_its_attempt_and_moves_nothing(
                 &EventKind::GateCommandFinished {
                     command: "test -f released.txt || sleep 300".to_owned(),
                     exit_code: None,
+                    timed_out: false,
                 },
                 Some(1),
                 None

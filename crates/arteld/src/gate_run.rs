@@ -1,13 +1,14 @@
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use artel_agents::start_time_of_process;
 use artel_proto::TaskAddress;
+use artel_worktree::CommandOutput;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::shell_stop::ShellStop;
@@ -26,6 +27,7 @@ struct GateThread {
     gate: u64,
     attempt: u64,
     directory: PathBuf,
+    time_limit_of_a_command: Duration,
     reports: UnboundedSender<WorkReport>,
     stop: Arc<ShellStop>,
 }
@@ -37,6 +39,7 @@ impl GateRun {
         attempt: u64,
         directory: &Path,
         commands: Vec<String>,
+        time_limit_of_a_command: Duration,
         reports: UnboundedSender<WorkReport>,
     ) -> Self {
         let stop = Arc::new(ShellStop::default());
@@ -45,6 +48,7 @@ impl GateRun {
             gate: serial,
             attempt,
             directory: directory.to_owned(),
+            time_limit_of_a_command,
             reports,
             stop: Arc::clone(&stop),
         };
@@ -87,6 +91,7 @@ impl GateThread {
                 attempt: self.attempt,
                 command: command.clone(),
                 exit_code,
+                timed_out: exit_code.is_none() && self.stop.time_is_up(),
                 duration_milliseconds: u64::try_from(started.elapsed().as_millis())
                     .unwrap_or(u64::MAX),
                 output,
@@ -108,21 +113,21 @@ impl GateThread {
     }
 
     fn run_through_shell(&self, command: &str) -> io::Result<(Option<i32>, String)> {
-        let (mut output_reader, output_writer) = io::pipe()?;
-        let error_writer = output_writer.try_clone()?;
-        let mut shell = Command::new("sh");
-        shell
+        let output = CommandOutput::new()?;
+        let mut running_command = Command::new("sh")
             .arg("-c")
             .arg(command)
             .current_dir(&self.directory)
             .process_group(OWN_PROCESS_GROUP)
             .stdin(Stdio::null())
-            .stdout(output_writer)
-            .stderr(error_writer);
-        let mut running_command = shell.spawn()?;
-        drop(shell);
+            .stdout(output.writer()?)
+            .stderr(output.writer()?)
+            .spawn()?;
         let pid = running_command.id();
-        self.stop.watch(pid);
+        self.stop.watch(
+            pid,
+            Instant::now().checked_add(self.time_limit_of_a_command),
+        );
         self.report(WorkNews::GateCommandStarted {
             gate: self.gate,
             attempt: self.attempt,
@@ -130,15 +135,9 @@ impl GateThread {
             pid,
             started_at: start_time_of_process(pid),
         });
-        let mut output = Vec::new();
-        let read = output_reader.read_to_end(&mut output);
         let exit_status = running_command.wait();
         self.stop.forget_the_shell();
-        read?;
-        Ok((
-            exit_status?.code(),
-            String::from_utf8_lossy(&output).into_owned(),
-        ))
+        Ok((exit_status?.code(), output.written_so_far()?))
     }
 
     fn report(&self, news: WorkNews) {
