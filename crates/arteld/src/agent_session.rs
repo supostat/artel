@@ -1,8 +1,8 @@
 use std::thread::{self, JoinHandle};
 
 use artel_agents::{
-    AcpSession, AgentProcess, AgentRouter, Engagement, PermissionBoundary, PushGuard, RouterError,
-    SessionEvent, SessionSetup,
+    AcpSession, AgentProcess, AgentRouter, Engagement, LaunchFailure, PermissionBoundary,
+    PushGuard, RouterError, SessionEvent, SessionSetup,
 };
 use artel_core::settings::AcpAgent;
 use artel_proto::TaskAddress;
@@ -171,13 +171,11 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
         permission_mode: None,
         boundary,
     };
-    let launch = async |agent: &AcpAgent| -> Result<Launched, String> {
+    let launch = async |agent: &AcpAgent| -> Result<Launched, LaunchFailure> {
         if request.agent_of_the_live_session.as_deref() == Some(agent.name()) {
             return Ok(Launched::LiveSession);
         }
-        let process = AgentProcess::start(agent, &request.copy_directory, &push_guard)
-            .await
-            .map_err(|failure| failure.to_string())?;
+        let process = AgentProcess::start(agent, &request.copy_directory, &push_guard).await?;
         let session_of_this_agent_to_continue = request
             .last_session_of_the_task
             .as_ref()
@@ -191,8 +189,7 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
                 ..setup.clone()
             },
         )
-        .await
-        .map_err(|failure| failure.to_string())?;
+        .await?;
         Ok(Launched::Opened(Box::new(session)))
     };
     match AgentRouter::new(&request.roles)

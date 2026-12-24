@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use artel_agents::harness_tools::HarnessToolCall;
-use artel_agents::{AgentRejection, Casting, EventDraft, SessionEvent};
+use artel_agents::{Casting, EventDraft, SessionEvent};
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
 use artel_proto::{CopyScript, Event, EventKind, Occurrence, ShownCopy, TaskAddress};
@@ -17,6 +17,7 @@ use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::gate_run::GateRun;
+use crate::reasons_by_agent::reasons_by_agent;
 use crate::session_briefing::SessionBriefing;
 use crate::session_command::SessionCommand;
 use crate::session_engagement::{EngagedSession, SessionEngagement};
@@ -832,13 +833,6 @@ impl Daemon {
         )?;
         Ok(())
     }
-}
-
-fn reasons_by_agent(rejections: &[AgentRejection]) -> String {
-    rejections
-        .iter()
-        .map(|rejection| format!("{}: {}\n", rejection.agent, rejection.reason))
-        .collect()
 }
 
 fn stamped(

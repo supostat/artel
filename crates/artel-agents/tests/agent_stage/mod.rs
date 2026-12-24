@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use artel_agents::{
-    AcpSession, AgentProcess, PermissionBoundary, PushGuard, SessionError, SessionEvent,
-    SessionSetup,
+    AcpSession, AgentProcess, LaunchFailure, PermissionBoundary, PushGuard, SessionError,
+    SessionEvent, SessionSetup,
 };
 use artel_core::data_directory::DataDirectory;
 use artel_core::journal::Journal;
@@ -103,14 +103,10 @@ impl AgentStage {
         AcpSession::open(process, setup).await
     }
 
-    pub async fn launch(&self, agent: &AcpAgent) -> Result<AcpSession, String> {
+    pub async fn launch(&self, agent: &AcpAgent) -> Result<AcpSession, LaunchFailure> {
         let push_guard = PushGuard::of_repository(&self.copy()).unwrap();
-        let process = AgentProcess::start(agent, &self.copy(), &push_guard)
-            .await
-            .map_err(|failure| failure.to_string())?;
-        AcpSession::open(process, self.setup())
-            .await
-            .map_err(|failure| failure.to_string())
+        let process = AgentProcess::start(agent, &self.copy(), &push_guard).await?;
+        Ok(AcpSession::open(process, self.setup()).await?)
     }
 
     pub fn journal(&self) -> Journal {

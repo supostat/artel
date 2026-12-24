@@ -7,6 +7,7 @@ use super::EventDraft;
 pub struct AgentRejection {
     pub agent: String,
     pub reason: String,
+    pub printed: String,
     pub rejected_at: Timestamp,
 }
 
@@ -22,7 +23,7 @@ impl AgentRejection {
                     },
                 )
             },
-            body: None,
+            body: (!self.printed.is_empty()).then(|| self.printed.clone()),
             came_late: false,
         }
     }

@@ -108,9 +108,21 @@ async fn a_candidate_that_did_not_start_is_rejected_and_the_next_one_is_engaged(
         reasons[0]
     );
     assert!(
-        reasons[1].contains("teleport"),
-        "unexpected reason: {}",
+        !reasons[1].contains("teleport"),
+        "the reason repeats what the agent printed: {}",
         reasons[1]
+    );
+    let printed_by_agents: Vec<Option<String>> = engagement
+        .rejections
+        .iter()
+        .map(|rejection| rejection.draft().body)
+        .collect();
+    let [None, Some(printed_by_the_refusing)] = &printed_by_agents[..] else {
+        panic!("only the agent that started could print: {printed_by_agents:?}");
+    };
+    assert!(
+        printed_by_the_refusing.contains("teleport"),
+        "unexpected output: {printed_by_the_refusing}"
     );
     assert_eq!(drafts_told_in(&turn), vec![message(1, "The only turn")]);
 }

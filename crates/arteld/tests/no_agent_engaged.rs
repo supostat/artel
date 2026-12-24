@@ -4,7 +4,7 @@ mod task_stage;
 
 use std::fs;
 
-use artel_proto::{AttentionOption, AttentionReason, ChosenAnswer, TaskOutcome};
+use artel_proto::{AttentionOption, AttentionReason, ChosenAnswer, EventKind, TaskOutcome};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
 };
@@ -104,6 +104,45 @@ async fn step_whose_every_agent_was_rejected_is_shown_to_the_human_with_each_rea
     assert!(reason_of_the_second.contains(MODE_NO_AGENT_OFFERS));
     let shown = soon(client.show_task(&task)).await.unwrap();
     assert_eq!((shown.stalled, shown.last_turn), (None, 0));
+}
+
+#[tokio::test]
+async fn output_of_a_rejected_agent_is_kept_whole_and_its_last_lines_follow_the_reason() {
+    let stage = stage_with_agents_described_wrongly();
+    stage.stage.write_shared_config(
+        r#"
+[agents.noisy]
+kind = "acp"
+command = ["sh", "-c", "for number in 1 2 3 4 5 6 7; do echo line $number >&2; done"]
+env = ["PATH"]
+
+[roles]
+implement = ["noisy"]
+"#,
+    );
+    let mut client = client_with_the_project(&stage).await;
+
+    created_task(&mut client, "feature").await;
+    let events = stage.events_with_attention(1, "no_agent_engaged");
+    let no_agent = only_attention_item(&mut client).await;
+
+    let [rejected] = events_named(&events, "agent_rejected")[..] else {
+        panic!("one agent was rejected: {:#?}", names_of(&events));
+    };
+    let EventKind::AgentRejected { reason } = &rejected.occurrence.kind else {
+        panic!("not a rejection of an agent");
+    };
+    assert!(!reason.contains("line 7"), "unexpected reason: {reason}");
+    assert_eq!(
+        stage.body_text(rejected),
+        "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7"
+    );
+    assert_eq!(
+        no_agent.output.unwrap(),
+        format!(
+            "noisy: {reason}\nlast lines the agent printed:\n  line 3\n  line 4\n  line 5\n  line 6\n  line 7\n"
+        )
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
-    #[error("agent did not open a session at `{stage}`: {failure}; it printed: {printed:?}")]
+    #[error("agent did not open a session at `{stage}`: {failure}")]
     NotOpened {
         stage: &'static str,
         failure: String,

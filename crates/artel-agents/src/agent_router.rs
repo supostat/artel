@@ -1,9 +1,7 @@
-use std::fmt::Display;
-
 use artel_core::settings::{AcpAgent, AgentDescription, Roles};
 use jiff::Timestamp;
 
-use super::{AgentRejection, Casting, Engagement, RouterError};
+use super::{AgentRejection, Casting, Engagement, LaunchFailure, RouterError};
 
 const MODEL_AGENTS_RUN_NO_STEP: &str = "an agent of kind `model` does not run a step";
 
@@ -43,15 +41,15 @@ impl<'settings> AgentRouter<'settings> {
             .collect())
     }
 
-    pub async fn engage<Engaged, Failure: Display>(
+    pub async fn engage<Engaged>(
         &self,
         role: &str,
         casting: &Casting,
-        mut launch: impl AsyncFnMut(&AcpAgent) -> Result<Engaged, Failure>,
+        mut launch: impl AsyncFnMut(&AcpAgent) -> Result<Engaged, LaunchFailure>,
     ) -> Result<Engagement<Engaged>, RouterError> {
         let mut rejections = Vec::new();
         for candidate in self.candidates(role, casting)? {
-            let reason = match candidate {
+            let LaunchFailure { reason, printed } = match candidate {
                 AgentDescription::Acp(agent) => match launch(agent).await {
                     Ok(engaged) => {
                         return Ok(Engagement {
@@ -60,13 +58,17 @@ impl<'settings> AgentRouter<'settings> {
                             rejections,
                         });
                     }
-                    Err(failure) => failure.to_string(),
+                    Err(failure) => failure,
                 },
-                AgentDescription::Model(_) => MODEL_AGENTS_RUN_NO_STEP.to_owned(),
+                AgentDescription::Model(_) => LaunchFailure {
+                    reason: MODEL_AGENTS_RUN_NO_STEP.to_owned(),
+                    printed: String::new(),
+                },
             };
             rejections.push(AgentRejection {
                 agent: candidate.name().to_owned(),
                 reason,
+                printed,
                 rejected_at: Timestamp::now(),
             });
         }
