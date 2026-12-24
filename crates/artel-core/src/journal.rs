@@ -94,6 +94,10 @@ impl Journal {
         Ok(unseen_events)
     }
 
+    pub fn last_sequence_number(&self) -> u64 {
+        self.last_sequence_number
+    }
+
     pub fn read_body(&self, reference: &BodyReference) -> Result<Vec<u8>, JournalError> {
         self.body_store.read(reference)
     }

@@ -1,0 +1,78 @@
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+use crate::daemon::Daemon;
+use crate::operator_socket::OperatorSocket;
+use crate::stop_signals::StopSignals;
+
+enum FromClient {
+    Line { connection: u64, line: String },
+    Left { connection: u64 },
+}
+
+pub async fn serve(socket: OperatorSocket, mut daemon: Daemon, mut stop_signals: StopSignals) {
+    let (from_clients, mut received_from_clients) = mpsc::unbounded_channel();
+    let mut last_connection = 0;
+    loop {
+        tokio::select! {
+            () = stop_signals.first() => return,
+            accepted = socket.accept() => match accepted {
+                Ok(stream) => {
+                    last_connection += 1;
+                    attach(&mut daemon, last_connection, stream, from_clients.clone());
+                }
+                Err(source) => eprintln!("arteld: a client could not be accepted: {source}"),
+            },
+            Some(from_client) = received_from_clients.recv() => match from_client {
+                FromClient::Line { connection, line } => {
+                    tokio::task::block_in_place(|| daemon.receive_line(connection, &line));
+                }
+                FromClient::Left { connection } => daemon.close_connection(connection),
+            },
+        }
+    }
+}
+
+fn attach(
+    daemon: &mut Daemon,
+    connection: u64,
+    stream: UnixStream,
+    from_clients: UnboundedSender<FromClient>,
+) {
+    let (from_the_client, to_the_client) = stream.into_split();
+    let (lines_to_the_client, queued_lines) = mpsc::unbounded_channel();
+    daemon.open_connection(connection, lines_to_the_client);
+    tokio::spawn(read_lines(connection, from_the_client, from_clients));
+    tokio::spawn(write_lines(to_the_client, queued_lines));
+}
+
+async fn read_lines(
+    connection: u64,
+    from_the_client: OwnedReadHalf,
+    from_clients: UnboundedSender<FromClient>,
+) {
+    let mut lines = BufReader::new(from_the_client).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if from_clients
+            .send(FromClient::Line { connection, line })
+            .is_err()
+        {
+            return;
+        }
+    }
+    let _daemon_may_be_stopping = from_clients.send(FromClient::Left { connection });
+}
+
+async fn write_lines(
+    mut to_the_client: OwnedWriteHalf,
+    mut queued_lines: UnboundedReceiver<String>,
+) {
+    while let Some(mut line) = queued_lines.recv().await {
+        line.push('\n');
+        if to_the_client.write_all(line.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}

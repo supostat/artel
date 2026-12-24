@@ -341,6 +341,8 @@ impl TaskState {
                 );
             }
             EventKind::DaemonStarted
+            | EventKind::ProjectRegistered { .. }
+            | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::AgentStarted { .. }

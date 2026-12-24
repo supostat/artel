@@ -34,8 +34,12 @@ pub struct DataDirectory {
 }
 
 impl DataDirectory {
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
     pub fn initialize(root: impl Into<PathBuf>) -> Result<Self, DataDirectoryError> {
-        let data_directory = Self { root: root.into() };
+        let data_directory = Self::at(root);
         fs::create_dir_all(&data_directory.root)
             .map_err(DataDirectoryError::io(&data_directory.root))?;
         if !exists(&data_directory.root.join(".git"))? {
@@ -60,6 +64,10 @@ impl DataDirectory {
         ProjectDirectory::new(&self.root.join("projects"), project)
     }
 
+    pub fn run_directory(&self) -> PathBuf {
+        self.root.join("run")
+    }
+
     pub fn operator_socket(&self) -> PathBuf {
         self.run_directory().join("operator.sock")
     }
@@ -70,10 +78,6 @@ impl DataDirectory {
 
     pub fn tools_directory(&self) -> PathBuf {
         self.run_directory().join("tools")
-    }
-
-    fn run_directory(&self) -> PathBuf {
-        self.root.join("run")
     }
 
     fn git(&self, arguments: &[&str]) -> Result<String, DataDirectoryError> {

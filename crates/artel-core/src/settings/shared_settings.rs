@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use super::{AgentDescription, FieldPlace, RegisteredProject, Roles, SettingsError, TableReader};
 
+pub const DEFAULT_CONFIG_DIRECTORY_IN_HOME: &str = ".config/artel";
+
 const CONFIG_FILE_NAME: &str = "config.toml";
 const DEFAULT_DATA_DIRECTORY_IN_HOME: &str = ".local/share/artel";
 
@@ -15,8 +17,12 @@ pub struct SharedSettings {
 }
 
 impl SharedSettings {
+    pub fn config_file_in(config_directory: &Path) -> PathBuf {
+        config_directory.join(CONFIG_FILE_NAME)
+    }
+
     pub fn load(config_directory: &Path, home_directory: &Path) -> Result<Self, SettingsError> {
-        let config_file = config_directory.join(CONFIG_FILE_NAME);
+        let config_file = Self::config_file_in(config_directory);
         let mut document = TableReader::of_optional_file(&config_file, Some(FieldPlace::TopLevel))?;
         let data_directory = document
             .take_absolute_path("data_dir")?

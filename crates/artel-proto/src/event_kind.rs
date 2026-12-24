@@ -10,6 +10,13 @@ use crate::{
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventKind {
     DaemonStarted,
+    ProjectRegistered {
+        path: String,
+    },
+    SettingsChanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shared_config_sha256: Option<String>,
+    },
     JournalRepaired {
         file: String,
         dropped_bytes: u64,

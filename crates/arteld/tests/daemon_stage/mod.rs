@@ -1,0 +1,284 @@
+#![allow(dead_code)]
+
+use std::fs;
+use std::io::Read;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use artel_proto::{Event, EventKind};
+use tempfile::TempDir;
+
+pub const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+const DIRECTORY_WITH_A_SHORT_PATH: &str = "/tmp";
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
+
+pub struct DaemonStage {
+    arteld: PathBuf,
+    temporary_directory: TempDir,
+}
+
+pub struct RunningDaemon {
+    process: Child,
+}
+
+pub struct DaemonExit {
+    pub status: ExitStatus,
+    pub printed_errors: String,
+}
+
+impl DaemonStage {
+    pub fn new(arteld: impl Into<PathBuf>) -> Self {
+        let stage = Self {
+            arteld: arteld.into(),
+            temporary_directory: tempfile::Builder::new()
+                .prefix("artel-")
+                .tempdir_in(DIRECTORY_WITH_A_SHORT_PATH)
+                .unwrap(),
+        };
+        stage.write_shared_config("");
+        stage
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.temporary_directory.path().canonicalize().unwrap()
+    }
+
+    pub fn home_directory(&self) -> PathBuf {
+        self.root().join("home")
+    }
+
+    pub fn config_directory(&self) -> PathBuf {
+        self.root().join("config")
+    }
+
+    pub fn shared_config_file(&self) -> PathBuf {
+        self.config_directory().join("config.toml")
+    }
+
+    pub fn data_directory(&self) -> PathBuf {
+        self.root().join("data")
+    }
+
+    pub fn operator_socket(&self) -> PathBuf {
+        self.data_directory().join("run/operator.sock")
+    }
+
+    pub fn write_shared_config(&self, sections_after_the_data_directory: &str) {
+        self.write_shared_config_with_data_in(
+            &self.data_directory(),
+            sections_after_the_data_directory,
+        );
+    }
+
+    pub fn write_shared_config_with_data_in(
+        &self,
+        data_directory: &Path,
+        sections_after_the_data_directory: &str,
+    ) {
+        write(
+            &self.shared_config_file(),
+            &format!("data_dir = {data_directory:?}\n{sections_after_the_data_directory}"),
+        );
+    }
+
+    pub fn shared_config(&self) -> String {
+        fs::read_to_string(self.shared_config_file()).unwrap()
+    }
+
+    pub fn start_daemon(&self) -> RunningDaemon {
+        let mut process = self.daemon_process();
+        let socket = self.operator_socket();
+        let waiting_since = Instant::now();
+        while UnixStream::connect(&socket).is_err() {
+            if let Some(status) = process.try_wait().unwrap() {
+                panic!(
+                    "arteld left with {status} before it listened: {}",
+                    errors_printed_by(&mut process)
+                );
+            }
+            assert!(
+                waiting_since.elapsed() < LONGEST_WAIT,
+                "arteld does not listen on {}",
+                socket.display()
+            );
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
+        RunningDaemon { process }
+    }
+
+    pub fn daemon_that_does_not_start(&self) -> DaemonExit {
+        let mut process = self.daemon_process();
+        let waiting_since = Instant::now();
+        loop {
+            if let Some(status) = process.try_wait().unwrap() {
+                return DaemonExit {
+                    status,
+                    printed_errors: errors_printed_by(&mut process),
+                };
+            }
+            if waiting_since.elapsed() >= LONGEST_WAIT {
+                process.kill().unwrap();
+                process.wait().unwrap();
+                panic!("arteld was expected to refuse the start, but it keeps running");
+            }
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
+    }
+
+    pub fn repository(&self, directory_name: &str) -> PathBuf {
+        let repository = self.root().join(directory_name);
+        write(&repository.join("README.md"), "Demo\n");
+        git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+        git(&repository, &["add", "--all"]);
+        git(
+            &repository,
+            &["commit", "--quiet", "--message", "Start the project"],
+        );
+        repository
+    }
+
+    pub fn write_into_data_directory(&self, path_inside_data_directory: &str, contents: &str) {
+        write(
+            &self.data_directory().join(path_inside_data_directory),
+            contents,
+        );
+    }
+
+    pub fn data_revision(&self) -> String {
+        git(&self.data_directory(), &["rev-parse", "HEAD"])
+    }
+
+    pub fn uncommitted_changes_of_data(&self) -> String {
+        git(&self.data_directory(), &["status", "--porcelain"])
+    }
+
+    pub fn events_of(&self, project: &str) -> Vec<Event> {
+        let journal_directory = self
+            .data_directory()
+            .join("projects")
+            .join(project)
+            .join("journal");
+        let mut day_files: Vec<PathBuf> = fs::read_dir(&journal_directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        day_files.sort();
+        day_files
+            .iter()
+            .flat_map(|day_file| {
+                fs::read_to_string(day_file)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect::<Vec<Event>>()
+            })
+            .collect()
+    }
+
+    pub fn kinds_of(&self, project: &str) -> Vec<EventKind> {
+        self.events_of(project)
+            .into_iter()
+            .map(|event| event.occurrence.kind)
+            .collect()
+    }
+
+    fn daemon_process(&self) -> Child {
+        Command::new(&self.arteld)
+            .arg("--config-dir")
+            .arg(self.config_directory())
+            .env("HOME", self.home_directory())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+}
+
+impl RunningDaemon {
+    pub fn stop_with(mut self, signal: &str) -> DaemonExit {
+        let sent = Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg(self.process.id().to_string())
+            .status()
+            .unwrap();
+        assert!(sent.success(), "signal {signal} was not sent");
+        let waiting_since = Instant::now();
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                return DaemonExit {
+                    status,
+                    printed_errors: errors_printed_by(&mut self.process),
+                };
+            }
+            assert!(
+                waiting_since.elapsed() < LONGEST_WAIT,
+                "arteld keeps running after {signal}"
+            );
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
+    }
+
+    pub fn stop(self) {
+        let exit = self.stop_with("TERM");
+        assert!(
+            exit.status.success(),
+            "arteld left with {}: {}",
+            exit.status,
+            exit.printed_errors
+        );
+    }
+}
+
+impl Drop for RunningDaemon {
+    fn drop(&mut self) {
+        if self.process.try_wait().unwrap().is_none() {
+            self.process.kill().unwrap();
+            self.process.wait().unwrap();
+        }
+    }
+}
+
+pub fn git(directory: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(arguments)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Demo Author")
+        .env("GIT_AUTHOR_EMAIL", "author@example.com")
+        .env("GIT_COMMITTER_NAME", "Demo Author")
+        .env("GIT_COMMITTER_EMAIL", "author@example.com")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+pub fn write(file: &Path, contents: &str) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, contents).unwrap();
+}
+
+fn errors_printed_by(process: &mut Child) -> String {
+    let mut printed_errors = String::new();
+    process
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut printed_errors)
+        .unwrap();
+    printed_errors
+}

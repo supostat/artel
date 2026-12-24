@@ -1,0 +1,431 @@
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, Permissions};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use artel_core::data_directory::{ConfigRevision, DataDirectory};
+use artel_core::journal::Journal;
+use artel_core::settings::{AgentDescription, SharedSettings};
+use artel_proto::{
+    AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
+    ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, Request, Response,
+    ResponseError, Subscription,
+};
+use jiff::Timestamp;
+use serde::Serialize;
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::capabilities_of_agents::CapabilitiesOfAgents;
+use crate::connection::Connection;
+use crate::daemon_error::DaemonError;
+use crate::daemon_lock::DaemonLock;
+use crate::feed_scope::FeedScope;
+use crate::operator_socket::OperatorSocket;
+use crate::project_repository::ProjectRepository;
+use crate::shared_config_file::SharedConfigFile;
+
+const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
+
+pub struct Daemon {
+    config_directory: PathBuf,
+    home_directory: PathBuf,
+    shared_config_file: SharedConfigFile,
+    shared_config_sha256: Option<String>,
+    settings: SharedSettings,
+    data_directory: DataDirectory,
+    config_revision: ConfigRevision,
+    journals: BTreeMap<String, Journal>,
+    capabilities_of_agents: CapabilitiesOfAgents,
+    connections: BTreeMap<u64, Connection>,
+    _lock: DaemonLock,
+}
+
+struct Answer {
+    result: Value,
+    events_after_the_answer: Vec<Event>,
+}
+
+impl Answer {
+    fn of(result: impl Serialize) -> Result<Self, ResponseError> {
+        Ok(Self {
+            result: serde_json::to_value(result)
+                .map_err(|source| ResponseError::internal_error(source.to_string()))?,
+            events_after_the_answer: Vec::new(),
+        })
+    }
+}
+
+impl Daemon {
+    pub fn start(config_directory: &Path, home_directory: &Path) -> Result<Self, DaemonError> {
+        let settings = SharedSettings::load(config_directory, home_directory)?;
+        OperatorSocket::refuse_a_path_that_does_not_fit(
+            &DataDirectory::at(settings.data_directory()).operator_socket(),
+        )?;
+        let data_directory = DataDirectory::initialize(settings.data_directory())?;
+        let lock = lock_of_the_only_daemon(&data_directory)?;
+        let shared_config_file = SharedConfigFile::in_directory(config_directory);
+        let mut daemon = Self {
+            config_directory: config_directory.to_owned(),
+            home_directory: home_directory.to_owned(),
+            shared_config_sha256: shared_config_file.sha256()?,
+            shared_config_file,
+            config_revision: ConfigRevision::record(&data_directory)?,
+            data_directory,
+            journals: BTreeMap::new(),
+            capabilities_of_agents: CapabilitiesOfAgents::default(),
+            connections: BTreeMap::new(),
+            settings,
+            _lock: lock,
+        };
+        daemon.open_the_journals_of_new_projects()?;
+        daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
+        Ok(daemon)
+    }
+
+    pub fn operator_socket(&self) -> PathBuf {
+        self.data_directory.operator_socket()
+    }
+
+    pub fn open_connection(
+        &mut self,
+        connection: u64,
+        lines_to_the_client: UnboundedSender<String>,
+    ) {
+        self.connections
+            .insert(connection, Connection::new(lines_to_the_client));
+    }
+
+    pub fn close_connection(&mut self, connection: u64) {
+        self.connections.remove(&connection);
+    }
+
+    pub fn receive_line(&mut self, connection: u64, line: &str) {
+        let (response, events_after_the_answer) = match Request::from_line(line) {
+            Err(refusal) => (refusal, Vec::new()),
+            Ok(request) => match self.perform(connection, request.operation) {
+                Ok(answer) => (
+                    Response::success(request.id, answer.result),
+                    answer.events_after_the_answer,
+                ),
+                Err(refusal) => (Response::failure(Some(request.id), refusal), Vec::new()),
+            },
+        };
+        let mut frames = vec![DaemonFrame::Response(response)];
+        frames.extend(
+            events_after_the_answer
+                .into_iter()
+                .map(|event| DaemonFrame::Event(Box::new(event))),
+        );
+        let Some(asking_connection) = self.connections.get(&connection) else {
+            return;
+        };
+        for frame in frames {
+            match frame.to_line() {
+                Ok(frame_line) => asking_connection.send_line(frame_line),
+                Err(source) => {
+                    eprintln!("arteld: {}", DaemonError::UnwritableFrame { source });
+                    return;
+                }
+            }
+        }
+    }
+
+    fn perform(&mut self, connection: u64, operation: Operation) -> Result<Answer, ResponseError> {
+        if !matches!(operation, Operation::Hello(_)) {
+            if !self.connection(connection)?.greeted {
+                return Err(ResponseError::refused(format!(
+                    "`{}` came before `hello`: the protocol versions are not compared yet",
+                    operation.method()
+                )));
+            }
+            if let Some(settings_changed) = self.read_the_settings_as_they_are_now()? {
+                self.record_in_every_journal(&settings_changed)?;
+            }
+        }
+        match operation {
+            Operation::Hello(hello) => self.greet(connection, &hello),
+            Operation::ProjectAdd(project_add) => self.add_project(project_add),
+            Operation::ProjectList => Answer::of(self.listed_projects()),
+            Operation::AgentList => Answer::of(self.listed_agents()),
+            Operation::EventsSubscribe(events_subscribe) => {
+                self.subscribe(connection, events_subscribe)
+            }
+        }
+    }
+
+    fn greet(&mut self, connection: u64, hello: &Hello) -> Result<Answer, ResponseError> {
+        if hello.protocol_version != PROTOCOL_VERSION {
+            return Err(ResponseError::refused(format!(
+                "the client speaks protocol version {}, this arteld speaks version {PROTOCOL_VERSION}",
+                hello.protocol_version
+            )));
+        }
+        self.connection_mut(connection)?.greeted = true;
+        Answer::of(DaemonGreeting {
+            protocol_version: PROTOCOL_VERSION,
+        })
+    }
+
+    fn add_project(&mut self, project_add: ProjectAdd) -> Result<Answer, ResponseError> {
+        let ProjectAdd { name, path } = project_add;
+        if self.settings.project(&name).is_some() {
+            return Err(ResponseError::refused(format!(
+                "project `{name}` is already registered"
+            )));
+        }
+        self.data_directory
+            .project_directory(&name)
+            .map_err(DaemonError::from)?;
+        let repository = ProjectRepository::at(&path)?;
+        if let Some(registered) = self
+            .settings
+            .projects()
+            .find(|registered| repository.is_at(registered.path()))
+        {
+            return Err(ResponseError::refused(format!(
+                "{} is already registered as project `{}`",
+                repository.root_as_text(),
+                registered.name()
+            )));
+        }
+        self.shared_config_file
+            .register_project(&name, repository.root_as_text())?;
+        let settings_changed = self.read_the_settings_as_they_are_now()?;
+        self.record(
+            &name,
+            EventKind::ProjectRegistered {
+                path: repository.root_as_text().to_owned(),
+            },
+        )?;
+        if let Some(settings_changed) = settings_changed {
+            self.record_in_every_journal(&settings_changed)?;
+        }
+        Answer::of(ListedProject {
+            name,
+            path: repository.root().to_owned(),
+        })
+    }
+
+    fn listed_projects(&self) -> Vec<ListedProject> {
+        self.settings
+            .projects()
+            .map(|registered| ListedProject {
+                name: registered.name().to_owned(),
+                path: registered.path().to_owned(),
+            })
+            .collect()
+    }
+
+    fn listed_agents(&self) -> Vec<ListedAgent> {
+        self.settings
+            .agents()
+            .map(|description| {
+                let (model, reach) = match description {
+                    AgentDescription::Acp(acp_agent) => (
+                        acp_agent.model(),
+                        AgentReach::Acp {
+                            command: std::iter::once(acp_agent.program().to_owned())
+                                .chain(acp_agent.arguments().iter().cloned())
+                                .collect(),
+                            env: acp_agent.environment_variables().to_vec(),
+                        },
+                    ),
+                    AgentDescription::Model(model_agent) => (
+                        model_agent.model(),
+                        AgentReach::Model {
+                            endpoint: model_agent.endpoint().to_owned(),
+                            key_env: model_agent.key_variable().map(str::to_owned),
+                        },
+                    ),
+                };
+                ListedAgent {
+                    name: description.name().to_owned(),
+                    model: model.map(str::to_owned),
+                    reach,
+                    capabilities: self
+                        .capabilities_of_agents
+                        .of_agent(description.name())
+                        .cloned(),
+                }
+            })
+            .collect()
+    }
+
+    fn subscribe(
+        &mut self,
+        connection: u64,
+        events_subscribe: EventsSubscribe,
+    ) -> Result<Answer, ResponseError> {
+        let EventsSubscribe {
+            only_project,
+            last_seen_sequence_numbers,
+        } = events_subscribe;
+        if self.connection(connection)?.feed_scope.is_some() {
+            return Err(ResponseError::refused(
+                "this connection already has a subscription",
+            ));
+        }
+        let feed_scope = FeedScope::of(only_project);
+        for project in last_seen_sequence_numbers.keys() {
+            if !feed_scope.covers(project) {
+                return Err(ResponseError::refused(format!(
+                    "a position in the journal of project `{project}` is given, but the subscription leaves that project out"
+                )));
+            }
+        }
+        if let FeedScope::OnlyProject(project) = &feed_scope {
+            self.journal(project)?;
+        }
+        for project in last_seen_sequence_numbers.keys() {
+            self.journal(project)?;
+        }
+        let mut journal_ends = BTreeMap::new();
+        let mut unseen_events = Vec::new();
+        for (project, journal) in &self.journals {
+            if !feed_scope.covers(project) {
+                continue;
+            }
+            let last_seen = last_seen_sequence_numbers
+                .get(project)
+                .copied()
+                .unwrap_or(0);
+            let journal_end = journal.last_sequence_number();
+            if last_seen > journal_end {
+                return Err(ResponseError::refused(format!(
+                    "the journal of project `{project}` ends at event {journal_end}, position {last_seen} lies after it"
+                )));
+            }
+            unseen_events.extend(journal.read_after(last_seen).map_err(DaemonError::from)?);
+            journal_ends.insert(project.clone(), journal_end);
+        }
+        self.connection_mut(connection)?.feed_scope = Some(feed_scope);
+        Ok(Answer {
+            events_after_the_answer: unseen_events,
+            ..Answer::of(Subscription { journal_ends })?
+        })
+    }
+
+    fn read_the_settings_as_they_are_now(&mut self) -> Result<Option<EventKind>, DaemonError> {
+        let config_revision = ConfigRevision::record(&self.data_directory)?;
+        let shared_config_sha256 = self.shared_config_file.sha256()?;
+        let shared_config_changed = shared_config_sha256 != self.shared_config_sha256;
+        if shared_config_changed {
+            let settings = SharedSettings::load(&self.config_directory, &self.home_directory)?;
+            if settings.data_directory() != self.data_directory.root() {
+                return Err(DaemonError::DataDirectoryMoved {
+                    configured: settings.data_directory().to_owned(),
+                    served: self.data_directory.root().to_owned(),
+                });
+            }
+            let previous_settings = std::mem::replace(&mut self.settings, settings);
+            if let Err(error) = self.open_the_journals_of_new_projects() {
+                self.settings = previous_settings;
+                return Err(error);
+            }
+            let settings = &self.settings;
+            self.journals
+                .retain(|project, _| settings.project(project).is_some());
+        }
+        let anything_changed = shared_config_changed || config_revision != self.config_revision;
+        self.config_revision = config_revision;
+        self.shared_config_sha256 = shared_config_sha256;
+        Ok(anything_changed.then(|| EventKind::SettingsChanged {
+            shared_config_sha256: self
+                .shared_config_sha256
+                .clone()
+                .filter(|_| shared_config_changed),
+        }))
+    }
+
+    fn open_the_journals_of_new_projects(&mut self) -> Result<(), DaemonError> {
+        let new_projects: Vec<String> = self
+            .settings
+            .projects()
+            .map(|registered| registered.name().to_owned())
+            .filter(|project| !self.journals.contains_key(project))
+            .collect();
+        let mut opened_journals = Vec::new();
+        for project in new_projects {
+            let project_directory = self.data_directory.project_directory(&project)?;
+            let journal = Journal::open(&project_directory, Timestamp::now())?;
+            let events_written_earlier = journal.read_after(0)?;
+            opened_journals.push((project, journal, events_written_earlier));
+        }
+        for (project, journal, events_written_earlier) in opened_journals {
+            for event in &events_written_earlier {
+                self.capabilities_of_agents.learn_from(event);
+            }
+            self.journals.insert(project, journal);
+        }
+        Ok(())
+    }
+
+    fn record_in_every_journal(&mut self, kind: &EventKind) -> Result<(), DaemonError> {
+        let projects: Vec<String> = self.journals.keys().cloned().collect();
+        for project in projects {
+            self.record(&project, kind.clone())?;
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, project: &str, kind: EventKind) -> Result<(), DaemonError> {
+        let occurrence = Occurrence {
+            config_revision: Some(self.config_revision.commit().to_owned()),
+            ..Occurrence::new(Timestamp::now(), kind)
+        };
+        let Some(journal) = self.journals.get_mut(project) else {
+            return Err(DaemonError::JournalNotOpen {
+                project: project.to_owned(),
+            });
+        };
+        let event = journal.append(occurrence)?;
+        self.capabilities_of_agents.learn_from(&event);
+        let event_line = DaemonFrame::Event(Box::new(event.clone()))
+            .to_line()
+            .map_err(|source| DaemonError::UnwritableFrame { source })?;
+        for connection in self.connections.values() {
+            if connection.follows(&event.project) {
+                connection.send_line(event_line.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn journal(&self, project: &str) -> Result<&Journal, ResponseError> {
+        self.journals
+            .get(project)
+            .ok_or_else(|| ResponseError::refused(format!("project `{project}` is not registered")))
+    }
+
+    fn connection(&self, connection: u64) -> Result<&Connection, ResponseError> {
+        self.connections
+            .get(&connection)
+            .ok_or_else(connection_is_closed)
+    }
+
+    fn connection_mut(&mut self, connection: u64) -> Result<&mut Connection, ResponseError> {
+        self.connections
+            .get_mut(&connection)
+            .ok_or_else(connection_is_closed)
+    }
+}
+
+fn lock_of_the_only_daemon(data_directory: &DataDirectory) -> Result<DaemonLock, DaemonError> {
+    let run_directory = data_directory.run_directory();
+    DirBuilder::new()
+        .recursive(true)
+        .mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY)
+        .create(&run_directory)
+        .map_err(DaemonError::io(&run_directory))?;
+    fs::set_permissions(
+        &run_directory,
+        Permissions::from_mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY),
+    )
+    .map_err(DaemonError::io(&run_directory))?;
+    DaemonLock::acquire(&data_directory.daemon_lock())
+}
+
+fn connection_is_closed() -> ResponseError {
+    ResponseError::internal_error("the connection is closed already")
+}

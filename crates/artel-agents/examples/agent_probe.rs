@@ -7,9 +7,10 @@ use artel_agents::{
     AcpSession, AgentProcess, PermissionBoundary, PushGuard, SessionEvent, SessionSetup,
 };
 use artel_core::attention::PermissionRequest;
-use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
+use artel_core::settings::{
+    AcpAgent, AgentDescription, DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings,
+};
 
-const CONFIG_DIRECTORY_IN_HOME: &str = ".config/artel";
 const LONGEST_TURN: Duration = Duration::from_secs(300);
 const WAIT_BEFORE_THE_CANCEL: Duration = Duration::from_secs(10);
 const SHOWN_CHARACTERS_OF_A_BODY: usize = 200;
@@ -29,7 +30,7 @@ async fn main() -> Result<(), Failure> {
         .ok_or("usage: agent_probe <agent name from the shared config>")?;
     let home_directory = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let settings = SharedSettings::load(
-        &home_directory.join(CONFIG_DIRECTORY_IN_HOME),
+        &home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME),
         &home_directory,
     )?;
     let agent = match settings.agent(&agent_name) {

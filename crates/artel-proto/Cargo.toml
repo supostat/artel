@@ -6,7 +6,12 @@ description = "Event schema and operator channel protocol of Artel"
 license.workspace = true
 repository.workspace = true
 
+[features]
+client = ["dep:thiserror", "dep:tokio"]
+
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["io-util", "net"], optional = true }
