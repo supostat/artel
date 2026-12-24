@@ -3,6 +3,7 @@ mod asked_question;
 mod attention_subject;
 mod copy_state;
 mod effect;
+mod failed_engagement;
 mod failed_gate_command;
 mod harness_note;
 mod message_queue;

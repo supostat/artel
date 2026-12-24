@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use artel_agents::harness_tools::HarnessToolCall;
-use artel_agents::{Casting, EventDraft, SessionEvent};
+use artel_agents::{AgentRejection, Casting, EventDraft, SessionEvent};
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{Effect, ReadySignal, TaskCommand};
 use artel_proto::{CopyScript, Event, EventKind, Occurrence, ShownCopy, TaskAddress};
@@ -518,7 +518,11 @@ impl Daemon {
         }
         match engaged {
             Err(reason) => {
-                self.stall(task, reason);
+                self.handle(
+                    task,
+                    TaskCommand::RecordEngagementFailed { role, reason },
+                    Some(reasons_by_agent(&rejections).as_bytes()),
+                )?;
                 Ok(())
             }
             Ok(EngagedSession::KeptFromTheEarlierStep { agent }) => {
@@ -818,6 +822,13 @@ impl Daemon {
         )?;
         Ok(())
     }
+}
+
+fn reasons_by_agent(rejections: &[AgentRejection]) -> String {
+    rejections
+        .iter()
+        .map(|rejection| format!("{}: {}\n", rejection.agent, rejection.reason))
+        .collect()
 }
 
 fn stamped(

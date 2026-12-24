@@ -35,6 +35,7 @@ fn every_reason_of_attention_is_written_in_snake_case() {
         (AttentionReason::AttemptCeiling, "attempt_ceiling"),
         (AttentionReason::ReturnCeiling, "return_ceiling"),
         (AttentionReason::CopySetupFailed, "copy_setup_failed"),
+        (AttentionReason::NoAgentEngaged, "no_agent_engaged"),
         (AttentionReason::NoReadySignal, "no_ready_signal"),
     ] {
         let json = written_and_read_back(EventKind::AttentionRaised { reason });

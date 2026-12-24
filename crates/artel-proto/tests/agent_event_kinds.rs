@@ -78,7 +78,7 @@ fn permission_mode_set_carries_the_mode() {
 }
 
 #[test]
-fn agent_rejected_and_session_loaded_carry_their_own_fields() {
+fn agent_rejected_engagement_failed_and_session_loaded_carry_their_own_fields() {
     let kinds_and_fields = [
         (
             EventKind::AgentRejected {
@@ -87,6 +87,15 @@ fn agent_rejected_and_session_loaded_carry_their_own_fields() {
             json!({
                 "type": "agent_rejected",
                 "reason": "program `claude-acp` was not found",
+            }),
+        ),
+        (
+            EventKind::EngagementFailed {
+                reason: "no agent of role `implement` could be engaged".to_owned(),
+            },
+            json!({
+                "type": "engagement_failed",
+                "reason": "no agent of role `implement` could be engaged",
             }),
         ),
         (

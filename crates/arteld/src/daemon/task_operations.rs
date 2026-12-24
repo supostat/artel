@@ -3,9 +3,9 @@ use artel_core::settings::ProjectSettings;
 use artel_core::task::{Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState};
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
-    AttentionOption, ChosenAnswer, EventKind, ListedAttention, ListedTask, ResponseError,
-    Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask, StepProgress,
-    TaskAddress, TaskCreate, TaskList, TaskRestore,
+    AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
+    ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
+    StepProgress, TaskAddress, TaskCreate, TaskList, TaskRestore,
 };
 use artel_worktree::Checkpoint;
 use jiff::Timestamp;
@@ -323,24 +323,16 @@ impl Daemon {
                              Try again or abandon the task?"
                         .to_owned(),
                 };
-                listed.options = vec![
-                    AttentionOption {
-                        id: DecisionOption::RETRY.to_owned(),
-                        label: "Prepare the working copy again".to_owned(),
-                    },
-                    AttentionOption {
-                        id: DecisionOption::ABANDON.to_owned(),
-                        label: "Abandon the task".to_owned(),
-                    },
-                ];
-                listed.output = output
-                    .map(|output| {
-                        self.journal(&task.project)?
-                            .read_body(&output)
-                            .map_err(DaemonError::from)
-                    })
-                    .transpose()?
-                    .map(|output| String::from_utf8_lossy(&output).into_owned());
+                listed.options = retry_or_abandon("Prepare the working copy again");
+                listed.output = self.text_of_body(task, output)?;
+            }
+            AttentionMatter::NoAgentEngaged { reason, rejections } => {
+                listed.question = format!(
+                    "The step has no agent to work on it: {reason}. \
+                     Try again or abandon the task?"
+                );
+                listed.options = retry_or_abandon("Engage an agent again");
+                listed.output = self.text_of_body(task, rejections)?;
             }
             AttentionMatter::NoReadySignal => {
                 "The turn ended without a ready signal: signal that the step is ready \
@@ -350,6 +342,31 @@ impl Daemon {
         }
         Ok(listed)
     }
+
+    fn text_of_body(
+        &self,
+        task: &TaskAddress,
+        body: Option<BodyReference>,
+    ) -> Result<Option<String>, DaemonError> {
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        let written = self.journal(&task.project)?.read_body(&body)?;
+        Ok(Some(String::from_utf8_lossy(&written).into_owned()))
+    }
+}
+
+fn retry_or_abandon(what_retry_does: &str) -> Vec<AttentionOption> {
+    vec![
+        AttentionOption {
+            id: DecisionOption::RETRY.to_owned(),
+            label: what_retry_does.to_owned(),
+        },
+        AttentionOption {
+            id: DecisionOption::ABANDON.to_owned(),
+            label: "Abandon the task".to_owned(),
+        },
+    ]
 }
 
 fn listed(task: &TaskAddress, run: &TaskRun) -> ListedTask {

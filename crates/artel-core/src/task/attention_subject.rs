@@ -8,6 +8,7 @@ pub(super) enum AttentionSubject {
     NoReadySignal,
     Blocked,
     CopySetupFailed,
+    NoAgentEngaged,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -21,6 +22,7 @@ impl AttentionSubject {
             Self::NoReadySignal => AttentionReason::NoReadySignal,
             Self::Blocked => AttentionReason::Blocked,
             Self::CopySetupFailed => AttentionReason::CopySetupFailed,
+            Self::NoAgentEngaged => AttentionReason::NoAgentEngaged,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

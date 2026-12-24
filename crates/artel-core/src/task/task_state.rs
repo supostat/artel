@@ -10,6 +10,7 @@ use super::activity::Activity;
 use super::asked_question::AskedQuestion;
 use super::attention_subject::AttentionSubject;
 use super::copy_state::CopyState;
+use super::failed_engagement::FailedEngagement;
 use super::message_queue::MessageQueue;
 use super::open_attention::OpenAttention;
 use super::session::Session;
@@ -275,6 +276,9 @@ impl TaskState {
                 self.finish_copy_script(*script, *exit_code, body);
             }
             EventKind::SessionOpened { session } => self.open_session(session, occurrence),
+            EventKind::EngagementFailed { reason } => {
+                self.leave_the_due_turn_without_an_agent(reason, body, occurrence);
+            }
             EventKind::ToolsConnected => self.connect_tools(),
             EventKind::TurnStarted => self.start_turn(occurrence),
             EventKind::TurnEnded { .. } => self.end_turn(occurrence),
@@ -360,6 +364,7 @@ impl TaskState {
             | EventKind::ToolStepDone
             | EventKind::Unrecognized => {}
         }
+        self.forget_the_failed_engagement_unless_a_turn_is_due();
     }
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
@@ -407,6 +412,7 @@ impl TaskState {
             reminded: false,
             notes: vec![note],
             phase: StepPhase::QUIET,
+            failed_engagement: None,
         });
     }
 
@@ -510,6 +516,37 @@ impl TaskState {
                 model: occurrence.model.clone(),
                 tools_connected: keeps_the_connected_tools,
             });
+        }
+    }
+
+    fn leave_the_due_turn_without_an_agent(
+        &mut self,
+        reason: &str,
+        rejections: Option<&BodyReference>,
+        occurrence: &Occurrence,
+    ) {
+        let is_the_role_of_the_step = self
+            .current_step()
+            .is_some_and(|step| occurrence.role.as_deref() == Some(step.role.as_str()));
+        if let Activity::OnStep(visit) = &mut self.activity
+            && is_the_role_of_the_step
+        {
+            visit.failed_engagement = Some(FailedEngagement {
+                reason: reason.to_owned(),
+                rejections: rejections.cloned(),
+            });
+        }
+    }
+
+    fn forget_the_failed_engagement_unless_a_turn_is_due(&mut self) {
+        if !self.turn_is_due() {
+            self.engage_an_agent_again();
+        }
+    }
+
+    fn engage_an_agent_again(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.failed_engagement = None;
         }
     }
 
@@ -844,10 +881,14 @@ impl TaskState {
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
             }
+            (AttentionSubject::NoAgentEngaged, Some(DecisionOption::RETRY)) => {
+                self.engage_an_agent_again();
+            }
             (
                 AttentionSubject::AttemptCeiling
                 | AttentionSubject::ReturnCeiling
-                | AttentionSubject::CopySetupFailed,
+                | AttentionSubject::CopySetupFailed
+                | AttentionSubject::NoAgentEngaged,
                 Some(DecisionOption::ABANDON),
             ) => {
                 self.activity = Activity::Closing {
@@ -1025,6 +1066,9 @@ impl TaskState {
         if matches!(self.copy, CopyState::SetupFailed { .. }) {
             awaited.push(AttentionSubject::CopySetupFailed);
         }
+        if self.failed_engagement().is_some() {
+            awaited.push(AttentionSubject::NoAgentEngaged);
+        }
         awaited.extend(self.phase().and_then(StepPhase::awaited_subject));
         awaited.extend(self.questions.iter().map(|asked_question| {
             AttentionSubject::AgentQuestion {
@@ -1083,6 +1127,13 @@ impl TaskState {
                 AttentionMatter::CopySetupFailed {
                     exit_code: *exit_code,
                     output: output.clone(),
+                }
+            }
+            AttentionSubject::NoAgentEngaged => {
+                let FailedEngagement { reason, rejections } = self.failed_engagement()?;
+                AttentionMatter::NoAgentEngaged {
+                    reason: reason.clone(),
+                    rejections: rejections.clone(),
                 }
             }
             AttentionSubject::AgentQuestion { asked } => AttentionMatter::AgentQuestion(
@@ -1226,6 +1277,12 @@ impl TaskState {
                 occurrence.role = Some(role);
                 occurrence.agent = Some(agent);
                 occurrence.model = model;
+                occurrence
+            }
+            TaskCommand::RecordEngagementFailed { role, reason } => {
+                let mut occurrence =
+                    self.occurrence_on_current_step(time, EventKind::EngagementFailed { reason });
+                occurrence.role = Some(role);
                 occurrence
             }
             TaskCommand::RecordToolsConnected => self.occurrence(time, EventKind::ToolsConnected),
@@ -1411,9 +1468,10 @@ impl TaskState {
             ) if option == DecisionOption::CONTINUE || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
-            (AttentionSubject::CopySetupFailed, AttentionAnswer::Option(option))
-                if option == DecisionOption::RETRY || option == DecisionOption::ABANDON =>
-            {
+            (
+                AttentionSubject::CopySetupFailed | AttentionSubject::NoAgentEngaged,
+                AttentionAnswer::Option(option),
+            ) if option == DecisionOption::RETRY || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
             (AttentionSubject::AgentQuestion { asked }, AttentionAnswer::Option(option))
@@ -1441,6 +1499,7 @@ impl TaskState {
                 | AttentionSubject::AttemptCeiling
                 | AttentionSubject::ReturnCeiling
                 | AttentionSubject::CopySetupFailed
+                | AttentionSubject::NoAgentEngaged
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),
@@ -1502,6 +1561,7 @@ impl TaskState {
     fn effects_of_visit(&self, visit: &StepVisit) -> Vec<Effect> {
         let step = &self.steps[visit.step];
         match &visit.phase {
+            StepPhase::Standing { .. } if visit.failed_engagement.is_some() => Vec::new(),
             StepPhase::Standing { .. } => match self.due_prompt(visit) {
                 Some(prompt) if self.session_serves(&step.role) => vec![Effect::StartTurn {
                     step: step.id.clone(),
@@ -1593,6 +1653,11 @@ impl TaskState {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.phase = phase;
         }
+    }
+
+    fn failed_engagement(&self) -> Option<&FailedEngagement> {
+        self.visit()
+            .and_then(|visit| visit.failed_engagement.as_ref())
     }
 
     fn step_is_under_review(&self) -> bool {

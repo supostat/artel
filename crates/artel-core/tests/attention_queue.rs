@@ -8,7 +8,8 @@ use artel_core::task::{
     Effect, QuestionAnswer, ReadySignal, TaskCommand, TaskCommandRefusal, TurnPrompt,
 };
 use artel_proto::{
-    AttentionReason, CopyScript, EventKind, MessageDelivery, PermissionOption, TaskOutcome,
+    AttentionReason, CopyScript, Event, EventKind, MessageDelivery, PermissionOption, StepMode,
+    TaskOutcome,
 };
 use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
 
@@ -39,6 +40,7 @@ max_returns = 0
 "#;
 
 const PUBLISH_REQUEST: &str = "permission-7";
+const NO_AGENT: &str = "no agent of role `implement` could be engaged";
 
 fn task_before_its_first_turn(template: &str) -> TaskInJournal {
     let mut task = TaskInJournal::created_from(template);
@@ -122,6 +124,23 @@ fn task_with_a_failed_copy_setup() -> (TaskInJournal, u64) {
         },
         "npm ERR! network unreachable",
     );
+    (task, failed[1].sequence_number)
+}
+
+fn reject_every_agent_of(task: &mut TaskInJournal, role: &str) -> Vec<Event> {
+    task.handle_with_output(
+        TaskCommand::RecordEngagementFailed {
+            role: role.to_owned(),
+            reason: NO_AGENT.to_owned(),
+        },
+        "claude: program `claude-acp` was not found\n",
+    )
+}
+
+fn task_without_an_agent() -> (TaskInJournal, u64) {
+    let mut task = TaskInJournal::created_from(PLAN_WITH_APPROVAL);
+    task.prepare_the_copy();
+    let failed = reject_every_agent_of(&mut task, "implement");
     (task, failed[1].sequence_number)
 }
 
@@ -686,6 +705,140 @@ fn abandoning_after_a_failed_copy_setup_closes_the_task() {
         ]
     ));
     assert_eq!(task.effects(), [Effect::FoldCopy]);
+}
+
+#[test]
+fn step_without_an_agent_shows_why_and_asks_for_no_session() {
+    let (task, raised_by) = task_without_an_agent();
+
+    let attention_item = task.only_attention_item();
+
+    assert_eq!(attention_item.number, raised_by);
+    let AttentionMatter::NoAgentEngaged {
+        reason,
+        rejections: Some(rejections),
+    } = attention_item.matter
+    else {
+        panic!("not a failed engagement: {:?}", attention_item.matter);
+    };
+    assert_eq!(reason, NO_AGENT);
+    assert_eq!(
+        task.body_text(&rejections),
+        "claude: program `claude-acp` was not found\n"
+    );
+    assert_eq!(task.effects(), []);
+}
+
+#[test]
+fn retry_after_a_failed_engagement_opens_a_session_again() {
+    let (mut task, raised_by) = task_without_an_agent();
+
+    let events = task.answer(raised_by, DecisionOption::RETRY);
+
+    assert_eq!(
+        kinds(&events),
+        [EventKind::AttentionResolved {
+            raised: raised_by,
+            choice: Some(DecisionOption::RETRY.to_owned()),
+            text: None,
+        }]
+    );
+    assert_eq!(
+        task.effects(),
+        [Effect::OpenSession {
+            role: "implement".to_owned()
+        }]
+    );
+}
+
+#[test]
+fn abandoning_after_a_failed_engagement_closes_the_task() {
+    let (mut task, raised_by) = task_without_an_agent();
+
+    let events = task.answer(raised_by, DecisionOption::ABANDON);
+
+    assert!(matches!(
+        kinds(&events)[..],
+        [
+            EventKind::AttentionResolved { .. },
+            EventKind::TaskClosed {
+                outcome: TaskOutcome::Abandoned,
+                ..
+            },
+        ]
+    ));
+    assert_eq!(task.effects(), [Effect::FoldCopy]);
+}
+
+#[test]
+fn step_without_an_agent_waits_for_the_same_answer_after_a_restart() {
+    let (mut task, raised_by) = task_without_an_agent();
+
+    let recorded = task.restart_the_daemon();
+
+    assert_eq!(kinds(&recorded), [EventKind::DaemonStarted]);
+    assert_eq!(task.only_attention_item().number, raised_by);
+    assert_eq!(task.effects(), []);
+}
+
+#[test]
+fn agent_lost_between_turns_and_not_engaged_again_holds_the_turn_back() {
+    let mut task = task_before_its_first_turn(PLAN_WITH_APPROVAL);
+
+    reject_every_agent_of(&mut task, "implement");
+    let effects_without_an_agent = task.effects();
+    let raised_by = task.only_attention_item().number;
+    task.answer(raised_by, DecisionOption::RETRY);
+
+    assert_eq!(effects_without_an_agent, []);
+    assert!(matches!(
+        task.only_effect(),
+        Effect::StartTurn { turn: 1, .. }
+    ));
+}
+
+#[test]
+fn step_that_no_longer_waits_for_a_turn_needs_no_agent() {
+    let (mut task, raised_by) = task_without_an_agent();
+
+    let switched_to_dialog = task.handle(TaskCommand::SwitchMode {
+        mode: StepMode::Dialog,
+    });
+    let attention_in_dialog = task.state().attention_items();
+    task.queue_message(MessageDelivery::AfterTurn, "Начни с журнала.");
+
+    assert_eq!(
+        kinds(&switched_to_dialog)[1],
+        EventKind::AttentionResolved {
+            raised: raised_by,
+            choice: None,
+            text: None,
+        }
+    );
+    assert_eq!(attention_in_dialog, []);
+    assert_eq!(
+        task.effects(),
+        [Effect::OpenSession {
+            role: "implement".to_owned()
+        }]
+    );
+}
+
+#[test]
+fn failed_engagement_of_another_role_leaves_the_step_waiting_for_its_own_agent() {
+    let mut task = TaskInJournal::created_from(PLAN_WITH_APPROVAL);
+    task.prepare_the_copy();
+
+    let events = reject_every_agent_of(&mut task, "review");
+
+    assert_eq!(events.len(), 1);
+    assert_eq!(task.state().attention_items(), []);
+    assert_eq!(
+        task.effects(),
+        [Effect::OpenSession {
+            role: "implement".to_owned()
+        }]
+    );
 }
 
 #[test]

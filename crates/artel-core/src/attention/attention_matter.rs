@@ -16,6 +16,10 @@ pub enum AttentionMatter {
         exit_code: Option<i32>,
         output: Option<BodyReference>,
     },
+    NoAgentEngaged {
+        reason: String,
+        rejections: Option<BodyReference>,
+    },
     NoReadySignal,
 }
 
@@ -29,6 +33,7 @@ impl AttentionMatter {
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
             Self::CopySetupFailed { .. } => AttentionReason::CopySetupFailed,
+            Self::NoAgentEngaged { .. } => AttentionReason::NoAgentEngaged,
             Self::NoReadySignal => AttentionReason::NoReadySignal,
         }
     }
@@ -42,6 +47,7 @@ impl AttentionMatter {
             Self::PermissionRequest(_)
             | Self::Blocked { .. }
             | Self::CopySetupFailed { .. }
+            | Self::NoAgentEngaged { .. }
             | Self::NoReadySignal => None,
         }
     }

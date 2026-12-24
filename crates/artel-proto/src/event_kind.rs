@@ -75,6 +75,9 @@ pub enum EventKind {
     AgentRejected {
         reason: String,
     },
+    EngagementFailed {
+        reason: String,
+    },
     SessionOpened {
         session: String,
     },

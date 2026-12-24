@@ -16,6 +16,10 @@ pub enum TaskCommand {
         model: Option<String>,
         session: String,
     },
+    RecordEngagementFailed {
+        role: String,
+        reason: String,
+    },
     RecordToolsConnected,
     RecordTurnStarted {
         turn: u64,

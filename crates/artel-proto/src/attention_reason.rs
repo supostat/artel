@@ -10,5 +10,6 @@ pub enum AttentionReason {
     AttemptCeiling,
     ReturnCeiling,
     CopySetupFailed,
+    NoAgentEngaged,
     NoReadySignal,
 }
