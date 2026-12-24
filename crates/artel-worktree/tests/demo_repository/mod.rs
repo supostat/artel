@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use artel_worktree::{CopySettings, ProjectCopies, ScriptWatch};
 use tempfile::TempDir;
@@ -97,7 +97,28 @@ pub fn settings_of(worktree_section: &str) -> CopySettings {
 }
 
 pub fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = output_of_git(directory, arguments);
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+pub fn stop_git_on_a_conflict(directory: &Path, arguments: &[&str]) {
+    let output = output_of_git(directory, arguments);
+    assert!(
+        !output.status.success(),
+        "git {arguments:?} met no conflict"
+    );
+}
+
+fn output_of_git(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new("git")
         .arg("-C")
         .arg(directory)
         .args(arguments)
@@ -108,16 +129,7 @@ pub fn git(directory: &Path, arguments: &[&str]) -> String {
         .env("GIT_COMMITTER_NAME", "Demo Author")
         .env("GIT_COMMITTER_EMAIL", "author@example.com")
         .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {arguments:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
         .unwrap()
-        .trim_end()
-        .to_owned()
 }
 
 pub fn commit_everything(directory: &Path, message: &str) -> String {

@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use artel_worktree::{Checkpoint, CopyError, TaskCopy};
-use demo_repository::{DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, write};
+use demo_repository::{
+    DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, stop_git_on_a_conflict, write,
+};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
@@ -352,6 +354,61 @@ fn restore_creates_the_branch_of_the_task_again_when_the_agent_deleted_it() {
     assert_eq!(current_branch(directory), BRANCH);
     assert_eq!(commit_under(&work.copy, BRANCH), work.commit_under_the_copy);
     assert_eq!(commit_under(&work.copy, "side"), work.commit_of_the_agent);
+}
+
+fn restore_in_the_middle_of_an_operation(start_the_operation: impl Fn(&Path)) {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    git(
+        directory,
+        &["switch", "--quiet", "--create", "other", "main"],
+    );
+    for contents in ["first of others\n", "second of others\n"] {
+        write(&directory.join("src/app.txt"), contents);
+        git(directory, &["commit", "--quiet", "--all", "--message=Edit"]);
+    }
+    let patch = git(directory, &["format-patch", "-1", "--stdout", "other"]);
+    git(directory, &["switch", "--quiet", BRANCH]);
+    write(&directory.join("other.patch"), &format!("{patch}\n"));
+    let unfinished_operation = || {
+        work.copy
+            .branch_state(BRANCH, "main")
+            .unwrap()
+            .unfinished_operation
+    };
+    start_the_operation(directory);
+    assert!(unfinished_operation().is_some());
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
+
+    assert_eq!(unfinished_operation(), None);
+    assert_eq!(current_branch(directory), BRANCH);
+    assert_eq!(commit_under(&work.copy, BRANCH), work.commit_under_the_copy);
+    assert_eq!(read(&directory.join("src/app.txt")), "plan of the human\n");
+}
+
+#[test]
+fn restore_forgets_the_operation_the_agent_left_on_a_conflict() {
+    for operation in [
+        &["rebase", "other"][..],
+        &["rebase", "--apply", "other"],
+        &["am", "other.patch"],
+        &["merge", "other"],
+        &["cherry-pick", "other~1", "other"],
+        &["revert", "other", "other~1"],
+    ] {
+        restore_in_the_middle_of_an_operation(|directory| {
+            stop_git_on_a_conflict(directory, operation);
+        });
+    }
+}
+
+#[test]
+fn restore_forgets_the_bisect_the_agent_did_not_finish() {
+    restore_in_the_middle_of_an_operation(|directory| {
+        git(directory, &["bisect", "start"]);
+    });
 }
 
 #[test]

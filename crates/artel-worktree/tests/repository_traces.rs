@@ -5,7 +5,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use artel_worktree::{Checkpoint, ProjectCopies, TaskCopy, UncommittedChanges};
+use artel_worktree::{
+    BranchSync, Checkpoint, ProjectCopies, SyncMethod, SyncOutcome, TaskCopy, UncommittedChanges,
+};
 use demo_repository::{
     DemoRepository, NeverStopped, PROJECT, commit_everything, git, read, settings_of, write,
 };
@@ -37,10 +39,24 @@ fn repository_with_a_remote_and_a_hook() -> DemoRepository {
     );
     git(&main_copy, &["push", "--quiet", "origin", "main"]);
     git(&main_copy, &["fetch", "--quiet", "origin"]);
+    move_the_main_branch_ahead(&repository);
     let hook = main_copy.join(".git/hooks/pre-commit");
     write(&hook, "#!/bin/sh\nexit 0\n");
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     repository
+}
+
+fn move_the_main_branch_ahead(repository: &DemoRepository) {
+    let main_copy = repository.main_copy();
+    for (file, contents) in [
+        ("src/other.txt", "work of another person\n"),
+        ("src/app.txt", "app of another person\n"),
+    ] {
+        write(&main_copy.join(file), contents);
+        git(&main_copy, &["add", "--", file]);
+        let message = format!("Change {file}");
+        git(&main_copy, &["commit", "--quiet", "--message", &message]);
+    }
 }
 
 fn contents_of_files_under(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -85,12 +101,31 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
         .unwrap();
     copy.restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
         .unwrap();
+    fs::remove_file(copy.directory().join("scratch.txt")).unwrap();
+    synchronize_with_a_conflict_and_without_one(&copy);
     assert!(
         copy.run_script(settings.teardown(), &NeverStopped)
             .unwrap()
             .succeeded()
     );
     (copies, copy)
+}
+
+fn synchronize_with_a_conflict_and_without_one(copy: &TaskCopy) {
+    let conflicting = BranchSync::new(copy, BRANCH, 50)
+        .run(SyncMethod::Merge, "main", &NeverStopped)
+        .unwrap();
+    assert!(
+        matches!(conflicting, SyncOutcome::Undone(_)),
+        "{conflicting:#?}"
+    );
+    let clean = BranchSync::new(copy, BRANCH, 54)
+        .run(SyncMethod::Rebase, "main^", &NeverStopped)
+        .unwrap();
+    assert!(
+        matches!(clean, SyncOutcome::Synchronized { .. }),
+        "{clean:#?}"
+    );
 }
 
 #[test]
@@ -140,6 +175,9 @@ fn branches_references_and_checkpoints_do_not_carry_the_product_name() {
             "refs/checkpoints/7/1",
             "refs/checkpoints/7/before-restore-41",
             "refs/checkpoints/7/before-restore-45",
+            "refs/checkpoints/7/before-restore-50",
+            "refs/checkpoints/7/before-sync-50",
+            "refs/checkpoints/7/before-sync-54",
             "refs/heads/main",
             "refs/heads/task/7-fix-login",
             "refs/remotes/origin/main",

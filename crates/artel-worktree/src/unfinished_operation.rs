@@ -27,6 +27,16 @@ impl UnfinishedOperation {
         }
     }
 
+    pub(crate) fn forget_in(self, git: &Git<'_>) -> Result<(), CopyError> {
+        match self {
+            Self::Bisect => git.output_of(&["bisect", "reset", "HEAD"])?,
+            Self::Rebase | Self::PatchSeries | Self::Merge | Self::CherryPick | Self::Revert => {
+                git.output_of(&[self.git_command(), "--quit"])?
+            }
+        };
+        Ok(())
+    }
+
     pub(crate) fn found_in(git: &Git<'_>) -> Result<Option<Self>, CopyError> {
         let git_directory = PathBuf::from(git.output_of(&["rev-parse", "--absolute-git-dir"])?);
         if exists(&git_directory.join("rebase-apply/applying"))? {

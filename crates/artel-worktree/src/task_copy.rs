@@ -1,21 +1,20 @@
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use tempfile::TempDir;
 
+use super::ended_command::EndedCommand;
 use super::git::Git;
 use super::{
-    BranchCommit, BranchState, Checkpoint, CommandOutput, CopyError, ScriptOutcome, ScriptWatch,
+    BranchCommit, BranchLag, BranchState, Checkpoint, CopyError, ScriptOutcome, ScriptWatch,
     UnfinishedOperation,
 };
 
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
 const LENGTH_OF_THE_STATUS_BEFORE_A_FILE: usize = 3;
-const OWN_PROCESS_GROUP: i32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCopy {
@@ -72,13 +71,16 @@ impl TaskCopy {
         branch_of_the_task: &str,
         base: &str,
     ) -> Result<BranchState, CopyError> {
-        let current_branch = self.git().output_of(&["branch", "--show-current"])?;
         Ok(BranchState {
-            current_branch: Some(current_branch).filter(|branch| !branch.is_empty()),
+            current_branch: self.current_branch()?,
             unfinished_operation: UnfinishedOperation::found_in(&self.git())?,
             uncommitted_files: self.uncommitted_files()?,
             commits: self.commits_of_branch(branch_of_the_task, base)?,
         })
+    }
+
+    pub fn lag_behind(&self, main_branch: &str) -> Result<BranchLag, CopyError> {
+        BranchLag::measured_in(&self.git(), main_branch)
     }
 
     pub fn run_script(
@@ -95,9 +97,17 @@ impl TaskCopy {
                 ));
             }
             output.push_str(&format!("$ {command}\n"));
-            let (exit_code, command_output) = self
-                .run_through_shell(command, watch)
-                .map_err(CopyError::io(&self.directory))?;
+            let EndedCommand {
+                exit_code,
+                output: command_output,
+            } = EndedCommand::of(
+                Command::new("sh")
+                    .arg("-c")
+                    .arg(command)
+                    .current_dir(&self.directory),
+                watch,
+            )
+            .map_err(CopyError::io(&self.directory))?;
             output.push_str(&command_output);
             if !output.ends_with('\n') {
                 output.push('\n');
@@ -200,6 +210,9 @@ impl TaskCopy {
         let branch_reference = reference_of_branch(branch_of_the_task);
         let commit_before_the_restore =
             self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
+        if let Some(unfinished_operation) = UnfinishedOperation::found_in(&self.git())? {
+            unfinished_operation.forget_in(&self.git())?;
+        }
         self.git()
             .output_of(&["read-tree", "--reset", "-u", &reference])?;
         self.git()
@@ -210,6 +223,11 @@ impl TaskCopy {
         self.git()
             .output_of(&["reset", "--quiet", "--mixed", &commit_under_the_checkpoint])?;
         Ok(commit_before_the_restore)
+    }
+
+    pub(crate) fn current_branch(&self) -> Result<Option<String>, CopyError> {
+        let current_branch = self.git().output_of(&["branch", "--show-current"])?;
+        Ok(Some(current_branch).filter(|branch| !branch.is_empty()))
     }
 
     pub(crate) fn git(&self) -> Git<'_> {
@@ -330,27 +348,6 @@ impl TaskCopy {
             }
         }
         Ok(())
-    }
-
-    fn run_through_shell(
-        &self,
-        command: &str,
-        watch: &impl ScriptWatch,
-    ) -> io::Result<(Option<i32>, String)> {
-        let output = CommandOutput::new()?;
-        let mut running_command = Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(&self.directory)
-            .process_group(OWN_PROCESS_GROUP)
-            .stdin(Stdio::null())
-            .stdout(output.writer()?)
-            .stderr(output.writer()?)
-            .spawn()?;
-        watch.command_started(running_command.id());
-        let exit_status = running_command.wait();
-        watch.command_ended();
-        Ok((exit_status?.code(), output.written_so_far()?))
     }
 }
 

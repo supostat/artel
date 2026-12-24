@@ -8,6 +8,7 @@ use super::git::Git;
 use super::{CopyError, CopySettings, TaskCopy, UncommittedChanges};
 
 const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
+const PLACES_OF_BRANCHES: [&str; 2] = ["refs/heads/", "refs/remotes/"];
 
 #[derive(Debug, Clone)]
 pub struct ProjectCopies {
@@ -45,7 +46,7 @@ impl ProjectCopies {
         if root.starts_with(&repository) {
             return Err(CopyError::CopiesInsideRepository { root, repository });
         }
-        let start_point = self.settings.base().unwrap_or(BRANCH_OF_THE_MAIN_COPY);
+        let start_point = self.start_point();
         self.refuse_unusable("share", self.settings.share(), &repository, start_point)?;
         self.refuse_unusable("copy", self.settings.copy(), &repository, start_point)?;
         fs::create_dir_all(&root).map_err(CopyError::io(&root))?;
@@ -75,6 +76,19 @@ impl ProjectCopies {
         }
         self.exclude_paths_git_does_not_ignore(&copy)?;
         Ok(copy)
+    }
+
+    pub fn main_branch(&self) -> Result<Option<String>, CopyError> {
+        let reference = self.git().output_of(&[
+            "rev-parse",
+            "--verify",
+            "--symbolic-full-name",
+            self.start_point(),
+        ])?;
+        let is_a_branch = PLACES_OF_BRANCHES
+            .iter()
+            .any(|place| reference.starts_with(place));
+        Ok(is_a_branch.then_some(reference))
     }
 
     pub fn setup(&self) -> &[String] {
@@ -136,6 +150,10 @@ impl ProjectCopies {
             ])?,
         };
         Ok(())
+    }
+
+    fn start_point(&self) -> &str {
+        self.settings.base().unwrap_or(BRANCH_OF_THE_MAIN_COPY)
     }
 
     fn git(&self) -> Git<'_> {

@@ -2,12 +2,13 @@ mod demo_repository;
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use artel_worktree::{
     BranchCommit, BranchState, CopyError, TaskCopy, UncommittedChanges, UnfinishedOperation,
 };
-use demo_repository::{DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, write};
+use demo_repository::{
+    DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, stop_git_on_a_conflict, write,
+};
 
 const TASK: u64 = 7;
 const BRANCH: &str = "task/7-fix-login";
@@ -49,21 +50,7 @@ impl CopyOfTheTask {
     }
 
     fn stop_git_on_a_conflict(&self, arguments: &[&str]) {
-        let ended = Command::new("git")
-            .arg("-C")
-            .arg(self.directory())
-            .args([
-                "-c",
-                "user.name=Agent",
-                "-c",
-                "user.email=agent@example.com",
-            ])
-            .args(arguments)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap();
-        assert!(!ended.status.success(), "git {arguments:?} met no conflict");
+        stop_git_on_a_conflict(self.directory(), arguments);
     }
 
     fn commit_on_another_branch(&self, branch: &str, contents_of_the_file: &str) -> String {

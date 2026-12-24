@@ -42,6 +42,10 @@ pub enum CopyError {
         "branch {branch} is open in {directory}: switch that directory to another branch first"
     )]
     BranchOpenElsewhere { branch: String, directory: PathBuf },
+    #[error("main branch {reference} does not exist")]
+    MainBranchNotFound { reference: String },
+    #[error("the working copy does not stand on branch {branch} of the task")]
+    NotOnBranchOfTask { branch: String },
 }
 
 impl CopyError {

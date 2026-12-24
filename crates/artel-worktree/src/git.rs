@@ -30,9 +30,19 @@ impl<'directory> Git<'directory> {
         if !output.status.success() {
             return Err(self.failure_of(arguments, &output));
         }
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .trim_end()
-            .to_owned())
+        Ok(printed_text(&output))
+    }
+
+    pub(crate) fn output_when_found<Argument: AsRef<OsStr>>(
+        &self,
+        arguments: &[Argument],
+    ) -> Result<Option<String>, CopyError> {
+        let output = self.run(arguments)?;
+        match output.status.code() {
+            Some(0) => Ok(Some(printed_text(&output))),
+            Some(1) => Ok(None),
+            _ => Err(self.failure_of(arguments, &output)),
+        }
     }
 
     pub(crate) fn answers_yes<Argument: AsRef<OsStr>>(
@@ -47,12 +57,18 @@ impl<'directory> Git<'directory> {
         }
     }
 
-    fn run<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Result<Output, CopyError> {
-        Command::new("git")
+    pub(crate) fn command<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Command {
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(self.directory)
             .args(arguments)
-            .envs(self.variables.iter().map(|(name, value)| (name, value)))
+            .envs(self.variables.iter().map(|(name, value)| (name, value)));
+        command
+    }
+
+    fn run<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Result<Output, CopyError> {
+        self.command(arguments)
             .output()
             .map_err(|source| CopyError::GitNotStarted { source })
     }
@@ -72,4 +88,10 @@ impl<'directory> Git<'directory> {
             output: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         }
     }
+}
+
+fn printed_text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
 }
