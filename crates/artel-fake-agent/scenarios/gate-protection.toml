@@ -1,0 +1,47 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+message = "I have read the code"
+
+[[turn]]
+expect = ["The quick check after the previous turn failed", "the cursor is missing", "The turn ended without a ready signal."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "weakened\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["The human did not accept the changes of these protected files:\n- tests/login.txt"]
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "strict\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The test is back." } }
+
+[[turn]]
+expect = ["Remove what is no longer needed."]
+
+[[turn.action]]
+run = "rm tests/logout.txt"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The old test is removed." } }
+
+[[turn]]
+expect = ["Tighten the tests."]
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "stricter\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The test is stricter." } }
