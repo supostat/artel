@@ -1,4 +1,5 @@
 use artel_core::attention::PermissionRequest;
+use artel_proto::ProviderFailure;
 use serde_json::Value;
 
 use super::EventDraft;
@@ -27,6 +28,7 @@ pub enum SessionEvent {
     TurnFailed {
         turn: u64,
         failure: String,
+        provider_failure: Option<ProviderFailure>,
     },
     Closed {
         reason: String,

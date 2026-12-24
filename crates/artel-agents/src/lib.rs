@@ -9,6 +9,7 @@ mod casting;
 mod engagement;
 mod event_draft;
 mod expired_limit;
+mod failure_of_the_provider;
 pub mod harness_tools;
 mod incoming;
 mod launch_failure;

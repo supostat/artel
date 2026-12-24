@@ -783,7 +783,7 @@ impl Daemon {
                 )?;
                 Ok(())
             }
-            SessionEvent::TurnFailed { turn, failure } => {
+            SessionEvent::TurnFailed { turn, failure, .. } => {
                 run.session = None;
                 self.record_failed_turn(task, turn, &failure)
             }

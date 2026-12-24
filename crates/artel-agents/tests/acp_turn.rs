@@ -259,6 +259,7 @@ async fn a_turn_whose_agent_exits_fails_and_the_session_closes() {
         Some(&SessionEvent::TurnFailed {
             turn: 4,
             failure: reason.clone(),
+            provider_failure: None,
         })
     );
     assert_eq!(after_the_turn, SessionEvent::Closed { reason });

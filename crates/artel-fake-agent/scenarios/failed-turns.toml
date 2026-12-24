@@ -1,0 +1,22 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Before the failure"
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn.action]]
+message = "Never said"
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32000, message = "Authentication required" }
+
+[[turn]]
+
+[[turn.action]]
+message = "Working again"

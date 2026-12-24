@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::agent_connection::AgentConnection;
 use super::expired_limit::ExpiredLimit;
+use super::failure_of_the_provider::failure_of_the_provider;
 use super::harness_tools::{
     HarnessToolCall, HarnessToolsSetup, ToolAnswer, ToolRequest, ToolSocket, ToolSocketNews,
 };
@@ -311,6 +312,7 @@ impl AcpSession {
             self.ready_events.push_back(SessionEvent::TurnFailed {
                 turn,
                 failure: reason.clone(),
+                provider_failure: None,
             });
         }
         self.ready_events.push_back(SessionEvent::Closed { reason });
@@ -504,6 +506,7 @@ impl AcpSession {
             Err(failure) => SessionEvent::TurnFailed {
                 turn,
                 failure: failure.to_string(),
+                provider_failure: failure_of_the_provider(&failure),
             },
         });
     }

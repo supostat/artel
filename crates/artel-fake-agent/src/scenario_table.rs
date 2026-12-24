@@ -60,6 +60,13 @@ impl<'scenario> ScenarioTable<'scenario> {
             .ok_or_else(|| self.invalid(key, "true or false"))
     }
 
+    pub(crate) fn error_code(&self, key: &str) -> Result<i32, ScenarioError> {
+        match self.required(key)?.as_integer().map(i32::try_from) {
+            Some(Ok(code)) => Ok(code),
+            _ => Err(self.invalid(key, "an integer error code")),
+        }
+    }
+
     pub(crate) fn text(&self, key: &str) -> Result<String, ScenarioError> {
         text_of(self.field(key), self.required(key)?)
     }

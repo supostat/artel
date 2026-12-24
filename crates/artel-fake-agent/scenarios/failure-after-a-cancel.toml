@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+hold = true
+
+[[turn.action]]
+fail = { code = -32603, message = "Never failed" }

@@ -166,6 +166,7 @@ fn unknown_field_refuses_to_start_naming_the_field() {
         ("unknown_header_field", "resume_session"),
         ("unknown_turn_field", "turn[2].expects"),
         ("unknown_action_field", "turn[1].action[1].write_file.mode"),
+        ("unknown_failure_field", "turn[1].action[1].fail.data"),
     ] {
         let refusal = refusal_to_start_with(&scenario(scenario_name));
 
@@ -238,6 +239,33 @@ fn value_of_a_wrong_kind_refuses_to_start_naming_the_field() {
         (
             "load_session = false\n[[turn]]\n[[turn.action]]\nexit = 256",
             "field `turn[1].action[1].exit` must be an exit code from 0 to 255",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\nfail = \"offline\"",
+            "field `turn[1].action[1].fail` must be a table",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\nfail = { message = \"Offline\" }",
+            "field `turn[1].action[1].fail.code` is missing",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\n\
+             fail = { code = \"-32603\", message = \"Offline\" }",
+            "field `turn[1].action[1].fail.code` must be an integer error code",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\n\
+             fail = { code = 2147483648, message = \"Offline\" }",
+            "field `turn[1].action[1].fail.code` must be an integer error code",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\nfail = { code = -32603 }",
+            "field `turn[1].action[1].fail.message` is missing",
+        ),
+        (
+            "load_session = false\n[[turn]]\n[[turn.action]]\n\
+             fail = { code = -32603, message = \"Offline\", error_kind = 5 }",
+            "field `turn[1].action[1].fail.error_kind` must be a string",
         ),
         (
             "load_session = false\n[[turn]]\n[[turn.action]]\ntool_call = \"read\"",

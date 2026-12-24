@@ -1,0 +1,41 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32000, message = "Authentication required" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32000, message = "Authentication required", error_kind = "authentication_failed" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Overloaded", error_kind = "overloaded" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: 403 Forbidden", error_kind = "authentication_failed" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Rate limited", error_kind = "rate_limit" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32003, message = "Quota exceeded" }
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "The network server_error is only in the text" }

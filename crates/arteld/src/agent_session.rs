@@ -254,6 +254,7 @@ async fn serve(
                         let failed = SessionEvent::TurnFailed {
                             turn,
                             failure: failure.to_string(),
+                            provider_failure: None,
                         };
                         if !reporter.report_event(failed) {
                             return;

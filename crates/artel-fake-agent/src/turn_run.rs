@@ -99,6 +99,17 @@ impl TurnRun {
                     };
                     self.say(&format!("tool {tool} {outcome}: {}", text_of(&result)))?;
                 }
+                Action::Fail {
+                    code,
+                    message,
+                    error_kind,
+                } => {
+                    return Err(Error::new(*code, message.clone()).data(
+                        error_kind
+                            .as_ref()
+                            .map(|kind| serde_json::json!({ "errorKind": kind })),
+                    ));
+                }
                 Action::Exit(code) => {
                     self.connection
                         .send_notification(ExitLine::notification(*code)?)?;

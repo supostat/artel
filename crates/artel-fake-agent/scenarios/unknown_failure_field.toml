@@ -1,0 +1,6 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+fail = { code = -32603, message = "Offline", data = "server_error" }

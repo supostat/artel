@@ -3,6 +3,7 @@ mod sdk_client;
 use std::fs;
 use std::time::{Duration, Instant};
 
+use agent_client_protocol::Error;
 use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, Diff, PermissionOptionKind, SessionId, SessionUpdate, StopReason,
     ToolCallContent, ToolCallLocation, ToolCallStatus, ToolKind,
@@ -315,6 +316,57 @@ async fn exit_ends_the_process_with_its_code_after_the_earlier_updates_are_deliv
     assert!(turn.is_err(), "turn ended with {turn:?}");
     assert_eq!(messages, ["Before the exit"]);
     assert_eq!(exit_code, Some(7));
+}
+
+#[tokio::test]
+async fn failed_turn_answers_with_the_given_error_and_the_session_goes_on() {
+    let stage = Stage::new();
+
+    let (with_a_kind, without_a_kind, next_turn, messages) =
+        converse("failed-turns", &stage, async |conversation| {
+            conversation.initialize().await?;
+            let session = conversation.new_session(stage.session_directory()).await?;
+            let with_a_kind = conversation.prompt(&session, "Work").await;
+            let without_a_kind = conversation.prompt(&session, "Work").await;
+            let next_turn = conversation.prompt(&session, "Go on").await?;
+            Ok((
+                with_a_kind,
+                without_a_kind,
+                next_turn,
+                conversation.messages(),
+            ))
+        })
+        .await;
+
+    assert_eq!(
+        with_a_kind,
+        Err(Error::new(-32603, "API Error: Connection refused")
+            .data(serde_json::json!({ "errorKind": "server_error" })))
+    );
+    assert_eq!(
+        without_a_kind,
+        Err(Error::new(-32000, "Authentication required"))
+    );
+    assert_eq!(next_turn, StopReason::EndTurn);
+    assert_eq!(messages, ["Before the failure", "Working again"]);
+}
+
+#[tokio::test]
+async fn cancelled_turn_ends_as_cancelled_instead_of_failing() {
+    let stage = Stage::new();
+
+    let turn = converse("failure-after-a-cancel", &stage, async |conversation| {
+        conversation.initialize().await?;
+        let session = conversation.new_session(stage.session_directory()).await?;
+        let turn = conversation.prompt(&session, "Hold");
+        tokio::pin!(turn);
+        assert!(timeout(TURN_STAYS_OPEN_FOR, &mut turn).await.is_err());
+        conversation.cancel(&session)?;
+        Ok(turn.await)
+    })
+    .await;
+
+    assert_eq!(turn, Ok(StopReason::Cancelled));
 }
 
 #[tokio::test]

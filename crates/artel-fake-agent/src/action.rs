@@ -41,6 +41,11 @@ pub(crate) enum Action {
     Hold,
     Hang,
     Exit(i32),
+    Fail {
+        code: i32,
+        message: String,
+        error_kind: Option<String>,
+    },
     LateUpdate(String),
     TakeMode(String),
     HarnessTool {
@@ -69,6 +74,7 @@ impl Action {
             "hold" => only_true(field, value).map(|()| Self::Hold),
             "hang" => only_true(field, value).map(|()| Self::Hang),
             "exit" => exit_code(field, value).map(Self::Exit),
+            "fail" => fail(&ScenarioTable::of_value(field, value)?),
             "late_update" => Ok(Self::LateUpdate(text_of(field, value)?)),
             "take_mode" => Ok(Self::TakeMode(text_of(field, value)?)),
             "harness_tool" => harness_tool(&ScenarioTable::of_value(field, value)?),
@@ -163,6 +169,15 @@ fn permission_option(table: &ScenarioTable<'_>) -> Result<PermissionOption, Scen
         table.text("name")?,
         kind,
     ))
+}
+
+fn fail(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {
+    table.refuse_keys_other_than(&["code", "message", "error_kind"])?;
+    Ok(Action::Fail {
+        code: table.error_code("code")?,
+        message: table.text("message")?,
+        error_kind: table.optional_text("error_kind")?,
+    })
 }
 
 fn harness_tool(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {

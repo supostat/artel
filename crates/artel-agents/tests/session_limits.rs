@@ -105,6 +105,7 @@ async fn agent_that_leaves_the_cancel_unanswered_is_stopped_with_its_processes()
         SessionEvent::TurnFailed {
             turn: 1,
             failure: reason.clone(),
+            provider_failure: None,
         }
     );
     assert_eq!(closing, SessionEvent::Closed { reason });
@@ -206,6 +207,7 @@ async fn ended_agent_whose_connection_another_process_holds_closes_the_session()
         Some(&SessionEvent::TurnFailed {
             turn: 1,
             failure: reason.clone(),
+            provider_failure: None,
         })
     );
     assert_eq!(closing, SessionEvent::Closed { reason });
