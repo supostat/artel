@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use artel_fake_agent::workspace_binary;
+use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use daemon_stage::{DaemonStage, LONGEST_WAIT};
 
 struct Printed {
@@ -54,6 +55,7 @@ fn artel_command(stage: &DaemonStage, arguments: &[&str]) -> Command {
         .arg(stage.config_directory())
         .args(arguments)
         .env("HOME", stage.home_directory())
+        .env_remove(VARIABLE_WITH_THE_NAME_OF_THE_AGENT)
         .current_dir(stage.root())
         .stdin(Stdio::null());
     command

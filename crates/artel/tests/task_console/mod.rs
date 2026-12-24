@@ -5,6 +5,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 use artel_fake_agent::workspace_binary;
+use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 
 use crate::task_stage::TaskStage;
 
@@ -29,6 +30,7 @@ pub fn artel(stage: &TaskStage, arguments: &[&str]) -> Printed {
         .arg(stage.stage.config_directory())
         .args(arguments)
         .env("HOME", stage.stage.home_directory())
+        .env_remove(VARIABLE_WITH_THE_NAME_OF_THE_AGENT)
         .current_dir(stage.root())
         .stdin(Stdio::null())
         .output()

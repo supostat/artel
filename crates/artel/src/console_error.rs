@@ -7,6 +7,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ConsoleError {
+    #[error("agent `{agent}` started this command: only the human operates artel")]
+    StartedByAnAgent { agent: String },
     #[error("HOME is not set: the default places of the config and of the data are unknown")]
     HomeNotSet,
     #[error(transparent)]

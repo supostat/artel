@@ -29,7 +29,7 @@ use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
 use artel_proto::{
     AgentReach, ChosenAnswer, ListedAgent, ListedMessage, MessageDelivery, OperatorClient,
-    RestorePoint, ReviewRemark,
+    RestorePoint, ReviewRemark, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
 };
 use clap::Parser;
 
@@ -69,6 +69,11 @@ fn main() -> ExitCode {
 }
 
 async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
+    if let Some(agent) = std::env::var_os(VARIABLE_WITH_THE_NAME_OF_THE_AGENT) {
+        return Err(ConsoleError::StartedByAnAgent {
+            agent: agent.to_string_lossy().into_owned(),
+        });
+    }
     let home_directory = PathBuf::from(std::env::var_os("HOME").ok_or(ConsoleError::HomeNotSet)?);
     let config_directory = command_line
         .config_dir

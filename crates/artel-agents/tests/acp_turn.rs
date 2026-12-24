@@ -9,7 +9,7 @@ use agent_stage::{
     AgentStage, SCRIPTED_AGENT, Told, drafts_told_in, ended, message, rest_of_the_turn,
 };
 use artel_agents::SessionEvent;
-use artel_proto::EventKind;
+use artel_proto::{EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 use jiff::Timestamp;
 
 const VARIABLES_SET_BY_THE_SHELL: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
@@ -222,6 +222,7 @@ async fn the_agent_gets_only_the_variables_its_description_names_and_the_push_gu
         .copied()
         .filter(|name| {
             *name != "PATH"
+                && *name != VARIABLE_WITH_THE_NAME_OF_THE_AGENT
                 && !name.starts_with("GIT_CONFIG_")
                 && !VARIABLES_SET_BY_THE_SHELL.contains(name)
         })
@@ -233,6 +234,11 @@ async fn the_agent_gets_only_the_variables_its_description_names_and_the_push_gu
             .any(|line| line == format!("PATH={}", std::env::var("PATH").unwrap()))
     );
     assert!(variables.contains("GIT_CONFIG_COUNT"));
+    assert!(
+        environment
+            .lines()
+            .any(|line| line == "ARTEL_AGENT=scripted")
+    );
 }
 
 #[tokio::test]

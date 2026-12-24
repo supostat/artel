@@ -454,8 +454,13 @@ fn field_of_the_other_agent_kind_is_refused() {
 }
 
 #[test]
-fn agent_environment_cannot_name_the_git_config_variables_of_the_harness() {
-    for reserved_variable in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+fn agent_environment_cannot_name_the_variables_of_the_harness() {
+    for reserved_variable in [
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "ARTEL_AGENT",
+    ] {
         let refusal = shared_refusal(&format!(
             "[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\"]\nenv = [\"HOME\", \"{reserved_variable}\"]"
         ));

@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use artel_core::settings::AcpAgent;
+use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::Timestamp;
 use rustix::process::Pid;
 use tokio::process::{ChildStdin, ChildStdout, Command};
@@ -40,6 +41,7 @@ impl AgentProcess {
             .env_clear()
             .envs(variables_named_by_the_agent)
             .envs(push_guard.environment())
+            .env(VARIABLE_WITH_THE_NAME_OF_THE_AGENT, agent.name())
             .process_group(OWN_PROCESS_GROUP)
             .kill_on_drop(true)
             .stdin(Stdio::piped())

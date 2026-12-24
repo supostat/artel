@@ -1,6 +1,8 @@
+use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
+
 use super::{SettingsError, TableReader};
 
-const VARIABLES_SET_BY_THE_HARNESS: &str = "GIT_CONFIG_";
+const GIT_SETTINGS_OF_THE_HARNESS: &str = "GIT_CONFIG_";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpAgent {
@@ -30,7 +32,7 @@ impl AcpAgent {
         let environment_variables = section.take_texts("env")?.unwrap_or_default();
         if let Some(variable) = environment_variables
             .iter()
-            .find(|variable| variable.starts_with(VARIABLES_SET_BY_THE_HARNESS))
+            .find(|variable| is_set_by_the_harness(variable))
         {
             return Err(SettingsError::ReservedEnvironmentVariable {
                 location: section.location_of("env"),
@@ -71,4 +73,9 @@ impl AcpAgent {
     pub fn environment_variables(&self) -> &[String] {
         &self.environment_variables
     }
+}
+
+fn is_set_by_the_harness(variable: &str) -> bool {
+    variable == VARIABLE_WITH_THE_NAME_OF_THE_AGENT
+        || variable.starts_with(GIT_SETTINGS_OF_THE_HARNESS)
 }

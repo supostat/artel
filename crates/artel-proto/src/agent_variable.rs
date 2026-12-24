@@ -1,0 +1,1 @@
+pub const VARIABLE_WITH_THE_NAME_OF_THE_AGENT: &str = "ARTEL_AGENT";

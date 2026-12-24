@@ -1,4 +1,5 @@
 mod agent_reach;
+mod agent_variable;
 mod approval;
 mod attention_answer;
 mod attention_option;
@@ -63,6 +64,7 @@ mod worktree_list;
 mod worktree_remove;
 
 pub use agent_reach::AgentReach;
+pub use agent_variable::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 pub use approval::Approval;
 pub use attention_answer::AttentionAnswer;
 pub use attention_option::AttentionOption;
