@@ -1,10 +1,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::Pid;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr};
 use tokio::task::JoinHandle;
+
+use super::process_tree::end_process_tree;
 
 const KEPT_BYTES_OF_STDERR: usize = 8 * 1024;
 const WAIT_FOR_THE_END_OF_STDERR: Duration = Duration::from_secs(2);
@@ -29,7 +31,7 @@ impl ProcessGroup {
     }
 
     pub(crate) async fn stop(mut self) -> String {
-        self.kill();
+        end_process_tree(self.leader);
         if let Err(failure) = self.child.wait().await {
             return format!("the process could not be awaited: {failure}");
         }
@@ -44,15 +46,14 @@ impl ProcessGroup {
             .unwrap_or_else(PoisonError::into_inner);
         String::from_utf8_lossy(&tail).trim().to_owned()
     }
-
-    fn kill(&self) {
-        let _already_gone_or_killed = kill_process_group(self.leader, Signal::KILL);
-    }
 }
 
 impl Drop for ProcessGroup {
     fn drop(&mut self) {
-        self.kill();
+        let leader_is_not_reaped = self.child.id().is_some();
+        if leader_is_not_reaped {
+            end_process_tree(self.leader);
+        }
     }
 }
 

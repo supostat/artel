@@ -1,0 +1,6 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "set -m; sleep 600 & echo $! > command.pid; wait"

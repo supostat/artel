@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
-use artel_agents::start_time_of_process;
+use artel_agents::{end_process_tree, start_time_of_process};
 use artel_proto::TaskAddress;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::Pid;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::work_report::{WorkNews, WorkReport};
@@ -25,7 +25,7 @@ pub struct GateRun {
 #[derive(Default)]
 struct GateStop {
     requested: AtomicBool,
-    group_of_the_running_command: Mutex<Option<Pid>>,
+    shell_of_the_running_command: Mutex<Option<Pid>>,
 }
 
 struct GateThread {
@@ -81,8 +81,8 @@ impl Drop for GateRun {
 impl GateStop {
     fn request(&self) {
         self.requested.store(true, Ordering::SeqCst);
-        if let Some(group) = *self.running_group() {
-            kill(group);
+        if let Some(shell) = *self.running_shell() {
+            end_process_tree(shell);
         }
     }
 
@@ -90,20 +90,20 @@ impl GateStop {
         self.requested.load(Ordering::SeqCst)
     }
 
-    fn watch(&self, group: Pid) {
-        let mut running_group = self.running_group();
-        *running_group = Some(group);
+    fn watch(&self, shell: Pid) {
+        let mut running_shell = self.running_shell();
+        *running_shell = Some(shell);
         if self.is_requested() {
-            kill(group);
+            end_process_tree(shell);
         }
     }
 
-    fn forget_the_group(&self) {
-        *self.running_group() = None;
+    fn forget_the_shell(&self) {
+        *self.running_shell() = None;
     }
 
-    fn running_group(&self) -> std::sync::MutexGuard<'_, Option<Pid>> {
-        self.group_of_the_running_command
+    fn running_shell(&self) -> std::sync::MutexGuard<'_, Option<Pid>> {
+        self.shell_of_the_running_command
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -160,8 +160,8 @@ impl GateThread {
         let mut running_command = shell.spawn()?;
         drop(shell);
         let pid = running_command.id();
-        if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-            self.stop.watch(group);
+        if let Some(shell) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+            self.stop.watch(shell);
         }
         self.report(WorkNews::GateCommandStarted {
             gate: self.gate,
@@ -173,7 +173,7 @@ impl GateThread {
         let mut output = Vec::new();
         let read = output_reader.read_to_end(&mut output);
         let exit_status = running_command.wait();
-        self.stop.forget_the_group();
+        self.stop.forget_the_shell();
         read?;
         Ok((
             exit_status?.code(),
@@ -187,8 +187,4 @@ impl GateThread {
             news,
         });
     }
-}
-
-fn kill(group: Pid) {
-    let _already_gone_or_killed = kill_process_group(group, Signal::KILL);
 }

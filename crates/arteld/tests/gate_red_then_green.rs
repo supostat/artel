@@ -171,7 +171,7 @@ gate = ["echo first", "echo second; exit 3", "echo third"]
 }
 
 #[tokio::test]
-async fn stopped_gate_loses_the_processes_of_its_group_and_the_step_stays_current() {
+async fn stopped_gate_loses_all_its_processes_and_the_step_stays_current() {
     let stage = stage_with("three_turns");
     let pid_file_of_the_child = stage.root().join("gate-child.pid");
     stage.write_workflow(
@@ -181,7 +181,7 @@ async fn stopped_gate_loses_the_processes_of_its_group_and_the_step_stays_curren
 [[step]]
 id = "implement"
 instruction = "Make the gate pass."
-gate = ["sleep 300 & echo $! > {}; wait"]
+gate = ["set -m; sleep 300 & echo $! > {}; wait"]
 "#,
             pid_file_of_the_child.display()
         ),

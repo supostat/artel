@@ -98,7 +98,7 @@ async fn gate_process_that_outlived_the_daemon_is_ended_at_the_next_start() {
 [[step]]
 id = "implement"
 instruction = "Make the gate pass."
-gate = ["test -f {pid_file} && exit 0; sleep 600 & echo $! > {pid_file}; wait"]
+gate = ["test -f {pid_file} && exit 0; set -m; sleep 600 & echo $! > {pid_file}; wait"]
 "#,
             pid_file = pid_file_of_the_child.display()
         ),
