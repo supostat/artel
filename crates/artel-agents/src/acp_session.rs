@@ -6,9 +6,10 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, Implementation, InitializeRequest, LoadSessionRequest,
-    McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId, PromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionId, SessionModeState, SessionUpdate, ToolCallUpdateFields,
+    LoadSessionResponse, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId,
+    PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionModeState,
+    SessionUpdate, ToolCallUpdateFields,
 };
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
@@ -460,20 +461,35 @@ async fn open_over(
         .previous_session
         .as_ref()
         .filter(|_| agent.load_session);
-    let Some(session_to_load) = session_to_load else {
-        let opened = link
-            .connection
-            .send_request(NewSessionRequest::new(&setup.directory).mcp_servers(tool_servers))
-            .block_task()
-            .await
-            .map_err(failure_at("session/new"))?;
-        return Ok(OpenedSession {
-            session: opened.session_id,
-            capabilities: capabilities_with(opened.modes),
-            loaded: false,
-        });
-    };
-    let session = SessionId::new(session_to_load.as_str());
+    if let Some(session_to_load) = session_to_load {
+        let session = SessionId::new(session_to_load.as_str());
+        if let Some(loaded) = loaded_over(link, setup, &session, tool_servers.clone()).await? {
+            return Ok(OpenedSession {
+                session,
+                capabilities: capabilities_with(loaded.modes),
+                loaded: true,
+            });
+        }
+    }
+    let opened = link
+        .connection
+        .send_request(NewSessionRequest::new(&setup.directory).mcp_servers(tool_servers))
+        .block_task()
+        .await
+        .map_err(failure_at("session/new"))?;
+    Ok(OpenedSession {
+        session: opened.session_id,
+        capabilities: capabilities_with(opened.modes),
+        loaded: false,
+    })
+}
+
+async fn loaded_over(
+    link: &mut AgentConnection,
+    setup: &SessionSetup,
+    session: &SessionId,
+    tool_servers: Vec<McpServer>,
+) -> Result<Option<LoadSessionResponse>, OpeningFailure> {
     let Some(report) = link.reporter() else {
         return Err(OpeningFailure {
             stage: "session/load",
@@ -490,14 +506,7 @@ async fn open_over(
         .map_err(failure_at("session/load"))?;
     loop {
         match link.next().await {
-            Some(Incoming::SessionLoaded(answer)) => {
-                let loaded = answer.map_err(failure_at("session/load"))?;
-                return Ok(OpenedSession {
-                    session,
-                    capabilities: capabilities_with(loaded.modes),
-                    loaded: true,
-                });
-            }
+            Some(Incoming::SessionLoaded(answer)) => return Ok(answer.ok()),
             Some(Incoming::PermissionRequest { responder, .. }) => {
                 responder
                     .respond(cancelled())

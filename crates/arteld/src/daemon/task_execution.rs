@@ -221,6 +221,7 @@ impl Daemon {
             share_targets,
             harness_tools,
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
+            last_session_of_the_task: run.history.last_session().cloned(),
         };
         let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {

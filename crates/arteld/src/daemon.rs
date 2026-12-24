@@ -30,6 +30,7 @@ use crate::daemon_lock::DaemonLock;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
 use crate::operator_socket::OperatorSocket;
+use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
@@ -55,6 +56,12 @@ pub struct Daemon {
     last_session_serial: u64,
     last_gate_serial: u64,
     _lock: DaemonLock,
+}
+
+struct OpenedJournal {
+    project: String,
+    journal: Journal,
+    events_written_earlier: Vec<Event>,
 }
 
 struct Answer {
@@ -111,7 +118,12 @@ impl Daemon {
             settings,
             _lock: lock,
         };
-        daemon.open_the_journals_of_new_projects()?;
+        let journals_of_the_earlier_daemon = daemon.journals_of_new_projects()?;
+        for opened_journal in &journals_of_the_earlier_daemon {
+            ProcessesOfTheEarlierDaemon::recorded_in(&opened_journal.events_written_earlier)
+                .end_those_that_still_run();
+        }
+        daemon.take_over(journals_of_the_earlier_daemon);
         daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
         daemon.drive_every_task();
         Ok(daemon)
@@ -398,9 +410,12 @@ impl Daemon {
                 });
             }
             let previous_settings = std::mem::replace(&mut self.settings, settings);
-            if let Err(error) = self.open_the_journals_of_new_projects() {
-                self.settings = previous_settings;
-                return Err(error);
+            match self.journals_of_new_projects() {
+                Ok(journals_of_new_projects) => self.take_over(journals_of_new_projects),
+                Err(error) => {
+                    self.settings = previous_settings;
+                    return Err(error);
+                }
             }
             let settings = &self.settings;
             self.journals
@@ -427,21 +442,31 @@ impl Daemon {
         Ok(true)
     }
 
-    fn open_the_journals_of_new_projects(&mut self) -> Result<(), DaemonError> {
-        let new_projects: Vec<String> = self
-            .settings
-            .projects()
-            .map(|registered| registered.name().to_owned())
-            .filter(|project| !self.journals.contains_key(project))
-            .collect();
+    fn journals_of_new_projects(&self) -> Result<Vec<OpenedJournal>, DaemonError> {
         let mut opened_journals = Vec::new();
-        for project in new_projects {
-            let project_directory = self.data_directory.project_directory(&project)?;
+        for registered in self.settings.projects() {
+            let project = registered.name();
+            if self.journals.contains_key(project) {
+                continue;
+            }
+            let project_directory = self.data_directory.project_directory(project)?;
             let journal = Journal::open(&project_directory, Timestamp::now())?;
-            let events_written_earlier = journal.read_after(0)?;
-            opened_journals.push((project, journal, events_written_earlier));
+            opened_journals.push(OpenedJournal {
+                project: project.to_owned(),
+                events_written_earlier: journal.read_after(0)?,
+                journal,
+            });
         }
-        for (project, journal, events_written_earlier) in opened_journals {
+        Ok(opened_journals)
+    }
+
+    fn take_over(&mut self, opened_journals: Vec<OpenedJournal>) {
+        for opened_journal in opened_journals {
+            let OpenedJournal {
+                project,
+                journal,
+                events_written_earlier,
+            } = opened_journal;
             for event in &events_written_earlier {
                 self.capabilities_of_agents.learn_from(event);
                 if let (EventKind::TaskCreated { .. }, Some(task)) =
@@ -457,7 +482,6 @@ impl Daemon {
             }
             self.journals.insert(project, journal);
         }
-        Ok(())
     }
 
     fn record_in_every_journal(&mut self, kind: &EventKind) -> Result<(), DaemonError> {

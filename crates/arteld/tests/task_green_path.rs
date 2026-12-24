@@ -34,6 +34,21 @@ instruction = "Implement the plan."
 role = "review"
 "#;
 
+const PLAN_AND_FINISH_BY_ONE_ROLE_WITH_A_REVIEW_BETWEEN: &str = r#"
+[[step]]
+id = "plan"
+instruction = "Write the plan into PLAN.md."
+
+[[step]]
+id = "review"
+instruction = "Review the plan."
+role = "review"
+
+[[step]]
+id = "finish"
+instruction = "Finish the plan."
+"#;
+
 fn stage_with(scenario: &str) -> TaskStage {
     TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), scenario)
 }
@@ -278,6 +293,64 @@ async fn session_of_another_agent_starts_with_the_summaries_and_the_changes_of_t
     assert!(
         briefing.contains("+1. Keep a cursor per subscriber"),
         "briefing: {briefing}"
+    );
+}
+
+#[tokio::test]
+async fn agent_that_returns_after_another_agent_is_not_asked_to_load_the_session_of_that_agent() {
+    let stage = TaskStage::with_agents(
+        env!("CARGO_BIN_EXE_arteld"),
+        &[("builder", "loadable_session"), ("reviewer", "single_turn")],
+        "implement = [\"builder\"]\nreview = [\"reviewer\"]",
+    );
+    stage.write_workflow("feature", PLAN_AND_FINISH_BY_ONE_ROLE_WITH_A_REVIEW_BETWEEN);
+    let mut client = client_with_the_project(&stage).await;
+
+    let task = created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "no_ready_signal");
+    soon(client.signal_ready(&task)).await.unwrap();
+    stage.events_with_attention(2, "no_ready_signal");
+    soon(client.signal_ready(&task)).await.unwrap();
+    let events = stage.events_with(3, "turn_ended");
+
+    let agents_and_sessions: Vec<(Option<&str>, &EventKind)> =
+        events_named(&events, "session_opened")
+            .into_iter()
+            .map(|event| (event.occurrence.agent.as_deref(), &event.occurrence.kind))
+            .collect();
+    assert_eq!(
+        agents_and_sessions,
+        [
+            (
+                Some("builder"),
+                &EventKind::SessionOpened {
+                    session: "session-1".to_owned()
+                }
+            ),
+            (
+                Some("reviewer"),
+                &EventKind::SessionOpened {
+                    session: "session-1".to_owned()
+                }
+            ),
+            (
+                Some("builder"),
+                &EventKind::SessionOpened {
+                    session: "session-2".to_owned()
+                }
+            ),
+        ]
+    );
+    assert_eq!(events_named(&events, "session_loaded"), Vec::<&_>::new());
+    let prompt_of_the_returned_builder = stage.prompt_of_turn("builder", 2);
+    assert!(
+        prompt_of_the_returned_builder
+            .starts_with("You continue a task that another session worked on.\n\n"),
+        "prompt: {prompt_of_the_returned_builder}"
+    );
+    assert!(
+        prompt_of_the_returned_builder.ends_with("\n\nTask: Add the cursor\n\nFinish the plan."),
+        "prompt: {prompt_of_the_returned_builder}"
     );
 }
 

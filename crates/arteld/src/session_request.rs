@@ -4,6 +4,8 @@ use artel_agents::Casting;
 use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_core::settings::Roles;
 
+use crate::earlier_session::EarlierSession;
+
 pub struct SessionRequest {
     pub roles: Roles,
     pub role: String,
@@ -12,4 +14,5 @@ pub struct SessionRequest {
     pub share_targets: Vec<PathBuf>,
     pub harness_tools: HarnessToolsSetup,
     pub agent_of_the_live_session: Option<String>,
+    pub last_session_of_the_task: Option<EarlierSession>,
 }

@@ -1,0 +1,26 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is kept in the header." } }
+
+[[turn]]
+expect = ["Task: Add the cursor", "Review the feature."]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Review the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The feature holds." } }

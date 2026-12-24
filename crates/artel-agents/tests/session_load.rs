@@ -1,7 +1,7 @@
 mod agent_stage;
 
 use agent_stage::{AgentStage, drafts_told_in, ended, message, rest_of_the_turn};
-use artel_agents::{SessionError, SessionSetup};
+use artel_agents::SessionSetup;
 use artel_proto::EventKind;
 
 #[tokio::test]
@@ -74,12 +74,12 @@ async fn an_agent_that_cannot_load_sessions_gets_a_new_session() {
 }
 
 #[tokio::test]
-async fn a_session_the_agent_does_not_know_is_not_opened() {
+async fn an_agent_that_refuses_to_load_the_session_gets_a_new_session() {
     let stage = AgentStage::new();
     let agent = stage.agent_playing("loadable_session");
 
-    let outcome = stage
-        .try_to_open(
+    let mut session = stage
+        .open(
             &agent,
             SessionSetup {
                 previous_session: Some("session-9".to_owned()),
@@ -87,16 +87,17 @@ async fn a_session_the_agent_does_not_know_is_not_opened() {
             },
         )
         .await;
+    session.prompt(1, "Question one").unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
 
+    assert!(!session.was_loaded());
+    assert_eq!(session.id(), "session-1");
+    assert!(session.capabilities().load_session);
     assert!(
-        matches!(
-            outcome.as_ref().err(),
-            Some(SessionError::NotOpened {
-                stage: "session/load",
-                ..
-            })
-        ),
-        "unexpected outcome: {:?}",
-        outcome.err()
+        session
+            .opening_drafts()
+            .iter()
+            .all(|draft| !matches!(draft.occurrence.kind, EventKind::SessionLoaded { .. }))
     );
+    assert_eq!(turn.last(), Some(&ended(1, "end_turn")));
 }

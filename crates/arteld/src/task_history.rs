@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use artel_proto::{BodyReference, Event, EventKind, GateState, ShownCopy};
 
+use crate::earlier_session::EarlierSession;
+
 #[derive(Debug)]
 pub struct TaskHistory {
     task: u64,
     workflow: String,
     copy: Option<ShownCopy>,
     agents_of_roles: BTreeMap<String, String>,
+    last_session: Option<EarlierSession>,
     passed_steps: Vec<PassedStep>,
     last_messages_of_steps: BTreeMap<String, BodyReference>,
     summaries_of_steps: BTreeMap<String, BodyReference>,
@@ -33,6 +36,7 @@ impl TaskHistory {
             workflow: String::new(),
             copy: None,
             agents_of_roles: BTreeMap::new(),
+            last_session: None,
             passed_steps: Vec::new(),
             last_messages_of_steps: BTreeMap::new(),
             summaries_of_steps: BTreeMap::new(),
@@ -54,6 +58,10 @@ impl TaskHistory {
 
     pub fn agents_of_roles(&self) -> &BTreeMap<String, String> {
         &self.agents_of_roles
+    }
+
+    pub fn last_session(&self) -> Option<&EarlierSession> {
+        self.last_session.as_ref()
     }
 
     pub fn passed_steps(&self) -> &[PassedStep] {
@@ -98,10 +106,14 @@ impl TaskHistory {
                 });
             }
             (EventKind::CopyRemoved { .. }, _) => self.copy = None,
-            (EventKind::SessionOpened { .. }, _) => {
+            (EventKind::SessionOpened { session }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {
                     self.agents_of_roles.insert(role.clone(), agent.clone());
                 }
+                self.last_session = occurrence.agent.as_ref().map(|agent| EarlierSession {
+                    agent: agent.clone(),
+                    session: session.clone(),
+                });
             }
             (EventKind::AgentMessage, Some(step)) => {
                 if let Some(message) = &event.body {

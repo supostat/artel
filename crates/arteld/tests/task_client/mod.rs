@@ -24,6 +24,12 @@ pub async fn client_with_the_project(task_stage: &TaskStage) -> OperatorClient {
     client
 }
 
+pub async fn client_after_a_restart(task_stage: &TaskStage) -> OperatorClient {
+    soon(OperatorClient::connect(&task_stage.stage.operator_socket()))
+        .await
+        .unwrap()
+}
+
 pub async fn created_task(client: &mut OperatorClient, workflow: &str) -> TaskAddress {
     let created = soon(client.create_task(PROJECT, workflow, TASK_TITLE))
         .await

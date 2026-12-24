@@ -118,6 +118,15 @@ impl TaskStage {
             .collect()
     }
 
+    pub fn events_since_the_last_start_of_the_daemon(&self) -> Vec<Event> {
+        let events = self.events();
+        let last_start = events
+            .iter()
+            .rposition(|event| event.occurrence.kind == EventKind::DaemonStarted)
+            .expect("arteld recorded its start");
+        events[last_start..].to_vec()
+    }
+
     pub fn events_of_the_task(&self) -> Vec<Event> {
         self.events()
             .into_iter()
@@ -176,6 +185,10 @@ impl TaskStage {
 
     pub fn stop_daemon(&mut self) {
         self.daemon.take().expect("arteld runs").stop();
+    }
+
+    pub fn kill_daemon(&mut self) {
+        self.daemon.take().expect("arteld runs").stop_with("KILL");
     }
 
     pub fn start_daemon_again(&mut self) {

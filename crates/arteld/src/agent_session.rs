@@ -177,9 +177,20 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
         let process = AgentProcess::start(agent, &request.copy_directory, &push_guard)
             .await
             .map_err(|failure| failure.to_string())?;
-        let session = AcpSession::open(process, setup.clone())
-            .await
-            .map_err(|failure| failure.to_string())?;
+        let session_of_this_agent_to_continue = request
+            .last_session_of_the_task
+            .as_ref()
+            .filter(|last_session| last_session.agent == agent.name())
+            .map(|last_session| last_session.session.clone());
+        let session = AcpSession::open(
+            process,
+            SessionSetup {
+                previous_session: session_of_this_agent_to_continue,
+                ..setup.clone()
+            },
+        )
+        .await
+        .map_err(|failure| failure.to_string())?;
         Ok(Launched::Opened(Box::new(session)))
     };
     match AgentRouter::new(&request.roles)
