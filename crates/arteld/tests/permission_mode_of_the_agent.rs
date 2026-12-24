@@ -13,6 +13,38 @@ instruction = "Implement the feature."
 "#;
 
 #[tokio::test]
+async fn agent_that_leaves_its_described_mode_is_written_into_the_journal() {
+    let stage = TaskStage::with_described_agents(
+        env!("CARGO_BIN_EXE_arteld"),
+        &[ScriptedAgent {
+            name: "wandering",
+            scenario: "leaves-its-mode",
+            permission_mode: Some("default"),
+        }],
+        r#"implement = ["wandering"]"#,
+    );
+    stage.write_workflow("feature", STEP_WITHOUT_A_GATE);
+    let mut client = client_with_the_project(&stage).await;
+
+    created_task(&mut client, "feature").await;
+    let events = stage.events_with(1, "turn_ended");
+
+    let [changed] = events_named(&events, "permission_mode_changed")[..] else {
+        panic!("the mode changed once: {:#?}", names_of(&events));
+    };
+    assert_eq!(
+        changed.occurrence.kind,
+        EventKind::PermissionModeChanged {
+            from: Some("default".to_owned()),
+            to: "auto".to_owned(),
+        }
+    );
+    assert_eq!(changed.occurrence.agent.as_deref(), Some("wandering"));
+    assert_eq!(changed.occurrence.step.as_deref(), Some("implement"));
+    assert_eq!(changed.occurrence.turn, Some(1));
+}
+
+#[tokio::test]
 async fn agent_without_a_described_mode_gives_way_to_the_one_that_has_it() {
     let stage = TaskStage::with_described_agents(
         env!("CARGO_BIN_EXE_arteld"),

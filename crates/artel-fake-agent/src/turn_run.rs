@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, Diff, PermissionOption, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionId, SessionNotification, SessionUpdate, StopReason, ToolCall,
-    ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    ToolKind,
+    ContentBlock, ContentChunk, CurrentModeUpdate, Diff, PermissionOption,
+    RequestPermissionOutcome, RequestPermissionRequest, SessionId, SessionNotification,
+    SessionUpdate, StopReason, ToolCall, ToolCallContent, ToolCallLocation, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use agent_client_protocol::{Client, Error, ErrorCode};
 use tokio::process::Command;
@@ -43,6 +43,9 @@ impl TurnRun {
                 }
                 _ if self.is_cancelled() => {}
                 Action::Message(text) => self.say(text)?,
+                Action::TakeMode(mode) => self.update(SessionUpdate::CurrentModeUpdate(
+                    CurrentModeUpdate::new(mode.clone()),
+                ))?,
                 Action::ToolCall {
                     id,
                     title,

@@ -1,7 +1,7 @@
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema::{
     LoadSessionResponse, PromptResponse, RequestPermissionRequest, RequestPermissionResponse,
-    SessionNotification,
+    SessionNotification, SetSessionModeResponse,
 };
 use agent_client_protocol::{Error, ErrorCode};
 use tokio::sync::mpsc::UnboundedSender;
@@ -13,6 +13,7 @@ pub(crate) enum Incoming {
         responder: Responder<RequestPermissionResponse>,
     },
     SessionLoaded(Result<LoadSessionResponse, Error>),
+    ModeSet(Result<SetSessionModeResponse, Error>),
     PromptAnswered(Result<PromptResponse, Error>),
 }
 

@@ -8,8 +8,8 @@ use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, Implementation, InitializeRequest, LoadSessionRequest,
     LoadSessionResponse, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId,
     PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionModeState,
-    SessionUpdate, SetSessionModeRequest, ToolCallUpdateFields,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionModeId,
+    SessionModeState, SessionUpdate, SetSessionModeRequest, ToolCallUpdateFields,
 };
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
@@ -40,6 +40,7 @@ pub struct AcpSession {
     _group: ProcessGroup,
     session: SessionId,
     capabilities: AgentCapabilities,
+    permission_mode: Option<String>,
     loaded: bool,
     opening_drafts: Vec<EventDraft>,
     boundary: PermissionBoundary,
@@ -58,6 +59,12 @@ struct OpenedSession {
     capabilities: AgentCapabilities,
     permission_mode: Option<String>,
     loaded: bool,
+    told_while_opening: Vec<Incoming>,
+}
+
+struct ModeOfTheSession {
+    mode: Option<String>,
+    told_before_it_was_set: Vec<Incoming>,
 }
 
 struct Conversation {
@@ -106,23 +113,30 @@ impl AcpSession {
             }
         };
         match open_over(&mut link, &setup).await {
-            Ok(opened) => Ok(Self {
-                opening_drafts: opening_drafts(pid, started_at, &opened),
-                link,
-                _group: group,
-                session: opened.session,
-                capabilities: opened.capabilities,
-                loaded: opened.loaded,
-                boundary: setup.boundary,
-                open_turn: None,
-                last_turn: None,
-                cancel_requested: false,
-                unfinished_message: String::new(),
-                usage_of_the_turn: None,
-                permission_requests_with_the_human: Vec::new(),
-                harness_tools,
-                ready_events: VecDeque::new(),
-            }),
+            Ok(opened) => {
+                let mut session = Self {
+                    opening_drafts: opening_drafts(pid, started_at, &opened),
+                    link,
+                    _group: group,
+                    session: opened.session,
+                    capabilities: opened.capabilities,
+                    permission_mode: opened.permission_mode,
+                    loaded: opened.loaded,
+                    boundary: setup.boundary,
+                    open_turn: None,
+                    last_turn: None,
+                    cancel_requested: false,
+                    unfinished_message: String::new(),
+                    usage_of_the_turn: None,
+                    permission_requests_with_the_human: Vec::new(),
+                    harness_tools,
+                    ready_events: VecDeque::new(),
+                };
+                for incoming in opened.told_while_opening {
+                    session.take(incoming);
+                }
+                Ok(session)
+            }
             Err(OpeningFailure { stage, failure }) => {
                 drop(link);
                 Err(SessionError::NotOpened {
@@ -267,7 +281,7 @@ impl AcpSession {
                 self.take_permission_request(request, responder);
             }
             Incoming::PromptAnswered(answer) => self.end_the_turn(answer),
-            Incoming::SessionLoaded(_) => {}
+            Incoming::SessionLoaded(_) | Incoming::ModeSet(_) => {}
         }
     }
 
@@ -297,9 +311,29 @@ impl AcpSession {
                 };
                 self.draft(reported, wire_json(&tool_call));
             }
+            SessionUpdate::CurrentModeUpdate(update) => {
+                self.take_the_mode_of_the_agent(update.current_mode_id.0.to_string());
+            }
             SessionUpdate::UsageUpdate(usage) => self.usage_of_the_turn = Some(wire_value(&usage)),
             _ => {}
         }
+    }
+
+    fn take_the_mode_of_the_agent(&mut self, mode: String) {
+        if self.permission_mode.as_ref() == Some(&mode) {
+            return;
+        }
+        self.finish_the_message();
+        let changed = EventKind::PermissionModeChanged {
+            from: self.permission_mode.replace(mode.clone()),
+            to: mode,
+        };
+        self.ready_events
+            .push_back(SessionEvent::Draft(Box::new(EventDraft::of_turn(
+                self.open_turn,
+                changed,
+                None,
+            ))));
     }
 
     fn take_permission_request(
@@ -454,7 +488,10 @@ async fn open_over(
         modes,
         loaded,
     } = conversation_over(link, setup, agent.load_session).await?;
-    let permission_mode = permission_mode_set_over(link, setup, &session, modes.as_ref()).await?;
+    let ModeOfTheSession {
+        mode: permission_mode,
+        told_before_it_was_set: told_while_opening,
+    } = permission_mode_set_over(link, setup, &session, modes.as_ref()).await?;
     Ok(OpenedSession {
         session,
         capabilities: AgentCapabilities {
@@ -469,6 +506,7 @@ async fn open_over(
         },
         permission_mode,
         loaded,
+        told_while_opening,
     })
 }
 
@@ -515,11 +553,11 @@ async fn conversation_over(
 }
 
 async fn permission_mode_set_over(
-    link: &AgentConnection,
+    link: &mut AgentConnection,
     setup: &SessionSetup,
     session: &SessionId,
     declared_modes: Option<&SessionModeState>,
-) -> Result<Option<String>, OpeningFailure> {
+) -> Result<ModeOfTheSession, OpeningFailure> {
     let mode_to_set =
         mode_to_set(setup.permission_mode.as_deref(), declared_modes).map_err(|failure| {
             OpeningFailure {
@@ -528,14 +566,64 @@ async fn permission_mode_set_over(
             }
         })?;
     let Some(mode) = mode_to_set else {
-        return Ok(None);
+        return Ok(ModeOfTheSession {
+            mode: None,
+            told_before_it_was_set: Vec::new(),
+        });
+    };
+    Ok(ModeOfTheSession {
+        told_before_it_was_set: told_until_the_mode_is_set(link, session, mode.clone()).await?,
+        mode: Some(mode.0.to_string()),
+    })
+}
+
+async fn told_until_the_mode_is_set(
+    link: &mut AgentConnection,
+    session: &SessionId,
+    mode: SessionModeId,
+) -> Result<Vec<Incoming>, OpeningFailure> {
+    let Some(report) = link.reporter() else {
+        return Err(OpeningFailure {
+            stage: STAGE_OF_THE_MODE,
+            failure: link.closing_reason().await,
+        });
     };
     link.connection
-        .send_request(SetSessionModeRequest::new(session.clone(), mode.clone()))
-        .block_task()
-        .await
+        .prepare_request(SetSessionModeRequest::new(session.clone(), mode))
+        .on_receiving_result(move |answer| {
+            future::ready(Incoming::ModeSet(answer).deliver(&report))
+        })
         .map_err(failure_at(STAGE_OF_THE_MODE))?;
-    Ok(Some(mode.0.to_string()))
+    let mut told = Vec::new();
+    loop {
+        match link.next().await {
+            Some(Incoming::ModeSet(answer)) => {
+                answer.map_err(failure_at(STAGE_OF_THE_MODE))?;
+                return Ok(told);
+            }
+            Some(Incoming::PermissionRequest { responder, .. }) => {
+                responder
+                    .respond(cancelled())
+                    .map_err(failure_at(STAGE_OF_THE_MODE))?;
+            }
+            Some(incoming) if tells_the_mode(&incoming) => {}
+            Some(incoming) => told.push(incoming),
+            None => {
+                return Err(OpeningFailure {
+                    stage: STAGE_OF_THE_MODE,
+                    failure: link.closing_reason().await,
+                });
+            }
+        }
+    }
+}
+
+fn tells_the_mode(incoming: &Incoming) -> bool {
+    matches!(
+        incoming,
+        Incoming::Update(notification)
+            if matches!(notification.update, SessionUpdate::CurrentModeUpdate(_))
+    )
 }
 
 async fn loaded_over(
@@ -566,7 +654,7 @@ async fn loaded_over(
                     .respond(cancelled())
                     .map_err(failure_at("session/load"))?;
             }
-            Some(Incoming::Update(_) | Incoming::PromptAnswered(_)) => {}
+            Some(Incoming::Update(_) | Incoming::ModeSet(_) | Incoming::PromptAnswered(_)) => {}
             None => {
                 return Err(OpeningFailure {
                     stage: "session/load",

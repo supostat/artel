@@ -72,6 +72,11 @@ pub enum EventKind {
     PermissionModeSet {
         mode: String,
     },
+    PermissionModeChanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        to: String,
+    },
     AgentRejected {
         reason: String,
     },

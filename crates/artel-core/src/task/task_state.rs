@@ -357,6 +357,7 @@ impl TaskState {
             | EventKind::AgentStarted { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::PermissionModeSet { .. }
+            | EventKind::PermissionModeChanged { .. }
             | EventKind::AgentRejected { .. }
             | EventKind::SessionLoaded { .. }
             | EventKind::AgentMessage

@@ -78,6 +78,27 @@ fn permission_mode_set_carries_the_mode() {
 }
 
 #[test]
+fn permission_mode_changed_carries_the_mode_left_and_the_mode_taken() {
+    let from_a_known_mode = written_and_read_back(EventKind::PermissionModeChanged {
+        from: Some("default".to_owned()),
+        to: "auto".to_owned(),
+    });
+    let from_a_mode_never_declared = written_and_read_back(EventKind::PermissionModeChanged {
+        from: None,
+        to: "auto".to_owned(),
+    });
+
+    assert_eq!(
+        kind_fields(&from_a_known_mode),
+        json!({ "type": "permission_mode_changed", "from": "default", "to": "auto" })
+    );
+    assert_eq!(
+        kind_fields(&from_a_mode_never_declared),
+        json!({ "type": "permission_mode_changed", "to": "auto" })
+    );
+}
+
+#[test]
 fn agent_rejected_engagement_failed_and_session_loaded_carry_their_own_fields() {
     let kinds_and_fields = [
         (

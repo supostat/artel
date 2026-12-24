@@ -35,6 +35,7 @@ pub(crate) enum Action {
     Hold,
     Exit(i32),
     LateUpdate(String),
+    TakeMode(String),
     HarnessTool {
         tool: String,
         arguments: Map<String, serde_json::Value>,
@@ -66,6 +67,7 @@ impl Action {
             },
             "exit" => exit_code(field, value).map(Self::Exit),
             "late_update" => Ok(Self::LateUpdate(text_of(field, value)?)),
+            "take_mode" => Ok(Self::TakeMode(text_of(field, value)?)),
             "harness_tool" => harness_tool(&ScenarioTable::of_value(field, value)?),
             _ => Err(ScenarioError::UnknownField { field }),
         }

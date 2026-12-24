@@ -1,6 +1,6 @@
 mod agent_stage;
 
-use agent_stage::{AgentStage, SCRIPTED_AGENT, rest_of_the_turn};
+use agent_stage::{AgentStage, SCRIPTED_AGENT, drafts_told_in, message, rest_of_the_turn};
 use artel_agents::{AcpSession, SessionError, SessionSetup};
 use artel_proto::EventKind;
 
@@ -99,6 +99,52 @@ async fn a_loaded_session_gets_the_described_mode_again() {
             EventKind::SessionLoaded { session }
         ]
     );
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_the_described_mode_is_noticed_once() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(
+            &stage.agent_playing("leaves-its-mode"),
+            setup_in_mode(&stage, Some("default")),
+        )
+        .await;
+
+    session.prompt(1, "Begin").unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
+
+    assert_eq!(
+        drafts_told_in(&turn),
+        [
+            message(1, "Still asking, going on alone"),
+            (
+                Some(1),
+                EventKind::PermissionModeChanged {
+                    from: Some("default".to_owned()),
+                    to: "auto".to_owned(),
+                },
+                None
+            ),
+            message(1, "Done alone"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_mode_announced_before_the_described_one_was_set_is_no_change() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(
+            &stage.agent_playing("permission-modes"),
+            setup_in_mode(&stage, Some("default")),
+        )
+        .await;
+
+    session.prompt(1, "Begin").unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
+
+    assert_eq!(drafts_told_in(&turn), [message(1, "First turn")]);
 }
 
 #[tokio::test]

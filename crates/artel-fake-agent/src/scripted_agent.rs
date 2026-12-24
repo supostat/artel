@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, Implementation,
-    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
-    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionMode,
-    SessionModeState, SessionNotification, SessionUpdate, SetSessionModeRequest,
+    AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, CurrentModeUpdate,
+    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    McpServer, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, SessionId,
+    SessionMode, SessionModeState, SessionNotification, SessionUpdate, SetSessionModeRequest,
     SetSessionModeResponse,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
@@ -76,8 +76,8 @@ impl ScriptedAgent {
             .on_receive_request(
                 {
                     let agent = self.clone();
-                    async move |request: SetSessionModeRequest, responder, _connection| {
-                        responder.respond_with_result(agent.set_mode(&request))
+                    async move |request: SetSessionModeRequest, responder, connection| {
+                        responder.respond_with_result(agent.set_mode(&request, &connection))
                     }
                 },
                 on_receive_request!(),
@@ -143,7 +143,11 @@ impl ScriptedAgent {
         ))
     }
 
-    fn set_mode(&self, request: &SetSessionModeRequest) -> Result<SetSessionModeResponse, Error> {
+    fn set_mode(
+        &self,
+        request: &SetSessionModeRequest,
+        connection: &ConnectionTo<Client>,
+    ) -> Result<SetSessionModeResponse, Error> {
         let mode = &request.mode_id.0;
         if !self.sessions().contains_key(&request.session_id) {
             return Err(session_not_open(&request.session_id));
@@ -157,6 +161,13 @@ impl ScriptedAgent {
         self.state
             .record_mode(mode)
             .map_err(failure_of("mode record"))?;
+        let mode_at_the_start = self.scenario.modes().first().map(String::as_str);
+        for announced in mode_at_the_start.into_iter().chain([mode.as_ref()]) {
+            connection.send_notification(SessionNotification::new(
+                request.session_id.clone(),
+                SessionUpdate::CurrentModeUpdate(CurrentModeUpdate::new(announced.to_owned())),
+            ))?;
+        }
         Ok(SetSessionModeResponse::new())
     }
 

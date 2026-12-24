@@ -1,0 +1,22 @@
+load_session = true
+modes = ["auto", "default", "plan"]
+
+[[turn]]
+
+[[turn.action]]
+message = "Still asking"
+
+[[turn.action]]
+take_mode = "default"
+
+[[turn.action]]
+message = ", going on alone"
+
+[[turn.action]]
+take_mode = "auto"
+
+[[turn.action]]
+take_mode = "auto"
+
+[[turn.action]]
+message = "Done alone"
