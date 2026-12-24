@@ -14,7 +14,7 @@ fn stage() -> TaskStage {
 
 fn command_that_hangs_with_its_child(stage: &TaskStage) -> String {
     format!(
-        "echo checking; set -m; sleep 300 & echo $! > {}; wait",
+        "echo checking; bash -c 'set -m; sleep 300 & echo $! > {}; wait'",
         stage.root().join("gate-child.pid").display()
     )
 }

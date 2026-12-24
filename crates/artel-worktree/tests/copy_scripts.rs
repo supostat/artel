@@ -5,6 +5,7 @@ use std::process::Command;
 
 use artel_worktree::{ScriptWatch, TaskCopy};
 use demo_repository::{DemoRepository, NeverStopped, read, settings_of};
+use rustix::process::{Pid, Signal, kill_process_group};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
@@ -183,7 +184,8 @@ impl ScriptWatch for KilledAtTheStart {
     }
 
     fn command_started(&self, shell: u32) {
-        assert!(signal(&["-KILL", &format!("-{shell}")]));
+        let group = Pid::from_raw(i32::try_from(shell).unwrap()).unwrap();
+        kill_process_group(group, Signal::KILL).unwrap();
     }
 
     fn command_ended(&self) {}

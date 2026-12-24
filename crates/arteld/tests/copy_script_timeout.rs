@@ -30,7 +30,7 @@ fn stage() -> TaskStage {
 
 fn command_that_hangs_with_its_child(stage: &TaskStage) -> String {
     format!(
-        "set -m; sleep 300 & echo $$ $! > {}; wait",
+        "bash -c 'set -m; sleep 300 & echo $$ $! > {}; wait'",
         stage.root().join("script.pids").display()
     )
 }

@@ -185,7 +185,7 @@ async fn stopped_gate_loses_all_its_processes_and_the_step_stays_current() {
 [[step]]
 id = "implement"
 instruction = "Make the gate pass."
-gate = ["set -m; sleep 300 & echo $! > {}; wait"]
+gate = ["bash -c 'set -m; sleep 300 & echo $! > {}; wait'"]
 "#,
             pid_file_of_the_child.display()
         ),

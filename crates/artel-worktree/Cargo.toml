@@ -13,3 +13,4 @@ toml.workspace = true
 
 [dev-dependencies]
 artel-core.workspace = true
+rustix.workspace = true

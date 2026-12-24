@@ -191,6 +191,7 @@ name = "artel-worktree"
 version = "0.0.1"
 dependencies = [
  "artel-core",
+ "rustix",
  "tempfile",
  "thiserror",
  "toml",
