@@ -22,6 +22,7 @@ pub struct Step {
     on_fail: Option<String>,
     max_returns: Option<u32>,
     max_attempts: u32,
+    gate_timeout_milliseconds: Option<u64>,
 }
 
 impl Step {
@@ -82,6 +83,7 @@ impl Step {
             Some(0) => return Err(section.invalid("max_attempts", "a whole number from 1")),
             Some(max_attempts) => max_attempts,
         };
+        let gate_timeout_milliseconds = section.take_milliseconds("timeout")?;
         section.finish()?;
         Ok(Self {
             id,
@@ -93,6 +95,7 @@ impl Step {
             on_fail,
             max_returns,
             max_attempts,
+            gate_timeout_milliseconds,
         })
     }
 
@@ -143,6 +146,7 @@ impl Step {
             return_step: self.return_step().to_owned(),
             max_returns: self.max_returns,
             max_attempts: self.max_attempts,
+            gate_timeout_milliseconds: self.gate_timeout_milliseconds,
         }
     }
 }

@@ -1,14 +1,22 @@
+use std::time::Duration;
+
 use toml::Table;
 
+use super::gate_settings::GateSettings;
 use super::{DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader};
 use crate::data_directory::ProjectDirectory;
 
-const DEFAULT_GATE_OUTPUT_TAIL: u32 = 200;
+const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const DEFAULT_COPY_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectSettings {
+    turn_timeout: Duration,
+    idle_timeout: Duration,
     worktree_section: Table,
-    gate_output_tail: u32,
+    copy_script_timeout: Duration,
+    gate: GateSettings,
     roles: Roles,
     decision_mode: DecisionMode,
 }
@@ -20,15 +28,26 @@ impl ProjectSettings {
     ) -> Result<Self, SettingsError> {
         let config_file = project_directory.config_file();
         let mut document = TableReader::of_optional_file(&config_file, Some(FieldPlace::TopLevel))?;
-        let worktree_section =
+        let turn_timeout = document
+            .take_time_limit("turn_timeout")?
+            .unwrap_or(DEFAULT_TURN_TIMEOUT);
+        let idle_timeout = document
+            .take_time_limit("idle_timeout")?
+            .unwrap_or(DEFAULT_IDLE_TIMEOUT);
+        let (worktree_section, copy_script_timeout) =
             match document.take_section("worktree", Some(FieldPlace::Worktree))? {
-                Some(worktree_section) => worktree_section.into_fields_of_this_stage()?,
-                None => Table::new(),
+                Some(mut worktree_section) => {
+                    let copy_script_timeout = worktree_section
+                        .take_time_limit("timeout")?
+                        .unwrap_or(DEFAULT_COPY_SCRIPT_TIMEOUT);
+                    (
+                        worktree_section.into_fields_of_this_stage()?,
+                        copy_script_timeout,
+                    )
+                }
+                None => (Table::new(), DEFAULT_COPY_SCRIPT_TIMEOUT),
             };
-        let gate_output_tail = match document.take_section("gate", Some(FieldPlace::Gate))? {
-            Some(gate_section) => gate_output_tail_of(gate_section)?,
-            None => DEFAULT_GATE_OUTPUT_TAIL,
-        };
+        let gate = GateSettings::read(document.take_section("gate", Some(FieldPlace::Gate))?)?;
         let roles = shared_settings.roles().clone().with_declared(
             document.take_section("roles", None)?,
             shared_settings.agents_by_name(),
@@ -37,19 +56,38 @@ impl ProjectSettings {
             DecisionMode::read(document.take_section("decisions", Some(FieldPlace::Decisions))?)?;
         document.finish()?;
         Ok(Self {
+            turn_timeout,
+            idle_timeout,
             worktree_section,
-            gate_output_tail,
+            copy_script_timeout,
+            gate,
             roles,
             decision_mode,
         })
+    }
+
+    pub fn turn_timeout(&self) -> Duration {
+        self.turn_timeout
+    }
+
+    pub fn idle_timeout(&self) -> Duration {
+        self.idle_timeout
     }
 
     pub fn worktree_section(&self) -> &Table {
         &self.worktree_section
     }
 
+    pub fn copy_script_timeout(&self) -> Duration {
+        self.copy_script_timeout
+    }
+
     pub fn gate_output_tail(&self) -> u32 {
-        self.gate_output_tail
+        self.gate.output_tail
+    }
+
+    pub fn gate_timeout(&self) -> Duration {
+        self.gate.timeout
     }
 
     pub fn roles(&self) -> &Roles {
@@ -59,10 +97,4 @@ impl ProjectSettings {
     pub fn decision_mode(&self) -> DecisionMode {
         self.decision_mode
     }
-}
-
-fn gate_output_tail_of(mut gate_section: TableReader<'_>) -> Result<u32, SettingsError> {
-    let output_tail = gate_section.take_count("output_tail")?;
-    gate_section.finish()?;
-    Ok(output_tail.unwrap_or(DEFAULT_GATE_OUTPUT_TAIL))
 }

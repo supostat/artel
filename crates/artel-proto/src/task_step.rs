@@ -15,4 +15,6 @@ pub struct TaskStep {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_returns: Option<u32>,
     pub max_attempts: u32,
+    #[serde(rename = "timeout", skip_serializing_if = "Option::is_none")]
+    pub gate_timeout_milliseconds: Option<u64>,
 }

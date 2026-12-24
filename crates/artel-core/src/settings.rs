@@ -5,6 +5,7 @@ mod declared_field;
 mod field_form;
 mod field_location;
 mod field_place;
+mod gate_settings;
 mod later_stage_field;
 mod model_agent;
 mod project_settings;
@@ -16,6 +17,7 @@ mod settings_error;
 mod shared_settings;
 mod stage;
 mod table_reader;
+mod time_limit;
 
 pub use acp_agent::AcpAgent;
 pub use agent_description::AgentDescription;

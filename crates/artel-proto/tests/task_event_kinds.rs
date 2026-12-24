@@ -46,6 +46,7 @@ fn task_created_carries_its_steps_whole() {
                 return_step: "implement".to_owned(),
                 max_returns: None,
                 max_attempts: 3,
+                gate_timeout_milliseconds: Some(1_800_000),
             },
             TaskStep {
                 id: "review".to_owned(),
@@ -57,6 +58,7 @@ fn task_created_carries_its_steps_whole() {
                 return_step: "implement".to_owned(),
                 max_returns: Some(2),
                 max_attempts: 3,
+                gate_timeout_milliseconds: None,
             },
         ],
     });
@@ -76,6 +78,7 @@ fn task_created_carries_its_steps_whole() {
                     "gate": ["cargo test"],
                     "return_step": "implement",
                     "max_attempts": 3,
+                    "timeout": 1_800_000,
                 },
                 {
                     "id": "review",

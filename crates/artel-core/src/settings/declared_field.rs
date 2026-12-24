@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use toml::Value;
 
+use super::time_limit::{EXPECTED_TIME_LIMIT, milliseconds_of};
 use super::{FieldLocation, FieldPlace, SettingsError, TableReader};
 
 pub(crate) struct DeclaredField<'file> {
@@ -61,6 +62,13 @@ impl<'file> DeclaredField<'file> {
             Value::Integer(number) => u32::try_from(number).map_err(|_| self.invalid(EXPECTED)),
             _ => Err(self.invalid(EXPECTED)),
         }
+    }
+
+    pub(crate) fn into_milliseconds(self) -> Result<u64, SettingsError> {
+        self.value
+            .as_str()
+            .and_then(milliseconds_of)
+            .ok_or_else(|| self.invalid(EXPECTED_TIME_LIMIT))
     }
 
     pub(crate) fn into_absolute_path(self) -> Result<PathBuf, SettingsError> {

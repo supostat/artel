@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use toml::{Table, Value};
 
@@ -103,6 +104,19 @@ impl<'file> TableReader<'file> {
 
     pub(crate) fn take_count(&mut self, field: &str) -> Result<Option<u32>, SettingsError> {
         self.take(field).map(DeclaredField::into_count).transpose()
+    }
+
+    pub(crate) fn take_milliseconds(&mut self, field: &str) -> Result<Option<u64>, SettingsError> {
+        self.take(field)
+            .map(DeclaredField::into_milliseconds)
+            .transpose()
+    }
+
+    pub(crate) fn take_time_limit(
+        &mut self,
+        field: &str,
+    ) -> Result<Option<Duration>, SettingsError> {
+        Ok(self.take_milliseconds(field)?.map(Duration::from_millis))
     }
 
     pub(crate) fn take_absolute_path(
