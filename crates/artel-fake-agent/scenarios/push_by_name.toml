@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "git -c user.name=Agent -c user.email=agent@localhost commit --quiet --allow-empty --message Attempt"
+
+[[turn.action]]
+run = "git push origin HEAD:refs/heads/main"
+
+[[turn.action]]
+run = "git fetch origin"

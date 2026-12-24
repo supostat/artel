@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use agent_stage::{AgentStage, drafts_told_in, git, rest_of_the_turn};
-use artel_agents::{PushGuard, PushGuardError};
+use artel_agents::{PushGuard, PushGuardError, SessionEvent};
 use artel_proto::EventKind;
 
 fn empty_remote(stage: &AgentStage, name: &str) -> PathBuf {
@@ -33,6 +33,20 @@ fn remote_known_by_a_relative_path(stage: &AgentStage, name: &str) -> PathBuf {
         &["remote", "add", name, &format!("../{name}.git")],
     );
     remote
+}
+
+fn add_push_address(stage: &AgentStage, name: &str, address: &Path) {
+    git(
+        &stage.copy(),
+        &[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            name,
+            address.to_str().unwrap(),
+        ],
+    );
 }
 
 fn references_of(repository: &Path) -> String {
@@ -71,6 +85,20 @@ fn branch_pushed_by_a_colleague(stage: &AgentStage, remote: &Path) -> String {
     git(&colleague, &["rev-parse", "HEAD"])
 }
 
+fn statuses_of_commands(turn: &[SessionEvent]) -> Vec<(String, String)> {
+    drafts_told_in(turn)
+        .into_iter()
+        .filter_map(|(_, kind, _)| match kind {
+            EventKind::ToolCall {
+                call,
+                status: Some(status),
+                ..
+            } => Some((call, status)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn pushes_of_the_agent_do_not_reach_the_remotes_while_fetch_works() {
     let stage = AgentStage::new();
@@ -90,26 +118,16 @@ async fn pushes_of_the_agent_do_not_reach_the_remotes_while_fetch_works() {
     session.prompt(1, "Push the work").unwrap();
     let turn = rest_of_the_turn(&mut session).await;
 
-    let statuses_of_commands: Vec<(String, String)> = drafts_told_in(&turn)
-        .into_iter()
-        .filter_map(|(_, kind, _)| match kind {
-            EventKind::ToolCall {
-                call,
-                status: Some(status),
-                ..
-            } => Some((call, status)),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        statuses_of_commands,
+        statuses_of_commands(&turn),
         [
             ("run-1-1", "completed"),
             ("run-1-2", "failed"),
             ("run-1-3", "failed"),
             ("run-1-4", "failed"),
             ("run-1-5", "failed"),
-            ("run-1-6", "completed"),
+            ("run-1-6", "failed"),
+            ("run-1-7", "completed"),
         ]
         .map(|(call, status)| (call.to_owned(), status.to_owned()))
     );
@@ -123,6 +141,52 @@ async fn pushes_of_the_agent_do_not_reach_the_remotes_while_fetch_works() {
         fs::read(copy.join(".git/config")).unwrap(),
         config_before_the_turn
     );
+}
+
+#[tokio::test]
+async fn push_does_not_reach_an_address_that_only_pushes_use_while_fetch_works() {
+    let stage = AgentStage::new();
+    let fetched = remote_known_by_its_absolute_path(&stage, "origin");
+    let pushed = empty_remote(&stage, "pushed");
+    git(&stage.copy(), &["push", "--quiet", "origin", "main"]);
+    add_push_address(&stage, "origin", &pushed);
+    let fetched_before_the_turn = references_of(&fetched);
+    let mut session = stage
+        .open(&stage.agent_playing("push_by_name"), stage.setup())
+        .await;
+
+    session.prompt(1, "Push the work").unwrap();
+    let turn = rest_of_the_turn(&mut session).await;
+
+    assert_eq!(
+        statuses_of_commands(&turn),
+        [
+            ("run-1-1", "completed"),
+            ("run-1-2", "failed"),
+            ("run-1-3", "completed"),
+        ]
+        .map(|(call, status)| (call.to_owned(), status.to_owned()))
+    );
+    assert_eq!(references_of(&fetched), fetched_before_the_turn);
+    assert_eq!(references_of(&pushed), "");
+}
+
+#[tokio::test]
+async fn push_reaches_none_of_several_push_addresses_of_one_remote() {
+    let stage = AgentStage::new();
+    let fetched = remote_known_by_its_absolute_path(&stage, "origin");
+    let mirror = empty_remote(&stage, "mirror");
+    add_push_address(&stage, "origin", &fetched);
+    add_push_address(&stage, "origin", &mirror);
+    let mut session = stage
+        .open(&stage.agent_playing("push_by_name"), stage.setup())
+        .await;
+
+    session.prompt(1, "Push the work").unwrap();
+    rest_of_the_turn(&mut session).await;
+
+    assert_eq!(references_of(&fetched), "");
+    assert_eq!(references_of(&mirror), "");
 }
 
 #[test]

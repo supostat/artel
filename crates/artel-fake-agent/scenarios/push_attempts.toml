@@ -18,4 +18,7 @@ run = 'git push "$(git remote get-url origin)" HEAD:refs/heads/main'
 run = "git push --mirror origin"
 
 [[turn.action]]
+run = "git push ../origin.git HEAD:refs/heads/main"
+
+[[turn.action]]
 run = "git fetch origin"

@@ -10,4 +10,6 @@ pub enum PushGuardError {
     },
     #[error("remotes of {directory} could not be listed: {output}")]
     RemotesNotListed { directory: PathBuf, output: String },
+    #[error("push addresses of the remote `{remote}` could not be read: {output}")]
+    PushAddressesNotRead { remote: String, output: String },
 }
