@@ -291,3 +291,24 @@ async fn setup_does_not_outlive_the_daemon() {
 
     wait_until("the setup to end", || !process_is_alive(shell));
 }
+
+#[tokio::test]
+async fn task_whose_setup_the_restart_interrupted_goes_on_in_the_same_copy() {
+    let mut stage = stage_with_endless_setup();
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    shell_of_the_setup(&stage);
+    assert!(events_named(&stage.events_of_the_task(), "copy_created").is_empty());
+
+    stage.stop_daemon();
+    stage.write_project_config("[worktree]\nsetup = [\"echo installed > installed.txt\"]\n");
+    stage.start_daemon_again();
+    let events = stage.events_with(1, "turn_ended");
+
+    assert_eq!(events_named(&events, "copy_created").len(), 1);
+    assert_eq!(
+        fs::read_to_string(stage.copy_directory().join("installed.txt")).unwrap(),
+        "installed\n"
+    );
+    assert_eq!(stage.state_of(SCRIPTED_AGENT).turns_taken().unwrap(), 1);
+}

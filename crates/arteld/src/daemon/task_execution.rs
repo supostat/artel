@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 
 use super::Daemon;
 use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
-use crate::copy_preparation::CopyPreparation;
+use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::gate_run::GateRun;
@@ -173,11 +173,16 @@ impl Daemon {
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let title = run.state.title().to_owned();
+        let copy_in_the_journal = match run.history.copy() {
+            Some(_) => CopyInTheJournal::Recorded,
+            None => CopyInTheJournal::Missing,
+        };
         let (setup, watch) = CopyScriptRun::with_its_watch();
         run.work = Some(Work::PreparingCopy(setup));
         let task = task.clone();
         thread::spawn(move || {
-            let preparation = CopyPreparation::of(&copies, task.task, &title, &watch);
+            let preparation =
+                CopyPreparation::of(&copies, task.task, &title, copy_in_the_journal, &watch);
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyPrepared(preparation),
@@ -468,7 +473,7 @@ impl Daemon {
             directory,
             branch,
             base,
-        }) = preparation.created
+        }) = preparation.copy_new_to_the_journal
         {
             let copy_created = self.occurrence_of_task(
                 task,
