@@ -1,0 +1,32 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+fail = { code = -32000, message = "Authentication required" }
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Connection refused", error_kind = "server_error" }
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["Document the feature."]
+
+[[turn.action]]
+fail = { code = -32603, message = "API Error: Overloaded", error_kind = "overloaded" }
