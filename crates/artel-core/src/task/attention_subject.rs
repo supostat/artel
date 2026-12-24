@@ -13,6 +13,7 @@ pub(super) enum AttentionSubject {
     TurnsKeepFailing,
     SignInRequired,
     ProviderUnavailable,
+    GateProtection,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -31,6 +32,7 @@ impl AttentionSubject {
             Self::TurnsKeepFailing => AttentionReason::TurnsKeepFailing,
             Self::SignInRequired => AttentionReason::SignInRequired,
             Self::ProviderUnavailable => AttentionReason::ProviderUnavailable,
+            Self::GateProtection => AttentionReason::GateProtection,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

@@ -98,6 +98,10 @@ impl ProjectSettings {
         self.gate.quick_timeout
     }
 
+    pub fn protected_paths(&self) -> &[String] {
+        &self.gate.protect
+    }
+
     pub fn roles(&self) -> &Roles {
         &self.roles
     }

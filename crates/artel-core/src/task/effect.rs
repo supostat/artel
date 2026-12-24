@@ -27,5 +27,10 @@ pub enum Effect {
         attempt: u64,
         commands: Vec<String>,
     },
+    CheckStep {
+        step: String,
+        comparison_point: Option<String>,
+        protected_paths: Vec<String>,
+    },
     FoldCopy,
 }

@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "weakened\n" }
+
+[[turn.action]]
+run = "git update-ref -d refs/checkpoints/1/1; git prune --expire=now"
+
+[[turn.action]]
+message = "The restore point is gone"

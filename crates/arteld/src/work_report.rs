@@ -3,9 +3,11 @@ use artel_proto::TaskAddress;
 use artel_worktree::ScriptOutcome;
 use jiff::Timestamp;
 
+use crate::checked_step::CheckedStep;
 use crate::command_purpose::CommandPurpose;
 use crate::copy_preparation::CopyPreparation;
 use crate::finished_command::FinishedCommand;
+use crate::saved_checkpoint::SavedCheckpoint;
 use crate::session_engagement::SessionEngagement;
 
 pub struct WorkReport {
@@ -22,7 +24,7 @@ pub enum WorkNews {
     },
     CheckpointSaved {
         turn: u64,
-        changes_of_the_copy: Result<Option<String>, String>,
+        saved_checkpoint: Result<SavedCheckpoint, String>,
     },
     CommandStarted {
         command_list: u64,
@@ -40,6 +42,10 @@ pub enum WorkNews {
         command_list: u64,
         purpose: CommandPurpose,
         passed: bool,
+    },
+    StepChecked {
+        after_event: u64,
+        checked_step: Result<CheckedStep, String>,
     },
     ProviderPauseWaitedOut {
         until: Timestamp,

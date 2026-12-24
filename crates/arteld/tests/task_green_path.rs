@@ -8,6 +8,7 @@ use artel_proto::{
     AttentionReason, ChosenAnswer, EventKind, GateState, ListedTask, StepMode, StepProgress,
     TaskAddress, TaskOutcome,
 };
+use daemon_stage::git;
 use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of};
 
@@ -197,7 +198,11 @@ async fn every_event_of_a_turn_names_the_step_the_role_and_the_agent() {
     assert_eq!(
         checkpoint_saved.occurrence.kind,
         EventKind::CheckpointSaved {
-            reference: "refs/checkpoints/1/1".to_owned()
+            reference: "refs/checkpoints/1/1".to_owned(),
+            commit: Some(git(
+                &stage.repository(),
+                &["rev-parse", "refs/checkpoints/1/1"]
+            )),
         }
     );
     let [agent_message] = events_named(&events, "agent_message")[..] else {

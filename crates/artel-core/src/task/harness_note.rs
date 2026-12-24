@@ -16,6 +16,9 @@ pub enum HarnessNote {
         attempt: u64,
         failed_command: Option<FailedCommand>,
     },
+    ProtectedFilesRejected {
+        files: Vec<String>,
+    },
     Rework {
         step: String,
         rework: Rework,
@@ -62,6 +65,7 @@ impl HarnessNote {
                     output_tail_lines,
                 )
             }
+            Self::ProtectedFilesRejected { files } => protected_files_text(files),
             Self::Rework { step, rework } => rework_text(step, rework),
             Self::Interruption {
                 task_title,
@@ -133,6 +137,14 @@ fn gate_failure_text(
     }
     text.push_str("\n\nFix the cause and signal again that the step is ready.");
     text
+}
+
+fn protected_files_text(files: &[String]) -> String {
+    format!(
+        "The human did not accept the changes of these protected files:\n- {}\n\n\
+         Undo these changes and signal again that the step is ready.",
+        files.join("\n- ")
+    )
 }
 
 fn rework_text(step: &str, rework: &Rework) -> String {

@@ -102,6 +102,10 @@ pub enum DaemonError {
         turn: u64,
         failure: String,
     },
+    #[error(
+        "the end of the step of task {task} could not be compared with the accepted state: {failure}"
+    )]
+    StepNotChecked { task: TaskAddress, failure: String },
     #[error("an event cannot be written as a frame of the operator channel: {source}")]
     UnwritableFrame {
         #[source]

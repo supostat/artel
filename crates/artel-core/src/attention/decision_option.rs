@@ -6,6 +6,7 @@ pub struct DecisionOption {
 
 impl DecisionOption {
     pub const APPROVE: &'static str = "approve";
+    pub const ACCEPT: &'static str = "accept";
     pub const REJECT: &'static str = "reject";
     pub const CONTINUE: &'static str = "continue";
     pub const RETRY: &'static str = "retry";

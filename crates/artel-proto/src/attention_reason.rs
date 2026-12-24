@@ -16,4 +16,5 @@ pub enum AttentionReason {
     TurnsKeepFailing,
     SignInRequired,
     ProviderUnavailable,
+    GateProtection,
 }

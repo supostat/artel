@@ -36,6 +36,9 @@ pub enum Work {
         limits: SessionLimits,
     },
     RunningCommands(CommandListRun),
+    CheckingStep {
+        after_event: u64,
+    },
     FoldingCopy {
         _teardown_ends_when_dropped: CopyScriptRun,
     },
@@ -78,6 +81,7 @@ impl TaskRun {
                 Some(Work::RunningCommands(command_list)),
                 Some(Effect::RunQuickCheck { turn, .. }),
             ) => command_list.purpose() == CommandPurpose::QuickCheck { turn: *turn },
+            (Some(Work::CheckingStep { .. }), Some(Effect::CheckStep { .. })) => true,
             _ => false,
         };
         if !work_is_still_awaited {

@@ -230,7 +230,8 @@ impl Daemon {
             RestorePoint::BeforeRestore(event) => Checkpoint::BeforeRestore { event },
         };
         let saving_event = self.journal(&task.project)?.last_sequence_number() + 1;
-        copy.restore(restored_checkpoint, saving_event, &branch_of_the_task)
+        let commit_before_the_restore = copy
+            .restore(restored_checkpoint, saving_event, &branch_of_the_task)
             .map_err(DaemonError::from)?;
         let restoration = Restoration {
             restored: restored_checkpoint.reference(task.task),
@@ -244,6 +245,7 @@ impl Daemon {
             &task,
             EventKind::CheckpointSaved {
                 reference: restoration.saved_before_the_restore.clone(),
+                commit: Some(commit_before_the_restore),
             },
         )?;
         self.record(&task.project, checkpoint_saved, None)?;
@@ -297,7 +299,8 @@ impl Daemon {
         match matter {
             AttentionMatter::StepApproval(decision_point)
             | AttentionMatter::AgentQuestion(decision_point)
-            | AttentionMatter::ReturnCeiling(decision_point) => {
+            | AttentionMatter::ReturnCeiling(decision_point)
+            | AttentionMatter::GateProtection(decision_point) => {
                 show_decision_point(&mut listed, decision_point);
             }
             AttentionMatter::AttemptCeiling {

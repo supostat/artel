@@ -79,6 +79,7 @@ fn created_task_records_its_steps_whole_and_enters_the_first_one() {
         title,
         workflow,
         steps,
+        ..
     } = &events[0].occurrence.kind
     else {
         panic!("first event: {:?}", events[0]);

@@ -203,7 +203,7 @@ impl Daemon {
     }
 }
 
-fn occurrence_that_came_late(task: &TaskAddress, kind: EventKind) -> Occurrence {
+pub(super) fn occurrence_that_came_late(task: &TaskAddress, kind: EventKind) -> Occurrence {
     Occurrence {
         task: Some(task.task),
         ..Occurrence::new(Timestamp::now(), kind)

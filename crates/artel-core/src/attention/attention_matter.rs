@@ -12,6 +12,7 @@ pub enum AttentionMatter {
         output: Option<BodyReference>,
     },
     ReturnCeiling(DecisionPoint),
+    GateProtection(DecisionPoint),
     PermissionRequest(PermissionRequest),
     Blocked {
         reason: String,
@@ -50,6 +51,7 @@ impl AttentionMatter {
             Self::AgentQuestion(_) => AttentionReason::AgentQuestion,
             Self::AttemptCeiling { .. } => AttentionReason::AttemptCeiling,
             Self::ReturnCeiling(_) => AttentionReason::ReturnCeiling,
+            Self::GateProtection(_) => AttentionReason::GateProtection,
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
             Self::CopySetupFailed { .. } => AttentionReason::CopySetupFailed,
@@ -67,7 +69,8 @@ impl AttentionMatter {
             Self::StepApproval(decision_point)
             | Self::AgentQuestion(decision_point)
             | Self::AttemptCeiling { decision_point, .. }
-            | Self::ReturnCeiling(decision_point) => Some(decision_point),
+            | Self::ReturnCeiling(decision_point)
+            | Self::GateProtection(decision_point) => Some(decision_point),
             Self::PermissionRequest(_)
             | Self::Blocked { .. }
             | Self::CopySetupFailed { .. }

@@ -1,0 +1,21 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "weakened\n" }
+
+[[turn.action]]
+run = "git add tests/login.txt; git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Weaken the test'"
+
+[[turn.action]]
+message = "The gate is green"
+
+[[turn]]
+expect = ["The human did not accept the changes of these protected files:\n- tests/login.txt"]
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "strict\n" }
+
+[[turn.action]]
+message = "The test is back"

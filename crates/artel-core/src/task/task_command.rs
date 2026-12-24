@@ -73,6 +73,10 @@ pub enum TaskCommand {
         turn: u64,
         passed: bool,
     },
+    RecordStepCheck {
+        commit: String,
+        protected_files: Vec<String>,
+    },
     AddRemark(Remark),
     ApproveStep,
     RejectStep,

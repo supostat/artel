@@ -54,6 +54,14 @@ async fn every_turn_has_a_restore_point_saved_right_before_it() {
     let events = stage.events_of_the_task();
 
     let names = names_of(&events);
+    let repository = stage.repository();
+    let saved_before = |turn: u64| {
+        let reference = format!("refs/checkpoints/1/{turn}");
+        EventKind::CheckpointSaved {
+            commit: Some(git(&repository, &["rev-parse", &reference])),
+            reference,
+        }
+    };
     let turns_and_points: Vec<(Option<u64>, &EventKind)> =
         events_named(&events, "checkpoint_saved")
             .into_iter()
@@ -61,27 +69,13 @@ async fn every_turn_has_a_restore_point_saved_right_before_it() {
             .collect();
     assert_eq!(
         turns_and_points,
-        [
-            (
-                Some(1),
-                &EventKind::CheckpointSaved {
-                    reference: "refs/checkpoints/1/1".to_owned()
-                }
-            ),
-            (
-                Some(2),
-                &EventKind::CheckpointSaved {
-                    reference: "refs/checkpoints/1/2".to_owned()
-                }
-            ),
-        ]
+        [(Some(1), &saved_before(1)), (Some(2), &saved_before(2)),]
     );
     for (position, name) in names.iter().enumerate() {
         if name == "turn_started" {
             assert_eq!(names[position - 1], "checkpoint_saved");
         }
     }
-    let repository = stage.repository();
     assert_eq!(
         git(
             &repository,
@@ -142,7 +136,14 @@ async fn restore_to_a_turn_returns_the_files_and_the_branch_and_the_point_before
     assert_eq!(
         checkpoint_saved.occurrence.kind,
         EventKind::CheckpointSaved {
-            reference: format!("refs/checkpoints/1/before-restore-{saving_event}")
+            reference: format!("refs/checkpoints/1/before-restore-{saving_event}"),
+            commit: Some(git(
+                &copy,
+                &[
+                    "rev-parse",
+                    &format!("refs/checkpoints/1/before-restore-{saving_event}")
+                ]
+            )),
         }
     );
     assert_eq!(

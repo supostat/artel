@@ -2,6 +2,7 @@
 pub enum Checkpoint {
     BeforeTurn { turn: u64 },
     BeforeRestore { event: u64 },
+    OfStepCheck { after_event: u64 },
 }
 
 impl Checkpoint {
@@ -11,6 +12,9 @@ impl Checkpoint {
             Self::BeforeRestore { event } => {
                 format!("refs/checkpoints/{task}/before-restore-{event}")
             }
+            Self::OfStepCheck { after_event } => {
+                format!("refs/checkpoints/{task}/step-check-{after_event}")
+            }
         }
     }
 
@@ -18,6 +22,9 @@ impl Checkpoint {
         match self {
             Self::BeforeTurn { turn } => format!("Checkpoint before turn {turn}"),
             Self::BeforeRestore { event } => format!("Checkpoint before restore {event}"),
+            Self::OfStepCheck { after_event } => {
+                format!("Checkpoint of the step check after event {after_event}")
+            }
         }
     }
 }

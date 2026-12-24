@@ -600,6 +600,28 @@ fn gate_output_tail_must_be_a_count_of_lines() {
 }
 
 #[test]
+fn protected_path_that_cannot_lie_in_the_repository_is_refused() {
+    for protect in [
+        "\"tests/**\"",
+        "[7]",
+        "[\"\"]",
+        "[\"  \"]",
+        "[\"tests/**\", \"/etc/hosts\"]",
+        "[\"..\"]",
+        "[\"tests/../../other\"]",
+        "[\":!tests/**\"]",
+    ] {
+        let refusal = project_refusal(AGENTS, &format!("[gate]\nprotect = {protect}"));
+
+        assert!(
+            matches!(refusal, SettingsError::InvalidValue { .. }),
+            "{protect}: {refusal}"
+        );
+        assert_names_field(&refusal, "gate.protect");
+    }
+}
+
+#[test]
 fn decision_mode_outside_the_known_ones_is_refused() {
     let refusal = project_refusal(AGENTS, "[decisions]\nmode = \"sometimes\"");
 

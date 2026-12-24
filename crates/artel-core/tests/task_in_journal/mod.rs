@@ -310,6 +310,33 @@ impl TaskInJournal {
         self.handle(TaskCommand::RecordQuickCheckFinished { turn, passed })
     }
 
+    pub fn save_a_checkpoint(&mut self, commit: &str) {
+        let checkpoint_saved = Occurrence {
+            task: Some(TASK_NUMBER),
+            ..Occurrence::new(
+                self.next_moment(),
+                EventKind::CheckpointSaved {
+                    reference: "refs/checkpoints/1/1".to_owned(),
+                    commit: Some(commit.to_owned()),
+                },
+            )
+        };
+        self.record(vec![checkpoint_saved], None);
+    }
+
+    pub fn finish_the_step_check(&mut self, commit: &str, protected_files: &[&str]) -> Vec<Event> {
+        let Effect::CheckStep { .. } = self.only_effect() else {
+            panic!("no step check is due: {:?}", self.effects());
+        };
+        self.handle(TaskCommand::RecordStepCheck {
+            commit: commit.to_owned(),
+            protected_files: protected_files
+                .iter()
+                .map(|file| (*file).to_owned())
+                .collect(),
+        })
+    }
+
     pub fn time_out_the_gate_on(&mut self, command: &str, output: &str) -> Vec<Event> {
         let Effect::RunGate { attempt, .. } = self.only_effect() else {
             panic!("no gate is due: {:?}", self.effects());

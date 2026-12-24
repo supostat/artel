@@ -63,6 +63,7 @@ fn task_created_carries_its_steps_whole() {
                 gate_timeout_milliseconds: None,
             },
         ],
+        protect: vec!["tests/**".to_owned()],
     });
 
     assert_eq!(
@@ -95,6 +96,7 @@ fn task_created_carries_its_steps_whole() {
                     "max_attempts": 3,
                 },
             ],
+            "protect": ["tests/**"],
         })
     );
 }
@@ -371,8 +373,38 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
         (
             EventKind::CheckpointSaved {
                 reference: "refs/checkpoints/7/3".to_owned(),
+                commit: None,
             },
             json!({ "type": "checkpoint_saved", "reference": "refs/checkpoints/7/3" }),
+        ),
+        (
+            EventKind::CheckpointSaved {
+                reference: "refs/checkpoints/7/3".to_owned(),
+                commit: Some("0a1b2c".to_owned()),
+            },
+            json!({
+                "type": "checkpoint_saved",
+                "reference": "refs/checkpoints/7/3",
+                "commit": "0a1b2c",
+            }),
+        ),
+        (
+            EventKind::StepChecked {
+                commit: "0a1b2c".to_owned(),
+                protected_files: Vec::new(),
+            },
+            json!({ "type": "step_checked", "commit": "0a1b2c" }),
+        ),
+        (
+            EventKind::StepChecked {
+                commit: "0a1b2c".to_owned(),
+                protected_files: vec!["tests/login.rs".to_owned()],
+            },
+            json!({
+                "type": "step_checked",
+                "commit": "0a1b2c",
+                "protected_files": ["tests/login.rs"],
+            }),
         ),
         (
             EventKind::CheckpointRestored {

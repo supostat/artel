@@ -90,7 +90,41 @@ impl TaskCopy {
             .output_of(&["diff", "--no-color", "--no-ext-diff", commit, &tree])
     }
 
-    pub fn save_checkpoint(&self, checkpoint: Checkpoint) -> Result<(), CopyError> {
+    pub fn files_changed_between(
+        &self,
+        earlier_commit: &str,
+        later_commit: &str,
+        path_patterns: &[String],
+    ) -> Result<Vec<String>, CopyError> {
+        if path_patterns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut arguments = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+            earlier_commit,
+            later_commit,
+            "--",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        arguments.extend(
+            path_patterns
+                .iter()
+                .map(|path_pattern| format!(":(glob){path_pattern}")),
+        );
+        let changed_files = self.git().output_of(&arguments)?;
+        Ok(changed_files
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn save_checkpoint(&self, checkpoint: Checkpoint) -> Result<String, CopyError> {
         self.save_checkpoint_above(checkpoint, &["HEAD"])
     }
 
@@ -98,7 +132,7 @@ impl TaskCopy {
         &self,
         checkpoint: Checkpoint,
         parents: &[&str],
-    ) -> Result<(), CopyError> {
+    ) -> Result<String, CopyError> {
         let tree = self.tree_of_the_files_as_they_are()?;
         let message = checkpoint.commit_message();
         let mut arguments = vec!["commit-tree", &tree, "-m", &message];
@@ -114,7 +148,7 @@ impl TaskCopy {
             .output_of(&arguments)?;
         self.git()
             .output_of(&["update-ref", &checkpoint.reference(self.task), &commit])?;
-        Ok(())
+        Ok(commit)
     }
 
     pub fn restore(
@@ -122,14 +156,15 @@ impl TaskCopy {
         checkpoint: Checkpoint,
         restoring_event: u64,
         branch_of_the_task: &str,
-    ) -> Result<(), CopyError> {
+    ) -> Result<String, CopyError> {
         let reference = checkpoint.reference(self.task);
         if !self.reference_exists(&reference)? {
             return Err(CopyError::CheckpointNotFound { reference });
         }
         self.refuse_a_branch_open_elsewhere(branch_of_the_task)?;
         let branch_reference = reference_of_branch(branch_of_the_task);
-        self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
+        let commit_before_the_restore =
+            self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
         self.git()
             .output_of(&["read-tree", "--reset", "-u", &reference])?;
         self.git()
@@ -139,7 +174,7 @@ impl TaskCopy {
         let commit_under_the_checkpoint = format!("{reference}^");
         self.git()
             .output_of(&["reset", "--quiet", "--mixed", &commit_under_the_checkpoint])?;
-        Ok(())
+        Ok(commit_before_the_restore)
     }
 
     pub(crate) fn git(&self) -> Git<'_> {
@@ -150,7 +185,7 @@ impl TaskCopy {
         &self,
         restoring_event: u64,
         branch_reference: &str,
-    ) -> Result<(), CopyError> {
+    ) -> Result<String, CopyError> {
         let checkpoint = Checkpoint::BeforeRestore {
             event: restoring_event,
         };
@@ -198,8 +233,41 @@ impl TaskCopy {
         ])?);
         fs::copy(&index_of_the_copy, &scratch_index).map_err(CopyError::io(&index_of_the_copy))?;
         let git_on_scratch_index = self.git().with_variable("GIT_INDEX_FILE", &scratch_index);
+        self.reveal_files_hidden_from_git(&git_on_scratch_index)?;
         git_on_scratch_index.output_of(&["add", "--all"])?;
         git_on_scratch_index.output_of(&["write-tree"])
+    }
+
+    fn reveal_files_hidden_from_git(
+        &self,
+        git_on_scratch_index: &Git<'_>,
+    ) -> Result<(), CopyError> {
+        let marked_files = git_on_scratch_index.output_of(&["ls-files", "-v", "-z"])?;
+        let mut assumed_unchanged = Vec::new();
+        let mut skipped_though_present = Vec::new();
+        for marked_file in marked_files.split_terminator('\0') {
+            let Some((mark, file)) = marked_file.split_once(' ') else {
+                continue;
+            };
+            if mark.chars().all(char::is_lowercase) {
+                assumed_unchanged.push(file);
+            }
+            if mark.eq_ignore_ascii_case("s")
+                && self.directory.join(file).symlink_metadata().is_ok()
+            {
+                skipped_though_present.push(file);
+            }
+        }
+        for (option, files) in [
+            ("--no-assume-unchanged", assumed_unchanged),
+            ("--no-skip-worktree", skipped_though_present),
+        ] {
+            if !files.is_empty() {
+                let arguments = [&["update-index", option, "--"], files.as_slice()].concat();
+                git_on_scratch_index.output_of(&arguments)?;
+            }
+        }
+        Ok(())
     }
 
     fn run_through_shell(

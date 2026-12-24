@@ -27,6 +27,8 @@ pub enum EventKind {
         title: String,
         workflow: String,
         steps: Vec<TaskStep>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protect: Vec<String>,
     },
     StepEntered,
     StepPassed,
@@ -59,6 +61,8 @@ pub enum EventKind {
     },
     CheckpointSaved {
         reference: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
     CheckpointRestored {
         reference: String,
@@ -161,6 +165,11 @@ pub enum EventKind {
     },
     CheckCancelled {
         check: CheckKind,
+    },
+    StepChecked {
+        commit: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected_files: Vec<String>,
     },
     MessageQueued {
         delivery: MessageDelivery,

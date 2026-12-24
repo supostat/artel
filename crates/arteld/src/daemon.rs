@@ -1,5 +1,6 @@
 mod command_lists;
 mod dialogue_operations;
+mod step_check;
 mod task_execution;
 mod task_operations;
 

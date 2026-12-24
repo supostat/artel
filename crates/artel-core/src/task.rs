@@ -21,6 +21,7 @@ mod session;
 mod session_opening;
 mod standstill;
 mod step_agent;
+mod step_check;
 mod step_phase;
 mod step_visit;
 mod task_command;

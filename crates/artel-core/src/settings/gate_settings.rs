@@ -12,6 +12,7 @@ pub(super) struct GateSettings {
     pub(super) timeout: Duration,
     pub(super) quick: Vec<String>,
     pub(super) quick_timeout: Duration,
+    pub(super) protect: Vec<String>,
 }
 
 impl Default for GateSettings {
@@ -21,6 +22,7 @@ impl Default for GateSettings {
             timeout: DEFAULT_TIMEOUT,
             quick: Vec::new(),
             quick_timeout: DEFAULT_QUICK_TIMEOUT,
+            protect: Vec::new(),
         }
     }
 }
@@ -40,12 +42,30 @@ impl GateSettings {
         let quick_timeout = gate_section
             .take_time_limit("quick_timeout")?
             .unwrap_or(DEFAULT_QUICK_TIMEOUT);
+        let protect = gate_section.take_texts("protect")?.unwrap_or_default();
+        if !protect
+            .iter()
+            .all(|pattern| stays_inside_the_repository(pattern))
+        {
+            return Err(gate_section.invalid(
+                "protect",
+                "a list of path patterns inside the repository: \
+                 not empty, not absolute, without `..` and without `:` at the start",
+            ));
+        }
         gate_section.finish()?;
         Ok(Self {
             output_tail,
             timeout,
             quick,
             quick_timeout,
+            protect,
         })
     }
+}
+
+fn stays_inside_the_repository(path_pattern: &str) -> bool {
+    !path_pattern.trim().is_empty()
+        && !path_pattern.starts_with(['/', ':'])
+        && !path_pattern.split('/').any(|component| component == "..")
 }

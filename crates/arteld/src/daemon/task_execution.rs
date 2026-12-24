@@ -9,7 +9,7 @@ use artel_core::task::{Effect, ReadySignal, SessionOpening, TaskCommand};
 use artel_proto::{
     CopyScript, Event, EventKind, Occurrence, ProviderFailure, ShownCopy, TaskAddress,
 };
-use artel_worktree::{Checkpoint, CopyError, CopySettings, ProjectCopies};
+use artel_worktree::{Checkpoint, CopyError, CopySettings, ProjectCopies, TaskCopy};
 use jiff::Timestamp;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -21,6 +21,7 @@ use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
+use crate::saved_checkpoint::SavedCheckpoint;
 use crate::session_briefing::SessionBriefing;
 use crate::session_command::SessionCommand;
 use crate::session_engagement::{EngagedSession, SessionEngagement};
@@ -180,6 +181,11 @@ impl Daemon {
             Some(Effect::RunGate {
                 attempt, commands, ..
             }) => self.run_gate(task, attempt, commands),
+            Some(Effect::CheckStep {
+                comparison_point,
+                protected_paths,
+                ..
+            }) => self.check_step(task, comparison_point, protected_paths),
             Some(Effect::FoldCopy) => self.fold_copy(task),
         }
     }
@@ -307,19 +313,21 @@ impl Daemon {
         });
         let task = task.clone();
         thread::spawn(move || {
-            let changes_of_the_copy = copy_of_task(&copies, task.task)
+            let saved_checkpoint = copy_of_task(&copies, task.task)
                 .and_then(|copy| {
-                    copy.save_checkpoint(Checkpoint::BeforeTurn { turn })?;
-                    base_of_the_changes_to_brief_on
-                        .map(|base| copy.changes_since(&base))
-                        .transpose()
+                    Ok(SavedCheckpoint {
+                        commit: copy.save_checkpoint(Checkpoint::BeforeTurn { turn })?,
+                        changes_of_the_copy: base_of_the_changes_to_brief_on
+                            .map(|base| copy.changes_since(&base))
+                            .transpose()?,
+                    })
                 })
                 .map_err(|failure| failure.to_string());
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CheckpointSaved {
                     turn,
-                    changes_of_the_copy,
+                    saved_checkpoint,
                 },
             });
         });
@@ -378,8 +386,8 @@ impl Daemon {
             } => self.take_engagement(task, session, engagement),
             WorkNews::CheckpointSaved {
                 turn,
-                changes_of_the_copy,
-            } => self.start_turn_from_its_checkpoint(task, turn, changes_of_the_copy),
+                saved_checkpoint,
+            } => self.start_turn_from_its_checkpoint(task, turn, saved_checkpoint),
             WorkNews::CommandStarted {
                 command_list,
                 purpose,
@@ -397,6 +405,10 @@ impl Daemon {
                 purpose,
                 passed,
             } => self.take_finished_command_list(task, command_list, purpose, passed),
+            WorkNews::StepChecked {
+                after_event,
+                checked_step,
+            } => self.take_checked_step(task, after_event, checked_step),
             WorkNews::ProviderPauseWaitedOut { until } => {
                 let run = self.run_mut(task)?;
                 if run
@@ -554,7 +566,7 @@ impl Daemon {
         &mut self,
         task: &TaskAddress,
         turn: u64,
-        changes_of_the_copy: Result<Option<String>, String>,
+        saved_checkpoint: Result<SavedCheckpoint, String>,
     ) -> Result<(), DaemonError> {
         let run = self.run_mut(task)?;
         let (output_tail_lines, limits) = match run.work {
@@ -566,12 +578,14 @@ impl Daemon {
             _ => return Ok(()),
         };
         run.work = None;
-        let changes_of_the_copy =
-            changes_of_the_copy.map_err(|failure| DaemonError::CheckpointNotSaved {
-                task: task.clone(),
-                turn,
-                failure,
-            })?;
+        let SavedCheckpoint {
+            commit,
+            changes_of_the_copy,
+        } = saved_checkpoint.map_err(|failure| DaemonError::CheckpointNotSaved {
+            task: task.clone(),
+            turn,
+            failure,
+        })?;
         let Some(Effect::StartTurn {
             turn: due_turn,
             prompt,
@@ -589,6 +603,7 @@ impl Daemon {
                 task,
                 EventKind::CheckpointSaved {
                     reference: Checkpoint::BeforeTurn { turn }.reference(task.task),
+                    commit: Some(commit),
                 },
             )?
         };
@@ -926,7 +941,7 @@ pub(super) fn directory_of_the_copy(
     }
 }
 
-fn copy_of_task(copies: &ProjectCopies, task: u64) -> Result<artel_worktree::TaskCopy, CopyError> {
+pub(super) fn copy_of_task(copies: &ProjectCopies, task: u64) -> Result<TaskCopy, CopyError> {
     copies
         .of_task(task)?
         .ok_or(CopyError::NoCopyOfTask { task })

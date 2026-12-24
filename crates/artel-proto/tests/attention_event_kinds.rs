@@ -41,6 +41,7 @@ fn every_reason_of_attention_is_written_in_snake_case() {
         (AttentionReason::TurnsKeepFailing, "turns_keep_failing"),
         (AttentionReason::SignInRequired, "sign_in_required"),
         (AttentionReason::ProviderUnavailable, "provider_unavailable"),
+        (AttentionReason::GateProtection, "gate_protection"),
     ] {
         let json = written_and_read_back(EventKind::AttentionRaised { reason });
 

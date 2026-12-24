@@ -18,14 +18,18 @@ impl DecisionPoint {
         }
     }
 
-    pub(crate) fn step_approval(step: &TaskStep) -> Self {
+    pub(crate) fn step_approval(step: &TaskStep, protected_files: &[String]) -> Self {
         let rationale = if step.gate.is_empty() {
             "The step has no gate: it got here by the ready signal."
         } else {
             "The gate of the step passed."
         };
         Self {
-            question: format!("Approve step `{}`?", step.id),
+            question: format!(
+                "{}Approve step `{}`?",
+                changes_of_protected(protected_files),
+                step.id
+            ),
             options: vec![
                 DecisionOption::new(DecisionOption::APPROVE, "Approve the step"),
                 DecisionOption::new(
@@ -35,6 +39,31 @@ impl DecisionPoint {
             ],
             recommended: None,
             rationale: Some(rationale.to_owned()),
+        }
+    }
+
+    pub(crate) fn gate_protection(step: &TaskStep, protected_files: &[String]) -> Self {
+        Self {
+            question: format!(
+                "{}Accept this and pass step `{}`?",
+                changes_of_protected(protected_files),
+                step.id
+            ),
+            options: vec![
+                DecisionOption::new(
+                    DecisionOption::ACCEPT,
+                    "Accept the changes, the step passes",
+                ),
+                DecisionOption::new(
+                    DecisionOption::REJECT,
+                    "Reject the changes, the agent has to undo them",
+                ),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "The step has no `approve`, so nobody else looks at these changes.".to_owned(),
+            ),
         }
     }
 
@@ -85,5 +114,13 @@ impl DecisionPoint {
                 step.max_returns.unwrap_or(0)
             )),
         }
+    }
+}
+
+fn changes_of_protected(files: &[String]) -> String {
+    if files.is_empty() {
+        String::new()
+    } else {
+        format!("Protected files changed: {}. ", files.join(", "))
     }
 }

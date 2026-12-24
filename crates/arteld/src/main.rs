@@ -1,5 +1,6 @@
 mod agent_session;
 mod capabilities_of_agents;
+mod checked_step;
 mod command_line;
 mod command_list_run;
 mod command_purpose;
@@ -20,6 +21,7 @@ mod processes_of_the_earlier_daemon;
 mod project_repository;
 mod provider_pause;
 mod reasons_by_agent;
+mod saved_checkpoint;
 mod session_briefing;
 mod session_command;
 mod session_engagement;
