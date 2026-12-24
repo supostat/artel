@@ -699,7 +699,9 @@ impl TaskState {
         else {
             return;
         };
-        if passed {
+        if passed && self.holds_unsent_messages() {
+            self.set_the_green_gate_aside();
+        } else if passed {
             let phase = self.phase_after_green_gate();
             self.move_to(phase);
         } else if attempt >= attempts_allowed {
@@ -707,6 +709,15 @@ impl TaskState {
         } else {
             self.start_next_attempt_after(attempt, failed_command);
         }
+    }
+
+    fn set_the_green_gate_aside(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.attempt += 1;
+            visit.attempts_allowed += 1;
+        }
+        let phase = self.standstill_until_the_messages_are_read();
+        self.move_to(phase);
     }
 
     fn cancel_gate(&mut self, occurrence: &Occurrence) {
@@ -917,12 +928,24 @@ impl TaskState {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.reminded = false;
         }
+        if self.holds_unsent_messages() {
+            return self.standstill_until_the_messages_are_read();
+        }
         match self.current_step() {
             Some(step) if !step.gate.is_empty() => StepPhase::GateRunning {
                 failed_command: None,
             },
             _ => self.phase_after_green_gate(),
         }
+    }
+
+    fn standstill_until_the_messages_are_read(&mut self) -> StepPhase {
+        if let Activity::OnStep(visit) = &mut self.activity
+            && !visit.notes.contains(&HarnessNote::ReadySignalDropped)
+        {
+            visit.notes.push(HarnessNote::ReadySignalDropped);
+        }
+        StepPhase::QUIET
     }
 
     fn phase_after_green_gate(&self) -> StepPhase {
@@ -1067,6 +1090,7 @@ impl TaskState {
     fn next_consequence(&self, time: Timestamp) -> Option<Occurrence> {
         self.resolution_of_settled_attention(time)
             .or_else(|| self.delivery_of_sent_message(time))
+            .or_else(|| self.removal_of_message_the_closed_task_never_sent(time))
             .or_else(|| self.stop_for_message_to_deliver_now(time))
             .or_else(|| self.next_move_of_the_cycle(time))
             .or_else(|| self.raising_of_awaited_attention(time))
@@ -1098,6 +1122,19 @@ impl TaskState {
         );
         occurrence.turn = sent.sent_with_turn;
         Some(occurrence)
+    }
+
+    fn removal_of_message_the_closed_task_never_sent(&self, time: Timestamp) -> Option<Occurrence> {
+        if !matches!(self.activity, Activity::Closed { .. }) {
+            return None;
+        }
+        let never_sent = self.messages.unsent().next()?;
+        Some(self.occurrence(
+            time,
+            EventKind::MessageRemoved {
+                message: never_sent.number,
+            },
+        ))
     }
 
     fn stop_for_message_to_deliver_now(&self, time: Timestamp) -> Option<Occurrence> {
@@ -1214,6 +1251,7 @@ impl TaskState {
                 if !self.takes_the_ready_signal_of_the_human() {
                     return Err(TaskCommandRefusal::NotAwaitingReadySignal { task: self.number });
                 }
+                self.refuse_while_messages_wait()?;
                 self.occurrence_on_current_step(
                     time,
                     EventKind::ReadySignalled {
@@ -1277,6 +1315,7 @@ impl TaskState {
             }
             TaskCommand::ApproveStep => {
                 self.refuse_unless_under_review()?;
+                self.refuse_while_messages_wait()?;
                 self.occurrence_on_current_step(time, EventKind::StepApproved)
             }
             TaskCommand::RejectStep => {
@@ -1351,6 +1390,7 @@ impl TaskState {
             (AttentionSubject::StepApproval, AttentionAnswer::Option(option))
                 if option == DecisionOption::APPROVE =>
             {
+                self.refuse_while_messages_wait()?;
                 EventKind::StepApproved
             }
             (AttentionSubject::StepApproval, AttentionAnswer::Option(option))
@@ -1430,6 +1470,16 @@ impl TaskState {
         }
     }
 
+    fn refuse_while_messages_wait(&self) -> Result<(), TaskCommandRefusal> {
+        match self.messages.unsent().count() {
+            0 => Ok(()),
+            messages => Err(TaskCommandRefusal::MessagesNotReadYet {
+                task: self.number,
+                messages,
+            }),
+        }
+    }
+
     fn refuse_unless_queued(&self, message: u64) -> Result<(), TaskCommandRefusal> {
         self.refuse_when_closed()?;
         if self.messages.holds_unsent(message) {
@@ -1495,7 +1545,11 @@ impl TaskState {
     }
 
     fn holds_words_of_the_human(&self) -> bool {
-        !self.answers_to_deliver.is_empty() || self.messages.unsent().next().is_some()
+        !self.answers_to_deliver.is_empty() || self.holds_unsent_messages()
+    }
+
+    fn holds_unsent_messages(&self) -> bool {
+        self.messages.unsent().next().is_some()
     }
 
     fn session_serves(&self, role: &str) -> bool {

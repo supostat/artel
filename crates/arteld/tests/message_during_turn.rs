@@ -12,6 +12,18 @@ id = "implement"
 instruction = "Implement the feature."
 "#;
 
+const ONE_STEP_WITH_A_QUICK_CHECK: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["true"]
+"#;
+
+const NOTE_ABOUT_THE_DROPPED_SIGNAL: &str = "The step was signalled ready, but a message of the \
+                                             human waited to be read, so the signal is dropped. \
+                                             Act on the message; after that the step has to be \
+                                             signalled ready again.";
+
 const MESSAGE_AS_FIRST_WRITTEN: &str = "Keep a cursor";
 const MESSAGE_AS_EDITED: &str = "Keep one cursor per subscriber";
 const URGENT_MESSAGE: &str = "Stop, the plan changed";
@@ -240,4 +252,35 @@ async fn message_without_a_text_and_a_change_of_a_sent_message_are_refused() {
     );
     assert_eq!(refusal_of(edit_of_a_sent_message), not_in_the_queue);
     assert_eq!(refusal_of(removal_of_a_sent_message), not_in_the_queue);
+}
+
+#[tokio::test]
+async fn ready_signal_gives_way_to_a_waiting_message_and_is_refused_while_the_message_waits() {
+    let stage = stage();
+    stage.write_workflow("feature", ONE_STEP_WITH_A_QUICK_CHECK);
+    let mut client = client_with_the_project(&stage).await;
+    let task = created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "permission");
+    soon(client.signal_ready(&task)).await.unwrap();
+    soon(client.send_message(&task, MESSAGE_AS_EDITED, MessageDelivery::AfterTurn))
+        .await
+        .unwrap();
+
+    let signal_while_the_message_waits = soon(client.signal_ready(&task)).await;
+    let_the_first_turn_end(&mut client, &stage).await;
+    let events = stage.events_with(1, "tool_call");
+    let shown = soon(client.show_task(&task)).await.unwrap();
+
+    assert_eq!(
+        refusal_of(signal_while_the_message_waits),
+        "task 1 holds unsent messages in its queue (1): \
+         the agent reads them before the step goes on, or remove them"
+    );
+    assert_eq!(events_named(&events, "ready_signalled").len(), 1);
+    assert_eq!(events_named(&events, "gate_started"), Vec::<&_>::new());
+    assert_eq!(shown.outcome, None);
+    assert_eq!(
+        stage.prompt_of_turn(SCRIPTED_AGENT, 2),
+        format!("{NOTE_ABOUT_THE_DROPPED_SIGNAL}\n\n{MESSAGE_AS_EDITED}")
+    );
 }

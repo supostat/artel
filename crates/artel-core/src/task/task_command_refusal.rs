@@ -20,6 +20,11 @@ pub enum TaskCommandRefusal {
     AnswerNotAccepted { task: u64, attention: u64 },
     #[error("task {task} has no unsent message {message} in its queue")]
     NoSuchQueuedMessage { task: u64, message: u64 },
+    #[error(
+        "task {task} holds unsent messages in its queue ({messages}): \
+         the agent reads them before the step goes on, or remove them"
+    )]
+    MessagesNotReadYet { task: u64, messages: usize },
     #[error("task {task} runs neither a turn nor a gate now")]
     NothingToStop { task: u64 },
 }

@@ -23,6 +23,7 @@ pub enum HarnessNote {
         instruction: String,
     },
     Reminder,
+    ReadySignalDropped,
 }
 
 impl HarnessNote {
@@ -69,6 +70,11 @@ impl HarnessNote {
                 "The previous turn was interrupted before it finished. Continue the step.\n\n{}",
                 step_brief(task_title, instruction)
             ),
+            Self::ReadySignalDropped => "The step was signalled ready, but a message of the human \
+                                         waited to be read, so the signal is dropped. Act on the \
+                                         message; after that the step has to be signalled ready \
+                                         again."
+                .to_owned(),
             Self::Reminder => "The turn ended without a ready signal. If the step is done, call \
                                `step_done`. If you cannot go on, call `blocked` with the reason. \
                                Otherwise continue the step."
