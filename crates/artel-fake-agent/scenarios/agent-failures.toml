@@ -1,0 +1,38 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+exit = 7
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+message = "Thinking for too long"
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished", "Implement the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = [
+    "Gate attempt 1 failed: `sh check.sh` was stopped because it ran longer than its time limit.",
+    "waiting for the subscriber",
+]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor of the subscriber\n" }
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor names its subscriber." } }
