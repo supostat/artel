@@ -6,7 +6,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use artel_worktree::{Checkpoint, ProjectCopies, TaskCopy, UncommittedChanges};
-use demo_repository::{DemoRepository, PROJECT, commit_everything, git, read, settings_of, write};
+use demo_repository::{
+    DemoRepository, NeverStopped, PROJECT, commit_everything, git, read, settings_of, write,
+};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
@@ -69,7 +71,11 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
         settings.clone(),
     );
     let copy = copies.create(TASK, TITLE).unwrap();
-    assert!(copy.run_script(settings.setup()).unwrap().succeeded());
+    assert!(
+        copy.run_script(settings.setup(), &NeverStopped)
+            .unwrap()
+            .succeeded()
+    );
     copy.save_checkpoint(Checkpoint::BeforeTurn { turn: 1 })
         .unwrap();
     write(&copy.directory().join("src/app.txt"), "work of the agent\n");
@@ -79,7 +85,11 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
         .unwrap();
     copy.restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
         .unwrap();
-    assert!(copy.run_script(settings.teardown()).unwrap().succeeded());
+    assert!(
+        copy.run_script(settings.teardown(), &NeverStopped)
+            .unwrap()
+            .succeeded()
+    );
     (copies, copy)
 }
 

@@ -1,13 +1,16 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::command_output::CommandOutput;
 use super::git::Git;
-use super::{Checkpoint, CopyError, ScriptOutcome};
+use super::{Checkpoint, CopyError, ScriptOutcome, ScriptWatch};
 
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
+const OWN_PROCESS_GROUP: i32 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCopy {
@@ -44,11 +47,20 @@ impl TaskCopy {
         Ok(!changes.is_empty())
     }
 
-    pub fn run_script(&self, commands: &[String]) -> Result<ScriptOutcome, CopyError> {
+    pub fn run_script(
+        &self,
+        commands: &[String],
+        watch: &impl ScriptWatch,
+    ) -> Result<ScriptOutcome, CopyError> {
         let mut output = String::new();
         for command in commands {
+            if watch.stop_is_requested() {
+                return Ok(ScriptOutcome::new(None, output));
+            }
             output.push_str(&format!("$ {command}\n"));
-            let (exit_code, command_output) = self.run_through_shell(command)?;
+            let (exit_code, command_output) = self
+                .run_through_shell(command, watch)
+                .map_err(CopyError::io(&self.directory))?;
             output.push_str(&command_output);
             if !output.ends_with('\n') {
                 output.push('\n');
@@ -182,33 +194,25 @@ impl TaskCopy {
         git_on_scratch_index.output_of(&["write-tree"])
     }
 
-    fn run_through_shell(&self, command: &str) -> Result<(Option<i32>, String), CopyError> {
-        let (mut output_reader, output_writer) =
-            io::pipe().map_err(CopyError::io(&self.directory))?;
-        let error_writer = output_writer
-            .try_clone()
-            .map_err(CopyError::io(&self.directory))?;
-        let mut shell = Command::new("sh");
-        shell
+    fn run_through_shell(
+        &self,
+        command: &str,
+        watch: &impl ScriptWatch,
+    ) -> io::Result<(Option<i32>, String)> {
+        let output = CommandOutput::new()?;
+        let mut running_command = Command::new("sh")
             .arg("-c")
             .arg(command)
             .current_dir(&self.directory)
+            .process_group(OWN_PROCESS_GROUP)
             .stdin(Stdio::null())
-            .stdout(output_writer)
-            .stderr(error_writer);
-        let mut running_command = shell.spawn().map_err(CopyError::io(&self.directory))?;
-        drop(shell);
-        let mut output = Vec::new();
-        output_reader
-            .read_to_end(&mut output)
-            .map_err(CopyError::io(&self.directory))?;
-        let exit_status = running_command
-            .wait()
-            .map_err(CopyError::io(&self.directory))?;
-        Ok((
-            exit_status.code(),
-            String::from_utf8_lossy(&output).into_owned(),
-        ))
+            .stdout(output.writer()?)
+            .stderr(output.writer()?)
+            .spawn()?;
+        watch.command_started(running_command.id());
+        let exit_status = running_command.wait();
+        watch.command_ended();
+        Ok((exit_status?.code(), output.written_so_far()?))
     }
 }
 

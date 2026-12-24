@@ -1,5 +1,5 @@
 use artel_proto::ShownCopy;
-use artel_worktree::{CopyError, ProjectCopies, ScriptOutcome, TaskCopy};
+use artel_worktree::{CopyError, ProjectCopies, ScriptOutcome, ScriptWatch, TaskCopy};
 
 pub struct CopyPreparation {
     pub created: Option<ShownCopy>,
@@ -7,7 +7,7 @@ pub struct CopyPreparation {
 }
 
 impl CopyPreparation {
-    pub fn of(copies: &ProjectCopies, task: u64, title: &str) -> Self {
+    pub fn of(copies: &ProjectCopies, task: u64, title: &str, watch: &impl ScriptWatch) -> Self {
         let (copy, created) = match copy_of(copies, task, title) {
             Ok(found_or_created) => found_or_created,
             Err(failure) => {
@@ -20,7 +20,7 @@ impl CopyPreparation {
         Self {
             created,
             setup: copy
-                .run_script(copies.setup())
+                .run_script(copies.setup(), watch)
                 .map_err(|failure| format!("setup could not run: {failure}")),
         }
     }

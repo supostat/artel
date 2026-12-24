@@ -1,7 +1,10 @@
 mod demo_repository;
 
-use artel_worktree::TaskCopy;
-use demo_repository::{DemoRepository, read, settings_of};
+use std::cell::Cell;
+use std::process::Command;
+
+use artel_worktree::{ScriptWatch, TaskCopy};
+use demo_repository::{DemoRepository, NeverStopped, read, settings_of};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
@@ -20,11 +23,10 @@ fn commands_run_in_order_in_the_directory_of_the_copy() {
     let copy = copy_in(&repository);
 
     let outcome = copy
-        .run_script(&commands(&[
-            "pwd",
-            "echo first > order.log",
-            "echo second >> order.log",
-        ]))
+        .run_script(
+            &commands(&["pwd", "echo first > order.log", "echo second >> order.log"]),
+            &NeverStopped,
+        )
         .unwrap();
 
     assert!(outcome.succeeded());
@@ -45,11 +47,14 @@ fn failed_command_returns_its_output_and_code_and_the_next_one_does_not_run() {
     let copy = copy_in(&repository);
 
     let outcome = copy
-        .run_script(&commands(&[
-            "echo before",
-            "echo broken >&2; exit 3",
-            "echo after > never.log",
-        ]))
+        .run_script(
+            &commands(&[
+                "echo before",
+                "echo broken >&2; exit 3",
+                "echo after > never.log",
+            ]),
+            &NeverStopped,
+        )
         .unwrap();
 
     assert!(!outcome.succeeded());
@@ -67,7 +72,9 @@ fn output_keeps_the_order_of_both_streams() {
     let copy = copy_in(&repository);
     let command = "echo to output; echo to errors >&2; echo to output again";
 
-    let outcome = copy.run_script(&commands(&[command])).unwrap();
+    let outcome = copy
+        .run_script(&commands(&[command]), &NeverStopped)
+        .unwrap();
 
     assert_eq!(
         outcome.output(),
@@ -81,7 +88,10 @@ fn output_without_a_final_newline_does_not_run_into_the_next_command() {
     let copy = copy_in(&repository);
 
     let outcome = copy
-        .run_script(&commands(&["printf unfinished", "echo next"]))
+        .run_script(
+            &commands(&["printf unfinished", "echo next"]),
+            &NeverStopped,
+        )
         .unwrap();
 
     assert_eq!(
@@ -96,7 +106,10 @@ fn command_ended_by_a_signal_fails_without_an_exit_code() {
     let copy = copy_in(&repository);
 
     let outcome = copy
-        .run_script(&commands(&["kill -KILL $$", "echo after > never.log"]))
+        .run_script(
+            &commands(&["kill -KILL $$", "echo after > never.log"]),
+            &NeverStopped,
+        )
         .unwrap();
 
     assert!(!outcome.succeeded());
@@ -109,7 +122,7 @@ fn script_without_commands_succeeds_with_no_output() {
     let repository = DemoRepository::new();
     let copy = copy_in(&repository);
 
-    let outcome = copy.run_script(&[]).unwrap();
+    let outcome = copy.run_script(&[], &NeverStopped).unwrap();
 
     assert!(outcome.succeeded());
     assert_eq!(outcome.output(), "");
@@ -123,9 +136,9 @@ fn setup_and_teardown_of_the_settings_run_as_scripts_of_the_copy() {
         "setup = [\"echo started > stack.log\"]\nteardown = [\"cat stack.log\", \"rm stack.log\"]",
     );
 
-    let setup = copy.run_script(settings.setup()).unwrap();
+    let setup = copy.run_script(settings.setup(), &NeverStopped).unwrap();
     let stack_after_setup = read(&copy.directory().join("stack.log"));
-    let teardown = copy.run_script(settings.teardown()).unwrap();
+    let teardown = copy.run_script(settings.teardown(), &NeverStopped).unwrap();
 
     assert!(setup.succeeded());
     assert_eq!(stack_after_setup, "started\n");
@@ -134,4 +147,100 @@ fn setup_and_teardown_of_the_settings_run_as_scripts_of_the_copy() {
         "$ cat stack.log\nstarted\n$ rm stack.log\n"
     );
     assert!(!copy.directory().join("stack.log").exists());
+}
+
+#[derive(Default)]
+struct StoppedAfterTheFirstCommand {
+    a_command_ended: Cell<bool>,
+}
+
+impl ScriptWatch for StoppedAfterTheFirstCommand {
+    fn stop_is_requested(&self) -> bool {
+        self.a_command_ended.get()
+    }
+
+    fn command_started(&self, _shell: u32) {}
+
+    fn command_ended(&self) {
+        self.a_command_ended.set(true);
+    }
+}
+
+struct KilledAtTheStart;
+
+impl ScriptWatch for KilledAtTheStart {
+    fn stop_is_requested(&self) -> bool {
+        false
+    }
+
+    fn command_started(&self, shell: u32) {
+        assert!(signal(&["-KILL", &format!("-{shell}")]));
+    }
+
+    fn command_ended(&self) {}
+}
+
+fn signal(arguments: &[&str]) -> bool {
+    Command::new("kill")
+        .args(arguments)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+#[test]
+fn script_goes_on_while_a_process_it_left_in_the_background_still_runs() {
+    let repository = DemoRepository::new();
+    let copy = copy_in(&repository);
+
+    let outcome = copy
+        .run_script(
+            &commands(&[
+                "sleep 600 & echo $! > server.pid; echo started",
+                "echo next",
+            ]),
+            &NeverStopped,
+        )
+        .unwrap();
+
+    let server = read(&copy.directory().join("server.pid"));
+    let server_still_runs = signal(&["-0", server.trim()]);
+    signal(&["-KILL", server.trim()]);
+    assert!(server_still_runs);
+    assert!(outcome.succeeded());
+    assert_eq!(
+        outcome.output(),
+        "$ sleep 600 & echo $! > server.pid; echo started\nstarted\n$ echo next\nnext\n"
+    );
+}
+
+#[test]
+fn script_stopped_between_commands_does_not_start_the_next_one() {
+    let repository = DemoRepository::new();
+    let copy = copy_in(&repository);
+
+    let outcome = copy
+        .run_script(
+            &commands(&["echo first", "echo after > never.log"]),
+            &StoppedAfterTheFirstCommand::default(),
+        )
+        .unwrap();
+
+    assert!(!outcome.succeeded());
+    assert_eq!(outcome.exit_code(), None);
+    assert_eq!(outcome.output(), "$ echo first\nfirst\n");
+    assert!(!copy.directory().join("never.log").exists());
+}
+
+#[test]
+fn watch_gets_the_leader_of_the_process_group_of_the_command() {
+    let repository = DemoRepository::new();
+    let copy = copy_in(&repository);
+
+    let outcome = copy
+        .run_script(&commands(&["sleep 600"]), &KilledAtTheStart)
+        .unwrap();
+
+    assert_eq!(outcome.exit_code(), None);
 }

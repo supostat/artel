@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use super::Daemon;
 use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
 use crate::copy_preparation::CopyPreparation;
+use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::gate_run::GateRun;
 use crate::session_briefing::SessionBriefing;
@@ -172,10 +173,11 @@ impl Daemon {
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let title = run.state.title().to_owned();
-        run.work = Some(Work::PreparingCopy);
+        let (setup, watch) = CopyScriptRun::with_its_watch();
+        run.work = Some(Work::PreparingCopy(setup));
         let task = task.clone();
         thread::spawn(move || {
-            let preparation = CopyPreparation::of(&copies, task.task, &title);
+            let preparation = CopyPreparation::of(&copies, task.task, &title, &watch);
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyPrepared(preparation),
@@ -187,11 +189,14 @@ impl Daemon {
     fn fold_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
         let reports = self.reports.clone();
-        self.run_mut(task)?.work = Some(Work::FoldingCopy);
+        let (teardown, watch) = CopyScriptRun::with_its_watch();
+        self.run_mut(task)?.work = Some(Work::FoldingCopy {
+            _teardown_ends_when_dropped: teardown,
+        });
         let task = task.clone();
         thread::spawn(move || {
             let teardown = copy_of_task(&copies, task.task)
-                .and_then(|copy| copy.run_script(copies.teardown()))
+                .and_then(|copy| copy.run_script(copies.teardown(), &watch))
                 .map_err(|failure| format!("teardown could not run: {failure}"));
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
@@ -332,7 +337,7 @@ impl Daemon {
             WorkNews::CopyPrepared(preparation) => self.take_prepared_copy(task, preparation),
             WorkNews::CopyFolded(teardown) => {
                 let run = self.run_mut(task)?;
-                if !matches!(run.work, Some(Work::FoldingCopy)) {
+                if !matches!(run.work, Some(Work::FoldingCopy { .. })) {
                     return Ok(());
                 }
                 run.work = None;
@@ -455,7 +460,7 @@ impl Daemon {
         preparation: CopyPreparation,
     ) -> Result<(), DaemonError> {
         let run = self.run_mut(task)?;
-        if !matches!(run.work, Some(Work::PreparingCopy)) {
+        if !matches!(run.work, Some(Work::PreparingCopy(_))) {
             return Ok(());
         }
         run.work = None;

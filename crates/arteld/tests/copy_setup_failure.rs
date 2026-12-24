@@ -9,7 +9,10 @@ use artel_proto::{
     TaskOutcome,
 };
 use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
-use task_stage::{PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of};
+use task_stage::{
+    PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of, process_is_alive,
+    wait_until,
+};
 
 const ONE_STEP: &str = r#"
 [[step]]
@@ -223,4 +226,68 @@ async fn task_abandoned_while_setup_runs_still_folds_its_copy() {
         "folded\n"
     );
     assert_eq!(stage.state_of(SCRIPTED_AGENT).turns_taken().unwrap(), 0);
+}
+
+fn stage_with_endless_setup() -> TaskStage {
+    let stage = stage();
+    stage.write_project_config(&format!(
+        "[worktree]\nsetup = [\"echo $$ > {}; sleep 600; true\", \"echo never run\"]\nteardown = [\"echo folded\"]\n",
+        stage.root().join("setup.pid").display()
+    ));
+    stage
+}
+
+fn shell_of_the_setup(stage: &TaskStage) -> u32 {
+    let pid_file = stage.root().join("setup.pid");
+    wait_until("the setup to start", || {
+        fs::read_to_string(&pid_file).is_ok_and(|written| written.ends_with('\n'))
+    });
+    fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn setup_that_does_not_end_is_stopped_when_its_task_is_abandoned() {
+    let stage = stage_with_endless_setup();
+    let mut client = client_with_the_project(&stage).await;
+    let task = created_task(&mut client, "feature").await;
+    let shell = shell_of_the_setup(&stage);
+    assert!(process_is_alive(shell));
+
+    soon(client.abandon_task(&task)).await.unwrap();
+    let events = stage.events_with(2, "copy_script_finished");
+
+    assert!(!process_is_alive(shell));
+    let scripts: Vec<&EventKind> = events_named(&events, "copy_script_finished")
+        .into_iter()
+        .map(|event| &event.occurrence.kind)
+        .collect();
+    assert_eq!(
+        scripts,
+        [
+            &EventKind::CopyScriptFinished {
+                script: CopyScript::Setup,
+                exit_code: None,
+            },
+            &EventKind::CopyScriptFinished {
+                script: CopyScript::Teardown,
+                exit_code: Some(0),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn setup_does_not_outlive_the_daemon() {
+    let mut stage = stage_with_endless_setup();
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    let shell = shell_of_the_setup(&stage);
+
+    stage.stop_daemon();
+
+    wait_until("the setup to end", || !process_is_alive(shell));
 }

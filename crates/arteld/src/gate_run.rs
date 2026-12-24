@@ -2,16 +2,15 @@ use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use artel_agents::{end_process_tree, start_time_of_process};
+use artel_agents::start_time_of_process;
 use artel_proto::TaskAddress;
-use rustix::process::Pid;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::shell_stop::ShellStop;
 use crate::work_report::{WorkNews, WorkReport};
 
 const OWN_PROCESS_GROUP: i32 = 0;
@@ -19,13 +18,7 @@ const OWN_PROCESS_GROUP: i32 = 0;
 pub struct GateRun {
     serial: u64,
     attempt: u64,
-    stop: Arc<GateStop>,
-}
-
-#[derive(Default)]
-struct GateStop {
-    requested: AtomicBool,
-    shell_of_the_running_command: Mutex<Option<Pid>>,
+    stop: Arc<ShellStop>,
 }
 
 struct GateThread {
@@ -34,7 +27,7 @@ struct GateThread {
     attempt: u64,
     directory: PathBuf,
     reports: UnboundedSender<WorkReport>,
-    stop: Arc<GateStop>,
+    stop: Arc<ShellStop>,
 }
 
 impl GateRun {
@@ -46,7 +39,7 @@ impl GateRun {
         commands: Vec<String>,
         reports: UnboundedSender<WorkReport>,
     ) -> Self {
-        let stop = Arc::new(GateStop::default());
+        let stop = Arc::new(ShellStop::default());
         let gate_thread = GateThread {
             task,
             gate: serial,
@@ -75,37 +68,6 @@ impl GateRun {
 impl Drop for GateRun {
     fn drop(&mut self) {
         self.stop.request();
-    }
-}
-
-impl GateStop {
-    fn request(&self) {
-        self.requested.store(true, Ordering::SeqCst);
-        if let Some(shell) = *self.running_shell() {
-            end_process_tree(shell);
-        }
-    }
-
-    fn is_requested(&self) -> bool {
-        self.requested.load(Ordering::SeqCst)
-    }
-
-    fn watch(&self, shell: Pid) {
-        let mut running_shell = self.running_shell();
-        *running_shell = Some(shell);
-        if self.is_requested() {
-            end_process_tree(shell);
-        }
-    }
-
-    fn forget_the_shell(&self) {
-        *self.running_shell() = None;
-    }
-
-    fn running_shell(&self) -> std::sync::MutexGuard<'_, Option<Pid>> {
-        self.shell_of_the_running_command
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -160,9 +122,7 @@ impl GateThread {
         let mut running_command = shell.spawn()?;
         drop(shell);
         let pid = running_command.id();
-        if let Some(shell) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-            self.stop.watch(shell);
-        }
+        self.stop.watch(pid);
         self.report(WorkNews::GateCommandStarted {
             gate: self.gate,
             attempt: self.attempt,

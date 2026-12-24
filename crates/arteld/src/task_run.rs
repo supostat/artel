@@ -5,6 +5,7 @@ use artel_proto::Event;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
+use crate::copy_script_run::CopyScriptRun;
 use crate::gate_run::GateRun;
 use crate::session_command::SessionCommand;
 use crate::task_history::TaskHistory;
@@ -18,7 +19,7 @@ pub struct TaskRun {
 }
 
 pub enum Work {
-    PreparingCopy,
+    PreparingCopy(CopyScriptRun),
     OpeningSession {
         serial: u64,
         role: String,
@@ -30,7 +31,9 @@ pub enum Work {
         output_tail_lines: u32,
     },
     RunningGate(GateRun),
-    FoldingCopy,
+    FoldingCopy {
+        _teardown_ends_when_dropped: CopyScriptRun,
+    },
 }
 
 impl TaskRun {
@@ -51,7 +54,7 @@ impl TaskRun {
 
     pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {
         let work_is_still_awaited = match (&self.work, awaited_effect) {
-            (None | Some(Work::PreparingCopy | Work::FoldingCopy), _) => true,
+            (None | Some(Work::PreparingCopy(_) | Work::FoldingCopy { .. }), _) => true,
             (
                 Some(Work::OpeningSession { role, .. }),
                 Some(Effect::OpenSession { role: awaited }),
@@ -73,6 +76,9 @@ impl TaskRun {
         }
         if self.state.outcome().is_some() {
             self.session = None;
+            if let Some(Work::PreparingCopy(setup)) = &self.work {
+                setup.stop();
+            }
         }
     }
 

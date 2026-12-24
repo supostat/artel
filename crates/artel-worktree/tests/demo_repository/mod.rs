@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use artel_worktree::{CopySettings, ProjectCopies};
+use artel_worktree::{CopySettings, ProjectCopies, ScriptWatch};
 use tempfile::TempDir;
 use toml::Table;
 
@@ -16,6 +16,18 @@ copy = ["settings/local.toml"]
 "#;
 
 const IGNORED_BY_THE_PROJECT: &str = "vendor-cache/\n*.log\n";
+
+pub struct NeverStopped;
+
+impl ScriptWatch for NeverStopped {
+    fn stop_is_requested(&self) -> bool {
+        false
+    }
+
+    fn command_started(&self, _shell: u32) {}
+
+    fn command_ended(&self) {}
+}
 
 pub struct DemoRepository {
     temporary_directory: TempDir,
