@@ -35,8 +35,12 @@ fn groups_of_descendants(leader: Pid) -> HashSet<Pid> {
         false,
         ProcessRefreshKind::nothing(),
     );
-    let leader = sysinfo::Pid::from_u32(leader.as_raw_nonzero().get().unsigned_abs());
-    let mut family = HashSet::from([leader]);
+    let mut family: HashSet<sysinfo::Pid> = system
+        .processes()
+        .keys()
+        .copied()
+        .filter(|process| group_of(*process) == Some(leader))
+        .collect();
     let mut newest_generation = family.clone();
     while !newest_generation.is_empty() {
         newest_generation = system
@@ -52,11 +56,7 @@ fn groups_of_descendants(leader: Pid) -> HashSet<Pid> {
             .collect();
         family.extend(&newest_generation);
     }
-    family
-        .into_iter()
-        .filter(|member| *member != leader)
-        .filter_map(group_of)
-        .collect()
+    family.into_iter().filter_map(group_of).collect()
 }
 
 fn group_of(process: sysinfo::Pid) -> Option<Pid> {

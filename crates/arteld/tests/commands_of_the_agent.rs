@@ -5,7 +5,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::EventKind;
-use rustix::process::{Pid, getpgid};
+use rustix::process::{Pid, Signal, getpgid, kill_process};
 use task_client::{client_with_the_project, created_task, soon};
 use task_stage::{TaskStage, events_named, names_of, process_is_alive, wait_until};
 
@@ -87,4 +87,19 @@ async fn stopped_daemon_leaves_no_command_of_its_agent_running() {
     stage.stop_daemon();
 
     running_command.wait_for_the_end();
+}
+
+#[tokio::test]
+async fn killed_agent_leaves_no_command_running_beside_the_agent_that_continues() {
+    let stage = stage();
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    let running_command = RunningCommand::of_the_agent_on(&stage);
+    assert!(running_command.runs_in_a_group_of_its_own());
+
+    let agent = Pid::from_raw(i32::try_from(running_command.agent).unwrap()).unwrap();
+    kill_process(agent, Signal::KILL).unwrap();
+    stage.events_with(2, "turn_started");
+
+    assert!(!process_is_alive(running_command.command));
 }

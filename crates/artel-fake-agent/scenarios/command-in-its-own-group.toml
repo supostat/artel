@@ -4,3 +4,9 @@ load_session = false
 
 [[turn.action]]
 run = "bash -c 'set -m; sleep 600 & echo $! > command.pid; wait'"
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished"]
+
+[[turn.action]]
+message = "Nothing of the previous turn runs"
