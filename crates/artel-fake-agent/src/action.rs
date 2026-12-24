@@ -19,6 +19,12 @@ pub(crate) enum Action {
         kind: ToolKind,
         status: ToolCallStatus,
     },
+    ToolCallUpdate {
+        id: String,
+        title: Option<String>,
+        status: Option<ToolCallStatus>,
+        output: Option<String>,
+    },
     WriteFile {
         path: PathBuf,
         content: String,
@@ -54,6 +60,7 @@ impl Action {
         match name {
             "message" => Ok(Self::Message(text_of(field, value)?)),
             "tool_call" => tool_call(&ScenarioTable::of_value(field, value)?),
+            "tool_call_update" => tool_call_update(&ScenarioTable::of_value(field, value)?),
             "write_file" => write_file(&ScenarioTable::of_value(field, value)?),
             "run" => Ok(Self::Run(text_of(field, value)?)),
             "request_permission" => request_permission(&ScenarioTable::of_value(field, value)?),
@@ -80,19 +87,32 @@ fn tool_call(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {
         id: table.text("id")?,
         title: table.text("title")?,
         kind: tool_kind(table)?,
-        status: match table.optional_text("status")?.as_deref() {
-            None | Some("completed") => ToolCallStatus::Completed,
-            Some("pending") => ToolCallStatus::Pending,
-            Some("in_progress") => ToolCallStatus::InProgress,
-            Some("failed") => ToolCallStatus::Failed,
-            Some(_) => {
-                return Err(ScenarioError::InvalidValue {
-                    field: table.field("status"),
-                    expected: "one of pending, in_progress, completed, failed",
-                });
-            }
-        },
+        status: tool_call_status(table)?.unwrap_or(ToolCallStatus::Completed),
     })
+}
+
+fn tool_call_update(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {
+    table.refuse_keys_other_than(&["id", "title", "status", "output"])?;
+    Ok(Action::ToolCallUpdate {
+        id: table.text("id")?,
+        title: table.optional_text("title")?,
+        status: tool_call_status(table)?,
+        output: table.optional_text("output")?,
+    })
+}
+
+fn tool_call_status(table: &ScenarioTable<'_>) -> Result<Option<ToolCallStatus>, ScenarioError> {
+    match table.optional_text("status")?.as_deref() {
+        None => Ok(None),
+        Some("completed") => Ok(Some(ToolCallStatus::Completed)),
+        Some("pending") => Ok(Some(ToolCallStatus::Pending)),
+        Some("in_progress") => Ok(Some(ToolCallStatus::InProgress)),
+        Some("failed") => Ok(Some(ToolCallStatus::Failed)),
+        Some(_) => Err(ScenarioError::InvalidValue {
+            field: table.field("status"),
+            expected: "one of pending, in_progress, completed, failed",
+        }),
+    }
 }
 
 fn write_file(table: &ScenarioTable<'_>) -> Result<Action, ScenarioError> {

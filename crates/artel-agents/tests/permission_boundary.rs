@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use agent_stage::{
     AgentStage, Told, drafts_told_in, ended, message, next_event, rest_of_the_turn, write,
 };
-use artel_agents::{PermissionBoundary, SessionEvent, SessionSetup};
+use artel_agents::{AcpSession, PermissionBoundary, SessionEvent, SessionSetup};
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
 
@@ -28,6 +28,16 @@ fn decided_once(turn: u64, request: &str, description: String) -> Told {
         },
         Some(description),
     )
+}
+
+async fn described_request(session: &mut AcpSession, awaited: &str) -> String {
+    let asked = next_event(session).await;
+    let SessionEvent::PermissionRequested { request, .. } = asked else {
+        panic!("not a request of a permission: {asked:?}");
+    };
+    session.decide_permission(awaited, "allow").unwrap();
+    rest_of_the_turn(session).await;
+    request.description
 }
 
 fn directory_linked_into_the_copy(stage: &AgentStage) -> PathBuf {
@@ -105,6 +115,28 @@ async fn a_path_outside_the_copy_goes_to_the_human_with_the_options_of_the_agent
         vec![message(1, "permission edit-1: rejectAfter the permission")]
     );
     assert_eq!(after_the_decision.last(), Some(&ended(1, "end_turn")));
+}
+
+#[tokio::test]
+async fn a_path_that_ends_the_title_is_not_named_again() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(
+            &stage.agent_playing("permission_titled_with_path"),
+            stage.setup(),
+        )
+        .await;
+
+    session.prompt(1, "Write the notes").unwrap();
+    let titled_with_the_path = described_request(&mut session, "write-1").await;
+    session.prompt(2, "Write them again").unwrap();
+    let titled_with_a_longer_path = described_request(&mut session, "write-2").await;
+
+    assert_eq!(titled_with_the_path, "Write /outside-of-the-copy/notes.txt");
+    assert_eq!(
+        titled_with_a_longer_path,
+        "Write /outside-of-the-copy/notes.txt.bak: /outside-of-the-copy/notes.txt"
+    );
 }
 
 #[tokio::test]

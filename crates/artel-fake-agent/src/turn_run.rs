@@ -56,6 +56,20 @@ impl TurnRun {
                         .kind(*kind)
                         .status(*status),
                 ))?,
+                Action::ToolCallUpdate {
+                    id,
+                    title,
+                    status,
+                    output,
+                } => self.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    id.clone(),
+                    ToolCallUpdateFields::new()
+                        .title(title.clone())
+                        .status(*status)
+                        .content(output.as_ref().map(|output| {
+                            vec![ToolCallContent::from(ContentBlock::from(output.as_str()))]
+                        })),
+                )))?,
                 Action::WriteFile { path, content } => self.write_file(position, path, content)?,
                 Action::Run(command) => self.run(position, command).await?,
                 Action::RequestPermission {
@@ -184,14 +198,17 @@ impl TurnRun {
         paths: &[PathBuf],
         options: &[PermissionOption],
     ) -> Result<(), Error> {
+        let files: Vec<PathBuf> = paths.iter().map(|path| self.directory.join(path)).collect();
         let tool_call = ToolCallUpdateFields::new()
             .title(title.to_owned())
             .kind(kind)
             .status(ToolCallStatus::Pending)
-            .locations(
-                paths
+            .locations(files.iter().map(ToolCallLocation::new).collect::<Vec<_>>())
+            .content(
+                files
                     .iter()
-                    .map(|path| ToolCallLocation::new(self.directory.join(path)))
+                    .filter(|_| kind == ToolKind::Edit)
+                    .map(|file| ToolCallContent::from(Diff::new(file, "")))
                     .collect::<Vec<_>>(),
             );
         let response = self

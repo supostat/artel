@@ -1,0 +1,40 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "run-1", title = "Terminal", kind = "execute", status = "pending" }
+
+[[turn.action]]
+tool_call_update = { id = "run-1", title = "git status" }
+
+[[turn.action]]
+tool_call_update = { id = "run-1", output = "On branch" }
+
+[[turn.action]]
+tool_call_update = { id = "run-1", output = "On branch main" }
+
+[[turn.action]]
+tool_call_update = { id = "run-1", status = "completed" }
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "run-2", title = "npm test", kind = "execute", status = "in_progress" }
+
+[[turn.action]]
+tool_call_update = { id = "run-2", output = "1 test passed" }
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "run-3", title = "npm start", kind = "execute", status = "in_progress" }
+
+[[turn.action]]
+tool_call_update = { id = "run-3", output = "Listening on 3000" }
+
+[[turn.action]]
+write_file = { path = "started.txt", content = "started" }
+
+[[turn.action]]
+hold = true

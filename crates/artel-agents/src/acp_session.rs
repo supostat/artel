@@ -9,7 +9,8 @@ use agent_client_protocol::v1::schema::{
     LoadSessionResponse, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionId,
     PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionModeId,
-    SessionModeState, SessionUpdate, SetSessionModeRequest, ToolCallUpdateFields,
+    SessionModeState, SessionUpdate, SetSessionModeRequest, ToolCallId, ToolCallUpdate,
+    ToolCallUpdateFields,
 };
 use artel_core::attention::PermissionRequest;
 use artel_proto::{EventKind, PermissionOption};
@@ -21,9 +22,10 @@ use super::harness_tools::{
     HarnessToolCall, HarnessToolsSetup, ToolAnswer, ToolRequest, ToolSocket, ToolSocketNews,
 };
 use super::incoming::Incoming;
-use super::permission_boundary::paths_named_by;
+use super::permission_description::description_of;
 use super::permission_mode::mode_to_set;
 use super::process_group::ProcessGroup;
+use super::tool_calls_of_the_turn::ToolCallsOfTheTurn;
 use super::wire_form::{wire_json, wire_name, wire_value};
 use super::{
     AgentCapabilities, AgentProcess, EventDraft, PermissionBoundary, SessionError, SessionEvent,
@@ -48,6 +50,7 @@ pub struct AcpSession {
     last_turn: Option<u64>,
     cancel_requested: bool,
     unfinished_message: String,
+    tool_calls: ToolCallsOfTheTurn,
     usage_of_the_turn: Option<Value>,
     permission_requests_with_the_human: Vec<(String, Responder<RequestPermissionResponse>)>,
     harness_tools: Option<ToolSocket>,
@@ -127,6 +130,7 @@ impl AcpSession {
                     last_turn: None,
                     cancel_requested: false,
                     unfinished_message: String::new(),
+                    tool_calls: ToolCallsOfTheTurn::default(),
                     usage_of_the_turn: None,
                     permission_requests_with_the_human: Vec::new(),
                     harness_tools,
@@ -185,6 +189,7 @@ impl AcpSession {
             .map_err(connection_closed)?;
         self.open_turn = Some(turn);
         self.last_turn = Some(turn);
+        self.tool_calls = ToolCallsOfTheTurn::default();
         self.usage_of_the_turn = None;
         Ok(())
     }
@@ -197,7 +202,7 @@ impl AcpSession {
             .connection
             .send_notification(CancelNotification::new(self.session.clone()))
             .map_err(connection_closed)?;
-        self.finish_the_message();
+        self.report_all_that_was_told();
         self.cancel_requested = true;
         self.answer_cancelled_to_the_open_permission_requests();
         Ok(())
@@ -230,7 +235,7 @@ impl AcpSession {
                     Some(incoming) => self.take(incoming),
                     None => {
                         let reason = self.link.closing_reason().await;
-                        self.finish_the_message();
+                        self.report_all_that_was_told();
                         if let Some(turn) = self.open_turn.take() {
                             self.ready_events.push_back(SessionEvent::TurnFailed {
                                 turn,
@@ -294,28 +299,41 @@ impl AcpSession {
                 }
             }
             SessionUpdate::ToolCall(tool_call) => {
-                let reported = EventKind::ToolCall {
-                    call: tool_call.tool_call_id.0.to_string(),
-                    title: Some(tool_call.title.clone()),
-                    kind: Some(wire_name(&tool_call.kind)),
-                    status: Some(wire_name(&tool_call.status)),
-                };
-                self.draft(reported, wire_json(&tool_call));
+                let told = wire_json(&tool_call);
+                let ToolCallUpdate {
+                    tool_call_id,
+                    fields,
+                    ..
+                } = tool_call.into();
+                self.take_progress_of_a_tool_call(&tool_call_id, &fields, told);
             }
-            SessionUpdate::ToolCallUpdate(tool_call) => {
-                let reported = EventKind::ToolCall {
-                    call: tool_call.tool_call_id.0.to_string(),
-                    title: tool_call.fields.title.clone(),
-                    kind: tool_call.fields.kind.as_ref().map(wire_name),
-                    status: tool_call.fields.status.as_ref().map(wire_name),
-                };
-                self.draft(reported, wire_json(&tool_call));
-            }
+            SessionUpdate::ToolCallUpdate(tool_call) => self.take_progress_of_a_tool_call(
+                &tool_call.tool_call_id,
+                &tool_call.fields,
+                wire_json(&tool_call),
+            ),
             SessionUpdate::CurrentModeUpdate(update) => {
                 self.take_the_mode_of_the_agent(update.current_mode_id.0.to_string());
             }
             SessionUpdate::UsageUpdate(usage) => self.usage_of_the_turn = Some(wire_value(&usage)),
             _ => {}
+        }
+    }
+
+    fn take_progress_of_a_tool_call(
+        &mut self,
+        call: &ToolCallId,
+        fields: &ToolCallUpdateFields,
+        told: String,
+    ) {
+        if let Some((kind, body)) = self
+            .tool_calls
+            .report_of_a_visible_change(call, fields, told)
+        {
+            self.draft(kind, body);
+        }
+        if self.open_turn.is_none() {
+            self.report_all_that_was_told();
         }
     }
 
@@ -386,7 +404,7 @@ impl AcpSession {
     }
 
     fn end_the_turn(&mut self, answer: Result<PromptResponse, Error>) {
-        self.finish_the_message();
+        self.report_all_that_was_told();
         self.answer_cancelled_to_the_open_permission_requests();
         self.cancel_requested = false;
         let Some(turn) = self.open_turn.take() else {
@@ -410,6 +428,13 @@ impl AcpSession {
         let draft = self.draft_of_an_update(kind, body);
         self.ready_events
             .push_back(SessionEvent::Draft(Box::new(draft)));
+    }
+
+    fn report_all_that_was_told(&mut self) {
+        self.finish_the_message();
+        for (kind, body) in self.tool_calls.reports_of_the_rest() {
+            self.draft(kind, body);
+        }
     }
 
     fn finish_the_message(&mut self) {
@@ -704,21 +729,5 @@ fn text_of(content: ContentBlock) -> String {
     match content {
         ContentBlock::Text(text) => text.text,
         not_a_text => wire_json(&not_a_text),
-    }
-}
-
-fn description_of(call: &str, tool_call: &ToolCallUpdateFields) -> String {
-    let title = match &tool_call.title {
-        Some(title) => title.clone(),
-        None => format!("tool call {call}"),
-    };
-    let paths = paths_named_by(tool_call)
-        .into_iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>();
-    if paths.is_empty() {
-        title
-    } else {
-        format!("{title}: {}", paths.join(", "))
     }
 }

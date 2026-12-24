@@ -11,6 +11,7 @@ mod event_draft;
 pub mod harness_tools;
 mod incoming;
 mod permission_boundary;
+mod permission_description;
 mod permission_mode;
 mod process_group;
 mod process_start_time;
@@ -21,6 +22,8 @@ mod router_error;
 mod session_error;
 mod session_event;
 mod session_setup;
+mod tool_call_progress;
+mod tool_calls_of_the_turn;
 mod tool_server;
 mod wire_form;
 

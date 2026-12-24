@@ -1,0 +1,29 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "write-1"
+title = "Write /outside-of-the-copy/notes.txt"
+kind = "edit"
+paths = ["/outside-of-the-copy/notes.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
+
+[[turn]]
+
+[[turn.action]]
+[turn.action.request_permission]
+id = "write-2"
+title = "Write /outside-of-the-copy/notes.txt.bak"
+kind = "edit"
+paths = ["/outside-of-the-copy/notes.txt"]
+
+[[turn.action.request_permission.option]]
+id = "allow"
+name = "Allow once"
+kind = "allow_once"
