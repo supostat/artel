@@ -1,13 +1,14 @@
 mod demo_repository;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use artel_worktree::{Checkpoint, CopyError, TaskCopy};
 use demo_repository::{DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, write};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
+const BRANCH: &str = "task/7-fix-login";
 const BEFORE_FIRST_TURN: Checkpoint = Checkpoint::BeforeTurn { turn: 1 };
 const REFERENCE_BEFORE_FIRST_TURN: &str = "refs/checkpoints/7/1";
 
@@ -172,13 +173,10 @@ fn restore_returns_the_files_and_the_branch_to_the_checkpoint() {
     let work = work_of_the_agent_after_the_first_checkpoint(&repository);
     let directory = work.copy.directory();
 
-    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
 
     assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_under_the_copy);
-    assert_eq!(
-        git(directory, &["symbolic-ref", "--short", "HEAD"]),
-        "task/7-fix-login"
-    );
+    assert_eq!(git(directory, &["symbolic-ref", "--short", "HEAD"]), BRANCH);
     assert_eq!(read(&directory.join("src/app.txt")), "plan of the human\n");
     assert_eq!(read(&directory.join("notes/draft.txt")), "draft\n");
     assert!(!directory.join("src/feature.txt").exists());
@@ -195,7 +193,7 @@ fn restore_leaves_ignored_files_and_paths_outside_git_in_place() {
     let work = work_of_the_agent_after_the_first_checkpoint(&repository);
     let directory = work.copy.directory();
 
-    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
 
     assert_eq!(read(&directory.join("debug.log")), "noise\n");
     assert_eq!(
@@ -214,7 +212,7 @@ fn restore_first_saves_the_current_state_and_the_commit_of_the_agent_comes_back_
     let work = work_of_the_agent_after_the_first_checkpoint(&repository);
     let directory = work.copy.directory();
 
-    work.copy.restore(BEFORE_FIRST_TURN, 41).unwrap();
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
 
     assert_eq!(
         commit_under(&work.copy, "refs/checkpoints/7/before-restore-41^"),
@@ -232,7 +230,7 @@ fn restore_first_saves_the_current_state_and_the_commit_of_the_agent_comes_back_
     );
 
     work.copy
-        .restore(Checkpoint::BeforeRestore { event: 41 }, 45)
+        .restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
         .unwrap();
 
     assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_of_the_agent);
@@ -255,7 +253,7 @@ fn restore_to_a_checkpoint_that_was_not_saved_is_refused_and_changes_nothing() {
 
     let refusal = work
         .copy
-        .restore(Checkpoint::BeforeTurn { turn: 9 }, 41)
+        .restore(Checkpoint::BeforeTurn { turn: 9 }, 41, BRANCH)
         .unwrap_err();
 
     assert!(
@@ -274,4 +272,109 @@ fn restore_to_a_checkpoint_that_was_not_saved_is_refused_and_changes_nothing() {
         ),
         REFERENCE_BEFORE_FIRST_TURN
     );
+}
+
+fn current_branch(directory: &Path) -> String {
+    git(directory, &["symbolic-ref", "--short", "HEAD"])
+}
+
+#[test]
+fn restore_moves_the_branch_of_the_task_and_leaves_the_branch_the_agent_went_to() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let main_copy = repository.main_copy();
+    git(&main_copy, &["switch", "--quiet", "--create", "develop"]);
+    write(&main_copy.join("develop.txt"), "work of the human\n");
+    git(&main_copy, &["add", "develop.txt"]);
+    git(
+        &main_copy,
+        &["commit", "--quiet", "--message", "Work on develop"],
+    );
+    git(&main_copy, &["switch", "--quiet", "main"]);
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    fs::remove_file(directory.join("scratch.txt")).unwrap();
+    git(directory, &["switch", "--quiet", "develop"]);
+    write(&directory.join("stray.txt"), "stray\n");
+    let last_commit_of_develop = commit_everything(directory, "Stray work of the agent");
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
+
+    assert_eq!(current_branch(directory), BRANCH);
+    assert_eq!(commit_under(&work.copy, BRANCH), work.commit_under_the_copy);
+    assert_eq!(commit_under(&work.copy, "develop"), last_commit_of_develop);
+    assert_eq!(read(&directory.join("src/app.txt")), "plan of the human\n");
+    assert!(!directory.join("stray.txt").exists());
+    assert_eq!(
+        git(directory, &["status", "--porcelain"]),
+        " M src/app.txt\n?? notes/"
+    );
+    assert_eq!(
+        commit_under(&work.copy, "refs/checkpoints/7/before-restore-41^1"),
+        last_commit_of_develop
+    );
+    assert_eq!(
+        commit_under(&work.copy, "refs/checkpoints/7/before-restore-41^2"),
+        work.commit_of_the_agent
+    );
+
+    work.copy
+        .restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
+        .unwrap();
+
+    assert_eq!(current_branch(directory), BRANCH);
+    assert_eq!(commit_under(&work.copy, "develop"), last_commit_of_develop);
+    assert_eq!(read(&directory.join("stray.txt")), "stray\n");
+}
+
+#[test]
+fn restore_returns_a_copy_without_a_current_branch_to_the_branch_of_the_task() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    git(directory, &["switch", "--quiet", "--detach"]);
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
+
+    assert_eq!(current_branch(directory), BRANCH);
+    assert_eq!(commit_under(&work.copy, BRANCH), work.commit_under_the_copy);
+}
+
+#[test]
+fn restore_creates_the_branch_of_the_task_again_when_the_agent_deleted_it() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    git(directory, &["switch", "--quiet", "--create", "side"]);
+    git(directory, &["branch", "--quiet", "-D", BRANCH]);
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
+
+    assert_eq!(current_branch(directory), BRANCH);
+    assert_eq!(commit_under(&work.copy, BRANCH), work.commit_under_the_copy);
+    assert_eq!(commit_under(&work.copy, "side"), work.commit_of_the_agent);
+}
+
+#[test]
+fn restore_is_refused_while_the_branch_of_the_task_is_open_in_the_main_copy() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    git(directory, &["switch", "--quiet", "--create", "side"]);
+    git(&repository.main_copy(), &["switch", "--quiet", BRANCH]);
+
+    let refusal = work
+        .copy
+        .restore(BEFORE_FIRST_TURN, 41, BRANCH)
+        .unwrap_err();
+
+    assert_eq!(
+        refusal.to_string(),
+        format!(
+            "branch {BRANCH} is open in {}: switch that directory to another branch first",
+            repository.main_copy().display()
+        )
+    );
+    assert_eq!(current_branch(directory), "side");
+    assert_eq!(commit_under(&work.copy, BRANCH), work.commit_of_the_agent);
+    assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
 }

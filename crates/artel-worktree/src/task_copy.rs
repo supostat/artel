@@ -71,41 +71,51 @@ impl TaskCopy {
     }
 
     pub fn save_checkpoint(&self, checkpoint: Checkpoint) -> Result<(), CopyError> {
+        self.save_checkpoint_above(checkpoint, &["HEAD"])
+    }
+
+    fn save_checkpoint_above(
+        &self,
+        checkpoint: Checkpoint,
+        parents: &[&str],
+    ) -> Result<(), CopyError> {
         let tree = self.tree_of_the_files_as_they_are()?;
+        let message = checkpoint.commit_message();
+        let mut arguments = vec!["commit-tree", &tree, "-m", &message];
+        for parent in parents {
+            arguments.extend(["-p", parent]);
+        }
         let commit = self
             .git()
             .with_variable("GIT_AUTHOR_NAME", CHECKPOINT_AUTHOR_NAME)
             .with_variable("GIT_AUTHOR_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
             .with_variable("GIT_COMMITTER_NAME", CHECKPOINT_AUTHOR_NAME)
             .with_variable("GIT_COMMITTER_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
-            .output_of(&[
-                "commit-tree",
-                &tree,
-                "-p",
-                "HEAD",
-                "-m",
-                &checkpoint.commit_message(),
-            ])?;
+            .output_of(&arguments)?;
         self.git()
             .output_of(&["update-ref", &checkpoint.reference(self.task), &commit])?;
         Ok(())
     }
 
-    pub fn restore(&self, checkpoint: Checkpoint, restoring_event: u64) -> Result<(), CopyError> {
+    pub fn restore(
+        &self,
+        checkpoint: Checkpoint,
+        restoring_event: u64,
+        branch_of_the_task: &str,
+    ) -> Result<(), CopyError> {
         let reference = checkpoint.reference(self.task);
-        let checkpoint_exists = self
-            .git()
-            .answers_yes(&["show-ref", "--verify", "--quiet", &reference])?;
-        if !checkpoint_exists {
+        if !self.reference_exists(&reference)? {
             return Err(CopyError::CheckpointNotFound { reference });
         }
-        self.save_checkpoint(Checkpoint::BeforeRestore {
-            event: restoring_event,
-        })?;
+        self.refuse_a_branch_open_elsewhere(branch_of_the_task)?;
+        let branch_reference = reference_of_branch(branch_of_the_task);
+        self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
         self.git()
             .output_of(&["read-tree", "--reset", "-u", &reference])?;
         self.git()
             .output_of(&["clean", "--force", "-d", "--quiet"])?;
+        self.git()
+            .output_of(&["symbolic-ref", "HEAD", &branch_reference])?;
         let commit_under_the_checkpoint = format!("{reference}^");
         self.git()
             .output_of(&["reset", "--quiet", "--mixed", &commit_under_the_checkpoint])?;
@@ -114,6 +124,46 @@ impl TaskCopy {
 
     pub(crate) fn git(&self) -> Git<'_> {
         Git::in_directory(&self.directory)
+    }
+
+    fn save_checkpoint_before_restore(
+        &self,
+        restoring_event: u64,
+        branch_reference: &str,
+    ) -> Result<(), CopyError> {
+        let checkpoint = Checkpoint::BeforeRestore {
+            event: restoring_event,
+        };
+        if !self.reference_exists(branch_reference)? {
+            return self.save_checkpoint(checkpoint);
+        }
+        let last_commit_of_the_branch = self.git().output_of(&["rev-parse", branch_reference])?;
+        if last_commit_of_the_branch == self.head_commit()? {
+            return self.save_checkpoint(checkpoint);
+        }
+        self.save_checkpoint_above(checkpoint, &["HEAD", &last_commit_of_the_branch])
+    }
+
+    fn reference_exists(&self, reference: &str) -> Result<bool, CopyError> {
+        self.git()
+            .answers_yes(&["show-ref", "--verify", "--quiet", reference])
+    }
+
+    fn refuse_a_branch_open_elsewhere(&self, branch: &str) -> Result<(), CopyError> {
+        let directory_with_the_branch = PathBuf::from(self.git().output_of(&[
+            "for-each-ref",
+            "--format=%(worktreepath)",
+            &reference_of_branch(branch),
+        ])?);
+        let is_open_elsewhere = !directory_with_the_branch.as_os_str().is_empty()
+            && directory_with_the_branch != self.directory;
+        if is_open_elsewhere {
+            return Err(CopyError::BranchOpenElsewhere {
+                branch: branch.to_owned(),
+                directory: directory_with_the_branch,
+            });
+        }
+        Ok(())
     }
 
     fn tree_of_the_files_as_they_are(&self) -> Result<String, CopyError> {
@@ -160,4 +210,8 @@ impl TaskCopy {
             String::from_utf8_lossy(&output).into_owned(),
         ))
     }
+}
+
+fn reference_of_branch(branch: &str) -> String {
+    format!("refs/heads/{branch}")
 }

@@ -38,6 +38,10 @@ pub enum CopyError {
     UncommittedChanges { task: u64 },
     #[error("checkpoint {reference} does not exist")]
     CheckpointNotFound { reference: String },
+    #[error(
+        "branch {branch} is open in {directory}: switch that directory to another branch first"
+    )]
+    BranchOpenElsewhere { branch: String, directory: PathBuf },
 }
 
 impl CopyError {

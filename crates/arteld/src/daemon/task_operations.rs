@@ -207,6 +207,9 @@ impl Daemon {
         if run.has_a_turn_or_work_in_progress() {
             return Err(DaemonError::TaskIsBusy { task }.into());
         }
+        let Some(branch_of_the_task) = run.history.copy().map(|copy| copy.branch.clone()) else {
+            return Err(DaemonError::NoWorkingCopy { task }.into());
+        };
         let Some(copy) = self
             .copies_of(&task.project)?
             .of_task(task.task)
@@ -219,7 +222,7 @@ impl Daemon {
             RestorePoint::BeforeRestore(event) => Checkpoint::BeforeRestore { event },
         };
         let saving_event = self.journal(&task.project)?.last_sequence_number() + 1;
-        copy.restore(restored_checkpoint, saving_event)
+        copy.restore(restored_checkpoint, saving_event, &branch_of_the_task)
             .map_err(DaemonError::from)?;
         let restoration = Restoration {
             restored: restored_checkpoint.reference(task.task),

@@ -10,6 +10,7 @@ use demo_repository::{DemoRepository, PROJECT, commit_everything, git, read, set
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
+const BRANCH: &str = "task/7-fix-login";
 const PRODUCT_NAME: &str = "artel";
 
 const WHOLE_SECTION: &str = r#"
@@ -74,9 +75,9 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
     write(&copy.directory().join("src/app.txt"), "work of the agent\n");
     commit_everything(copy.directory(), "Change the app");
     write(&copy.directory().join("scratch.txt"), "left uncommitted\n");
-    copy.restore(Checkpoint::BeforeTurn { turn: 1 }, 41)
+    copy.restore(Checkpoint::BeforeTurn { turn: 1 }, 41, BRANCH)
         .unwrap();
-    copy.restore(Checkpoint::BeforeRestore { event: 41 }, 45)
+    copy.restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
         .unwrap();
     assert!(copy.run_script(settings.teardown()).unwrap().succeeded());
     (copies, copy)

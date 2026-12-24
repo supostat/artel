@@ -189,6 +189,29 @@ async fn restore_to_a_turn_returns_the_files_and_the_branch_and_the_point_before
 }
 
 #[tokio::test]
+async fn restore_brings_a_copy_left_on_another_branch_back_to_the_branch_of_the_task() {
+    let stage = stage_with("committed-work", STEP_WITH_A_RED_GATE);
+    let mut client = client_with_the_project(&stage).await;
+    let task = task_after_its_second_turn(&stage, &mut client).await;
+    let copy = stage.copy_directory();
+    git(&copy, &["switch", "--quiet", "--create", "side"]);
+
+    soon(client.restore_task(&task, RestorePoint::BeforeTurn(2)))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        git(&copy, &["branch", "--show-current"]),
+        "task/1-add-the-cursor"
+    );
+    assert_eq!(last_commit_of(&copy), "Add the notes");
+    assert_eq!(
+        git(&copy, &["log", "--max-count=1", "--format=%s", "side"]),
+        "Rewrite the notes"
+    );
+}
+
+#[tokio::test]
 async fn restore_to_a_point_that_was_never_saved_is_refused_and_changes_nothing() {
     let stage = stage_with("committed-work", STEP_WITH_A_RED_GATE);
     let mut client = client_with_the_project(&stage).await;
