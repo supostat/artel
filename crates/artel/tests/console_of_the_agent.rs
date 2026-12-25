@@ -65,6 +65,9 @@ fn agent_cannot_approve_its_own_step_with_the_console_and_the_human_can() {
     assert_eq!(fs::read_to_string(&exit_code_file).unwrap(), "1\n");
 
     let approved = printed_by(&stage, &["review", "approve", "web/1"]);
+    stage.events_with(1, "task_closed");
+    let listed = printed_by(&stage, &["task", "list"]);
 
-    assert_eq!(approved, "web/1\tdone\tAdd the cursor\n");
+    assert_eq!(approved, "web/1\ton step implement\tAdd the cursor\n");
+    assert_eq!(listed, "web/1\tdone\tAdd the cursor\n");
 }

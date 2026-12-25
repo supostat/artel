@@ -1,3 +1,4 @@
+mod accepted_branch;
 mod activity;
 mod asked_question;
 mod attention_subject;
@@ -30,6 +31,8 @@ mod step_agent;
 mod step_check;
 mod step_phase;
 mod step_visit;
+mod sync_after_check;
+mod sync_decision;
 mod task_command;
 mod task_command_refusal;
 mod task_plan;

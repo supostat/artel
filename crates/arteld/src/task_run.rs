@@ -2,7 +2,7 @@ use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, SessionOpening, TaskState};
-use artel_proto::Event;
+use artel_proto::{Event, ShownBranch};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
@@ -64,6 +64,17 @@ impl TaskRun {
     pub fn apply(&mut self, event: &Event) {
         self.state.apply(event);
         self.history.apply(event);
+    }
+
+    pub fn shown_branch(&self) -> Option<ShownBranch> {
+        let last_check = self.history.last_branch_check();
+        Some(ShownBranch {
+            name: self.history.branch()?.to_owned(),
+            last_check: last_check.cloned(),
+            sync_refused: last_check
+                .and_then(|last_check| last_check.lag.as_ref())
+                .is_some_and(|lag| self.state.refuses_the_sync_with(&lag.main_commit)),
+        })
     }
 
     pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {

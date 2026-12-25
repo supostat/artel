@@ -16,6 +16,7 @@ pub(super) enum AttentionSubject {
     GateProtection,
     BaseGateRed,
     BranchNotReady,
+    BranchBehind,
     AgentQuestion { asked: u64 },
     Permission { request: String },
 }
@@ -37,6 +38,7 @@ impl AttentionSubject {
             Self::GateProtection => AttentionReason::GateProtection,
             Self::BaseGateRed => AttentionReason::BaseGateRed,
             Self::BranchNotReady => AttentionReason::BranchNotReady,
+            Self::BranchBehind => AttentionReason::BranchBehind,
             Self::AgentQuestion { .. } => AttentionReason::AgentQuestion,
             Self::Permission { .. } => AttentionReason::Permission,
         }

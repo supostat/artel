@@ -1,7 +1,7 @@
 use artel_proto::{
     Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, CopyScript,
     Event, EventKind, FinishedSync, Occurrence, ProviderFailure, SignalSource, StepMode,
-    SyncMethod, TaskFinish, TaskOutcome, TaskStep,
+    SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ fn task_created_carries_its_steps_whole() {
         base_gate: vec!["make test".to_owned()],
         count: Some("make count".to_owned()),
         finish: Some(TaskFinish::Branch),
-        sync: Some(SyncMethod::Merge),
+        sync: Some(SyncPolicy::Merge),
     });
 
     assert_eq!(
@@ -108,6 +108,28 @@ fn task_created_carries_its_steps_whole() {
             "sync": "merge",
         })
     );
+}
+
+#[test]
+fn every_policy_of_the_sync_is_written_by_the_name_it_has_in_the_settings() {
+    for (policy, written) in [
+        (SyncPolicy::Rebase, "rebase"),
+        (SyncPolicy::Merge, "merge"),
+        (SyncPolicy::Ask, "ask"),
+    ] {
+        let json = written_and_read_back(EventKind::TaskCreated {
+            title: "Подписка с курсором".to_owned(),
+            workflow: "feature".to_owned(),
+            steps: Vec::new(),
+            protect: Vec::new(),
+            base_gate: Vec::new(),
+            count: None,
+            finish: Some(TaskFinish::Branch),
+            sync: Some(policy),
+        });
+
+        assert_eq!(json["sync"], written);
+    }
 }
 
 #[test]

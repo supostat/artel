@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use artel_proto::{SyncMethod, TaskFinish};
+use artel_proto::{SyncPolicy, TaskFinish};
 use toml::{Table, Value};
 
 use super::gate_settings::GateSettings;
@@ -12,6 +12,7 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const FINISH_WITH_A_BRANCH: &str = "branch";
 const SYNC_BY_A_REBASE: &str = "rebase";
 const SYNC_BY_A_MERGE: &str = "merge";
+const SYNC_BY_THE_ANSWER_OF_THE_HUMAN: &str = "ask";
 const DEFAULT_COPY_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +25,7 @@ pub struct ProjectSettings {
     roles: Roles,
     decision_mode: DecisionMode,
     finish: TaskFinish,
-    sync: SyncMethod,
+    sync: SyncPolicy,
 }
 
 impl ProjectSettings {
@@ -128,16 +129,17 @@ impl ProjectSettings {
         self.finish
     }
 
-    pub fn sync(&self) -> SyncMethod {
+    pub fn sync(&self) -> SyncPolicy {
         self.sync
     }
 }
 
-fn read_sync(document: &mut TableReader<'_>) -> Result<SyncMethod, SettingsError> {
+fn read_sync(document: &mut TableReader<'_>) -> Result<SyncPolicy, SettingsError> {
     match document.take_text("sync")?.as_deref() {
-        None | Some(SYNC_BY_A_REBASE) => Ok(SyncMethod::Rebase),
-        Some(SYNC_BY_A_MERGE) => Ok(SyncMethod::Merge),
-        Some(_) => Err(document.invalid("sync", "\"rebase\" or \"merge\"")),
+        None | Some(SYNC_BY_A_REBASE) => Ok(SyncPolicy::Rebase),
+        Some(SYNC_BY_A_MERGE) => Ok(SyncPolicy::Merge),
+        Some(SYNC_BY_THE_ANSWER_OF_THE_HUMAN) => Ok(SyncPolicy::Ask),
+        Some(_) => Err(document.invalid("sync", "\"rebase\", \"merge\" or \"ask\"")),
     }
 }
 

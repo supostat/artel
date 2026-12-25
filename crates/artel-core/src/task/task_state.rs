@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 
 use artel_proto::{
     AttentionReason, BodyReference, CheckKind, CopyScript, Event, EventKind, Occurrence,
-    ProviderFailure, SignalSource, StepMode, SyncMethod, TaskFinish, TaskOutcome, TaskStep,
+    ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome,
+    TaskStep,
 };
 use jiff::Timestamp;
 
+use super::accepted_branch::AcceptedBranch;
 use super::activity::Activity;
 use super::asked_question::AskedQuestion;
 use super::attention_subject::AttentionSubject;
@@ -26,6 +28,8 @@ use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
+use super::sync_after_check::SyncAfterCheck;
+use super::sync_decision::SyncDecision;
 use super::task_plan::TaskPlan;
 use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
@@ -55,10 +59,11 @@ pub struct TaskState {
     base_gate_commands: Vec<String>,
     test_count_command: Option<String>,
     finish: Option<TaskFinish>,
-    sync: Option<SyncMethod>,
+    sync: Option<SyncPolicy>,
+    sync_decision: Option<SyncDecision>,
     branch: Option<String>,
     main_branch: Option<String>,
-    accepted_files: Vec<String>,
+    accepted_branch: AcceptedBranch,
     comparison_point: Option<String>,
     last_known_test_count: Option<u64>,
     copy: CopyState,
@@ -247,6 +252,11 @@ impl TaskState {
         self.last_turn
     }
 
+    pub fn refuses_the_sync_with(&self, main_commit: &str) -> bool {
+        self.decision_about(main_commit)
+            .is_some_and(SyncDecision::is_a_refusal)
+    }
+
     pub fn remarks(&self) -> &[Remark] {
         &self.remarks
     }
@@ -285,9 +295,10 @@ impl TaskState {
             protected_paths,
             finish,
             sync,
+            sync_decision: None,
             branch: None,
             main_branch: None,
-            accepted_files: Vec::new(),
+            accepted_branch: AcceptedBranch::default(),
             comparison_point: None,
             last_known_test_count: None,
             copy: CopyState::Unprepared,
@@ -626,7 +637,7 @@ impl TaskState {
             }
             Some(StepPhase::BranchSyncRunning { .. }) => {
                 self.move_to(StepPhase::BranchCheckRunning {
-                    follows_a_sync: false,
+                    sync: SyncAfterCheck::AsDecided,
                 });
             }
             _ => {}
@@ -662,6 +673,7 @@ impl TaskState {
             agent_of_the_step: None,
             provider_outage: None,
             branch_returns: BranchReturns::default(),
+            approval_in_force: None,
         }));
         if let Some(session) = &mut self.session {
             session.awaits_a_new_choice_of_the_agent = session.stands_in_for_a_refused_agent;
@@ -683,10 +695,7 @@ impl TaskState {
         else {
             return;
         };
-        if accepted.commit.is_some() {
-            self.comparison_point = accepted.commit;
-        }
-        self.remember_the_known(accepted.test_count.as_ref());
+        self.compare_from_now_on_with(&accepted);
         let next_step = step + 1;
         self.passed_steps += 1;
         self.remarks.clear();
@@ -700,6 +709,13 @@ impl TaskState {
                 outcome: TaskOutcome::Done,
             }
         };
+    }
+
+    fn compare_from_now_on_with(&mut self, accepted: &StepCheck) {
+        if accepted.commit.is_some() {
+            self.comparison_point.clone_from(&accepted.commit);
+        }
+        self.remember_the_known(accepted.test_count.as_ref());
     }
 
     fn return_to_step(&mut self, return_step_id: &str) {
@@ -1465,13 +1481,15 @@ impl TaskState {
 
     fn approve_step(&mut self) {
         if let Some(StepPhase::AwaitingApproval(step_check)) = self.phase().cloned() {
-            self.move_to(StepPhase::Passing(step_check));
+            let phase = self.phase_after_the_consent_of_the_human(step_check);
+            self.move_to(phase);
         }
     }
 
     fn accept_the_findings_of_the_check(&mut self) {
         if let Some(StepPhase::AtGateProtection(step_check)) = self.phase().cloned() {
-            self.move_to(StepPhase::Passing(step_check));
+            let phase = self.phase_after_the_consent_of_the_human(step_check);
+            self.move_to(phase);
         }
     }
 
@@ -1552,6 +1570,15 @@ impl TaskState {
             (AttentionSubject::BranchNotReady, Some(DecisionOption::REJECT)) => {
                 self.reject_the_branch_as_it_is();
             }
+            (AttentionSubject::BranchBehind, Some(DecisionOption::REBASE)) => {
+                self.synchronize_as_the_human_chose(SyncMethod::Rebase);
+            }
+            (AttentionSubject::BranchBehind, Some(DecisionOption::MERGE)) => {
+                self.synchronize_as_the_human_chose(SyncMethod::Merge);
+            }
+            (AttentionSubject::BranchBehind, Some(DecisionOption::CONTINUE)) => {
+                self.go_on_without_the_sync();
+            }
             (AttentionSubject::BaseGateRed, Some(DecisionOption::CONTINUE)) => {
                 self.base_gate = BaseGate::Settled;
             }
@@ -1593,7 +1620,8 @@ impl TaskState {
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
-                | AttentionSubject::BranchNotReady,
+                | AttentionSubject::BranchNotReady
+                | AttentionSubject::BranchBehind,
                 Some(DecisionOption::ABANDON),
             ) => {
                 self.agent_milliseconds = self.agent_milliseconds_until(resolved_at);
@@ -1698,6 +1726,7 @@ impl TaskState {
     fn phase_after_ready_signal(&mut self) -> StepPhase {
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.reminded = false;
+            visit.approval_in_force = None;
         }
         self.forget_the_provider_outage();
         if self.holds_unsent_messages() {
@@ -1705,7 +1734,7 @@ impl TaskState {
         }
         if self.needs_the_branch_check() {
             StepPhase::BranchCheckRunning {
-                follows_a_sync: false,
+                sync: SyncAfterCheck::AsDecided,
             }
         } else {
             self.phase_with_a_ready_branch()
@@ -1738,9 +1767,14 @@ impl TaskState {
         let human_approves_the_step = self
             .current_step()
             .is_some_and(|step| step.approval.is_some());
+        let approval_is_in_force = self
+            .visit()
+            .is_some_and(|visit| visit.approval_in_force.is_some());
         let needs_the_human = !step_check.protected_files.is_empty()
             || self.test_count_problem(&step_check).is_some();
-        if human_approves_the_step {
+        if approval_is_in_force && !needs_the_human {
+            StepPhase::Passing(step_check)
+        } else if human_approves_the_step {
             StepPhase::AwaitingApproval(step_check)
         } else if needs_the_human {
             StepPhase::AtGateProtection(step_check)
@@ -1926,6 +1960,16 @@ impl TaskState {
                         BranchObstacle::NotSynchronized(failed_sync) => failed_sync.output.clone(),
                     },
                 }
+            }
+            AttentionSubject::BranchBehind => {
+                let StepPhase::AtBranchBehind { lag } = self.phase()? else {
+                    return None;
+                };
+                AttentionMatter::BranchBehind(DecisionPoint::branch_behind(
+                    self.current_step()?,
+                    self.branch.as_deref()?,
+                    lag,
+                ))
             }
             AttentionSubject::BaseGateRed => {
                 let BaseGate::Red {
@@ -2630,6 +2674,17 @@ impl TaskState {
             ) if option == DecisionOption::REJECT || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
+            (AttentionSubject::BranchBehind, AttentionAnswer::Option(option))
+                if [
+                    DecisionOption::REBASE,
+                    DecisionOption::MERGE,
+                    DecisionOption::CONTINUE,
+                    DecisionOption::ABANDON,
+                ]
+                .contains(&option.as_str()) =>
+            {
+                resolved_by_choice(option)
+            }
             (
                 AttentionSubject::CopySetupFailed
                 | AttentionSubject::NoAgentEngaged
@@ -2674,6 +2729,7 @@ impl TaskState {
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
                 | AttentionSubject::BranchNotReady
+                | AttentionSubject::BranchBehind
                 | AttentionSubject::AgentQuestion { .. }
                 | AttentionSubject::Permission { .. },
                 AttentionAnswer::Option(option),

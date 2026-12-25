@@ -462,7 +462,7 @@ fn uncommitted_work_is_named_to_the_human_and_by_the_task_that_was_abandoned_wit
 }
 
 #[test]
-fn branch_that_could_not_catch_up_is_shown_with_the_output_of_git_and_its_lag() {
+fn branch_that_could_not_catch_up_is_shown_with_the_output_of_git_and_its_accepted_lag() {
     let stage = TaskStage::with_one_agent(arteld(), "conflict-never-resolved");
     let commit_to_main = stage.shell_command_committing_into_repository("feature.txt", "feed");
     stage.write_project_config(&format!("[worktree]\nsetup = [{commit_to_main:?}]\n"));
@@ -500,8 +500,60 @@ fn branch_that_could_not_catch_up_is_shown_with_the_output_of_git_and_its_lag() 
     );
     assert!(
         shown.contains(
-            "\nbranch\ttask/1-add-the-cursor\tcommits 1\tbehind the main branch by 1\ncommit\t"
+            "\nbranch\ttask/1-add-the-cursor\tcommits 1\tbehind the main branch by 1\t\
+             sync refused\ncommit\t"
         ),
+        "{shown}"
+    );
+}
+
+#[test]
+fn lag_is_asked_about_and_the_refusal_is_shown_with_the_task() {
+    let stage = TaskStage::with_one_agent(arteld(), "work-committed-at-once");
+    let commit_to_main = stage.shell_command_committing_into_repository("main.txt", "from main");
+    stage.write_project_config(&format!(
+        "sync = \"ask\"\n[worktree]\nsetup = [{commit_to_main:?}]\n"
+    ));
+    create_a_task_on(&stage, STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    let events = stage.events_with_attention(1, "branch_behind");
+    let lag = number_of_the_last_attention(&events, "branch_behind");
+
+    let waiting_for_the_human = printed_by(&stage, &["attention", "list"]);
+    let shown_before_the_answer = printed_by(&stage, &["task", "show", "web/1"]);
+    printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            "web/1",
+            &lag.to_string(),
+            "--option",
+            "continue",
+        ],
+    );
+    stage.events_with(1, "task_closed");
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
+
+    assert_eq!(
+        waiting_for_the_human,
+        format!(
+            "web/1\titem {lag}\tbranch_behind\tstep implement\t\
+             Branch `task/1-add-the-cursor` is 1 commit behind the main branch. \
+             Bring it up to date before step `implement` goes on?\n\
+             \trationale\tThe project says `sync = \"ask\"`, so the harness does not choose by \
+             itself.\n\
+             \toption rebase\tRebase the branch onto the main branch\n\
+             \toption merge\tMerge the main branch into it\n\
+             \toption continue\tGo on without it until the main branch moves again\n\
+             \toption abandon\tAbandon the task\n"
+        )
+    );
+    assert!(
+        shown_before_the_answer.contains("\tbehind the main branch by 1\ncommit\t"),
+        "{shown_before_the_answer}"
+    );
+    assert!(
+        shown.contains("\tbehind the main branch by 1\tsync refused\ncommit\t"),
         "{shown}"
     );
 }

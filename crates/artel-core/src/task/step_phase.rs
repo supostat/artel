@@ -1,10 +1,11 @@
-use artel_proto::SyncMethod;
+use artel_proto::{BranchLag, SyncMethod};
 use jiff::Timestamp;
 
 use super::attention_subject::AttentionSubject;
 use super::quick_check::QuickCheck;
 use super::standstill::Standstill;
 use super::step_check::StepCheck;
+use super::sync_after_check::SyncAfterCheck;
 use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
 use super::{BranchObstacle, FailedCommand};
@@ -25,7 +26,10 @@ pub(super) enum StepPhase {
     },
     QuickCheckRunning(QuickCheck),
     BranchCheckRunning {
-        follows_a_sync: bool,
+        sync: SyncAfterCheck,
+    },
+    AtBranchBehind {
+        lag: BranchLag,
     },
     BranchSyncRunning {
         method: SyncMethod,
@@ -61,6 +65,7 @@ impl StepPhase {
 
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
+            Self::AtBranchBehind { .. } => Some(AttentionSubject::BranchBehind),
             Self::AtBranchNotReady { .. } => Some(AttentionSubject::BranchNotReady),
             Self::AtGateProtection(_) => Some(AttentionSubject::GateProtection),
             Self::AwaitingApproval(_) => Some(AttentionSubject::StepApproval),

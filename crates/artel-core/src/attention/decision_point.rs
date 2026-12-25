@@ -1,4 +1,4 @@
-use artel_proto::TaskStep;
+use artel_proto::{BranchLag, TaskStep};
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
@@ -141,6 +141,38 @@ impl DecisionPoint {
         }
     }
 
+    pub(crate) fn branch_behind(
+        step: &TaskStep,
+        branch_of_the_task: &str,
+        lag: &BranchLag,
+    ) -> Self {
+        Self {
+            question: format!(
+                "Branch `{branch_of_the_task}` is {}. \
+                 Bring it up to date before step `{}` goes on?",
+                behind_the_main_branch(lag),
+                step.id
+            ),
+            options: vec![
+                DecisionOption::new(
+                    DecisionOption::REBASE,
+                    "Rebase the branch onto the main branch",
+                ),
+                DecisionOption::new(DecisionOption::MERGE, "Merge the main branch into it"),
+                DecisionOption::new(
+                    DecisionOption::CONTINUE,
+                    "Go on without it until the main branch moves again",
+                ),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "The project says `sync = \"ask\"`, so the harness does not choose by itself."
+                    .to_owned(),
+            ),
+        }
+    }
+
     pub(crate) fn attempt_ceiling(
         step: &TaskStep,
         last_attempt: u64,
@@ -219,7 +251,20 @@ fn findings_about_the_branch(unready_branch: &UnreadyBranch) -> String {
             unready_branch.uncommitted.join(", ")
         ));
     }
+    if let Some(lag) = &unready_branch.lag_to_catch_up {
+        findings.push_str(&format!(
+            "The branch is {} and stays so if you accept this. ",
+            behind_the_main_branch(lag)
+        ));
+    }
     findings
+}
+
+fn behind_the_main_branch(lag: &BranchLag) -> String {
+    match lag.commits_behind {
+        1 => "1 commit behind the main branch".to_owned(),
+        commits_behind => format!("{commits_behind} commits behind the main branch"),
+    }
 }
 
 fn findings_of_the_sync(failed_sync: &FailedSync) -> String {

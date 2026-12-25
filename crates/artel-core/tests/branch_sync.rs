@@ -4,7 +4,7 @@ use artel_core::attention::{AttentionMatter, DecisionPoint};
 use artel_core::task::{BranchObstacle, Effect, HarnessNote, ReadySignal, TaskCommand};
 use artel_proto::{
     AttentionReason, BranchCommit, BranchLag, CheckedBranch, Event, EventKind, FinishedSync,
-    MessageDelivery, StepMode, SyncMethod, TaskOutcome,
+    MessageDelivery, StepMode, SyncMethod, SyncPolicy, TaskOutcome,
 };
 use task_in_journal::{DemoProject, TaskInJournal, kinds, owned, plain_interruption_of};
 
@@ -201,10 +201,14 @@ fn closes_as_done(events: &[Event]) -> bool {
 
 #[test]
 fn task_records_how_it_catches_up_with_the_main_branch() {
-    for (project_config, method) in [
-        ("", SyncMethod::Rebase),
-        ("sync = \"rebase\"\n", SyncMethod::Rebase),
-        ("sync = \"merge\"\n", SyncMethod::Merge),
+    for (project_config, policy, method) in [
+        ("", SyncPolicy::Rebase, SyncMethod::Rebase),
+        (
+            "sync = \"rebase\"\n",
+            SyncPolicy::Rebase,
+            SyncMethod::Rebase,
+        ),
+        ("sync = \"merge\"\n", SyncPolicy::Merge, SyncMethod::Merge),
     ] {
         let mut task = signalled(TaskInJournal::created_in(
             DemoProject::with_config_and_feature_template(project_config, LAST_STEP),
@@ -215,7 +219,7 @@ fn task_records_how_it_catches_up_with_the_main_branch() {
         let EventKind::TaskCreated { sync, .. } = &task.events()[0].occurrence.kind else {
             panic!("{:?}", task.events()[0]);
         };
-        assert_eq!(*sync, Some(method));
+        assert_eq!(*sync, Some(policy));
         assert_eq!(task.effects(), [sync_with(method, MAIN_COMMIT)]);
     }
 }
@@ -471,6 +475,7 @@ fn accepted_conflict_goes_on_to_the_gate_without_another_sync() {
     let (mut task, attention) = task_stopped_by_conflicts();
 
     task.answer(attention, "accept");
+    task.finish_the_branch_check(branch_behind(MAIN_COMMIT));
 
     assert_eq!(gate_attempt_of(&task), 1);
 }

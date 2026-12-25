@@ -9,6 +9,8 @@ impl DecisionOption {
     pub const ACCEPT: &'static str = "accept";
     pub const REJECT: &'static str = "reject";
     pub const CONTINUE: &'static str = "continue";
+    pub const REBASE: &'static str = "rebase";
+    pub const MERGE: &'static str = "merge";
     pub const RETRY: &'static str = "retry";
     pub const ABANDON: &'static str = "abandon";
 

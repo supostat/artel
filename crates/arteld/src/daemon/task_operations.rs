@@ -139,7 +139,7 @@ impl Daemon {
             outcome: run.state.outcome(),
             last_turn: run.state.last_turn(),
             copy: run.history.copy().cloned(),
-            branch: run.history.branch().cloned(),
+            branch: run.shown_branch(),
             steps,
             stalled: run.stalled.clone(),
         })
@@ -299,7 +299,8 @@ impl Daemon {
         };
         match matter {
             AttentionMatter::AgentQuestion(decision_point)
-            | AttentionMatter::ReturnCeiling(decision_point) => {
+            | AttentionMatter::ReturnCeiling(decision_point)
+            | AttentionMatter::BranchBehind(decision_point) => {
                 show_decision_point(&mut listed, decision_point);
             }
             AttentionMatter::StepApproval {

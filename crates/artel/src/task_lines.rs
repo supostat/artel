@@ -59,6 +59,9 @@ fn branch_lines(branch: &ShownBranch) -> Vec<String> {
             lag.commits_behind
         ));
     }
+    if branch.sync_refused {
+        branch_line.push_str("\tsync refused");
+    }
     if let Some(place_of_the_copy) = place_of_a_misplaced_copy(&branch.name, last_check) {
         branch_line.push_str(&format!("\t{place_of_the_copy}"));
     }

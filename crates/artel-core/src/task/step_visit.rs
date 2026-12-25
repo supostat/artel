@@ -5,6 +5,7 @@ use super::branch_returns::BranchReturns;
 use super::failed_engagement::FailedEngagement;
 use super::provider_outage::ProviderOutage;
 use super::step_agent::StepAgent;
+use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(super) struct StepVisit {
     pub(super) agent_of_the_step: Option<StepAgent>,
     pub(super) provider_outage: Option<ProviderOutage>,
     pub(super) branch_returns: BranchReturns,
+    pub(super) approval_in_force: Option<StepCheck>,
 }
 
 impl StepVisit {

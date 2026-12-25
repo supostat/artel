@@ -150,8 +150,10 @@ async fn reworked_task_passes_its_steps_again_and_closes_on_the_approval() {
     .await
     .unwrap();
     stage.events_with(2, "copy_script_finished");
+    let shown = soon(client.show_task(&task)).await.unwrap();
 
-    assert_eq!(approved.outcome, Some(TaskOutcome::Done));
+    assert_eq!(approved.step.as_deref(), Some("describe"));
+    assert_eq!(shown.outcome, Some(TaskOutcome::Done));
     assert_eq!(
         stage.prompt_of_turn(SCRIPTED_AGENT, 4),
         "Task: Add the cursor\n\nDescribe what you did."

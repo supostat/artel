@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use artel_proto::{BodyReference, Event, EventKind, GateState, ShownBranch, ShownCopy};
+use artel_proto::{BodyReference, CheckedBranch, Event, EventKind, GateState, ShownCopy};
 
 use crate::earlier_session::EarlierSession;
 
@@ -9,7 +9,8 @@ pub struct TaskHistory {
     task: u64,
     workflow: String,
     copy: Option<ShownCopy>,
-    branch: Option<ShownBranch>,
+    branch: Option<String>,
+    last_branch_check: Option<CheckedBranch>,
     unfinished_sync: Option<u64>,
     agents_of_roles: BTreeMap<String, String>,
     last_session: Option<EarlierSession>,
@@ -38,6 +39,7 @@ impl TaskHistory {
             workflow: String::new(),
             copy: None,
             branch: None,
+            last_branch_check: None,
             unfinished_sync: None,
             agents_of_roles: BTreeMap::new(),
             last_session: None,
@@ -60,8 +62,12 @@ impl TaskHistory {
         self.copy.as_ref()
     }
 
-    pub fn branch(&self) -> Option<&ShownBranch> {
-        self.branch.as_ref()
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    pub fn last_branch_check(&self) -> Option<&CheckedBranch> {
+        self.last_branch_check.as_ref()
     }
 
     pub fn unfinished_sync(&self) -> Option<u64> {
@@ -118,15 +124,10 @@ impl TaskHistory {
                     base: base.clone(),
                     base_branch: base_branch.clone(),
                 });
-                self.branch = Some(ShownBranch {
-                    name: branch.clone(),
-                    last_check: None,
-                });
+                self.branch = Some(branch.clone());
             }
             (EventKind::BranchChecked(checked_branch), Some(_)) => {
-                if let Some(branch) = &mut self.branch {
-                    branch.last_check = Some(checked_branch.clone());
-                }
+                self.last_branch_check = Some(checked_branch.clone());
             }
             (
                 EventKind::StepChecked {
@@ -135,12 +136,8 @@ impl TaskHistory {
                 },
                 Some(_),
             ) => {
-                if let Some(ShownBranch {
-                    last_check: Some(last_check),
-                    ..
-                }) = &mut self.branch
-                {
-                    last_check.uncommitted = uncommitted.clone();
+                if let Some(last_branch_check) = &mut self.last_branch_check {
+                    last_branch_check.uncommitted = uncommitted.clone();
                 }
             }
             (EventKind::BranchSyncStarted { after_event, .. }, _) => {

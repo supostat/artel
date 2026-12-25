@@ -393,6 +393,7 @@ fn accepted_branch_goes_on_to_the_gate_and_its_files_are_not_asked_about_again()
     let (mut task, attention) = task_stopped_on_its_branch(&["notes.txt"]);
 
     let events = task.answer(attention, "accept");
+    task.finish_the_branch_check(branch_with(&["notes.txt"]));
     let attempt = gate_attempt_of(&task);
     task.finish_the_gate(true);
     let last_events = task.finish_the_last_step_check(COMMIT_OF_THE_CHECK, &[], &["notes.txt"]);
@@ -413,6 +414,7 @@ fn accepted_branch_goes_on_to_the_gate_and_its_files_are_not_asked_about_again()
 fn file_that_was_not_accepted_sends_the_agent_back_without_the_accepted_ones() {
     let (mut task, attention) = task_stopped_on_its_branch(&["notes.txt"]);
     task.answer(attention, "accept");
+    task.finish_the_branch_check(branch_with(&["notes.txt"]));
     task.finish_the_gate(true);
 
     task.finish_the_last_step_check(COMMIT_OF_THE_CHECK, &[], &["notes.txt", "report.txt"]);
@@ -530,7 +532,8 @@ fn gate_that_always_leaves_a_file_reaches_the_human_though_the_agent_cleans_up_a
 
     task.finish_the_last_step_check(COMMIT_OF_THE_CHECK, &[], &["report.txt"]);
     let attention = task.only_attention_item().number;
-    let events = task.answer(attention, "accept");
+    task.answer(attention, "accept");
+    let events = task.finish_the_branch_check(branch_with(&["report.txt"]));
 
     assert!(closes_as_done(&events), "{:?}", kinds(&events));
 }
@@ -689,6 +692,7 @@ fn question_about_the_branch_is_answered_after_a_restart() {
     let events = task.restart_the_daemon();
     let question_after = decision_point_of(&task).question;
     task.answer(attention, "accept");
+    task.finish_the_branch_check(branch_with(&["notes.txt"]));
 
     assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
     assert_eq!(question_after, question_before);

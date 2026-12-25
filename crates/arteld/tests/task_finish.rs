@@ -84,6 +84,7 @@ fn branch_of_the_task_with(last_check: CheckedBranch) -> Option<ShownBranch> {
     Some(ShownBranch {
         name: BRANCH_OF_THE_TASK.to_owned(),
         last_check: Some(last_check),
+        sync_refused: false,
     })
 }
 

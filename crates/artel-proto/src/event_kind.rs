@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AttentionReason, CheckKind, CheckedBranch, CopyScript, FinishedSync, MessageDelivery,
-    PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod, TaskFinish, TaskOutcome,
-    TaskStep,
+    PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish,
+    TaskOutcome, TaskStep,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finish: Option<TaskFinish>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        sync: Option<SyncMethod>,
+        sync: Option<SyncPolicy>,
     },
     StepEntered,
     StepPassed,

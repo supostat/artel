@@ -277,6 +277,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 }),
                 ..CheckedBranch::default()
             }),
+            sync_refused: true,
         }),
         steps: vec![
             ShownStep {
@@ -335,6 +336,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                     "uncommitted": ["notes.txt"],
                     "lag": {"main_commit": "9f8e7d", "commits_behind": 2},
                 },
+                "sync_refused": true,
             },
             "steps": [
                 {"id": "plan", "mode": "dialog", "role": "implement", "progress": "passed"},
@@ -356,6 +358,20 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         })
     );
     assert_eq!(serde_json::from_value::<ShownTask>(json).unwrap(), shown);
+}
+
+#[test]
+fn a_branch_that_nobody_kept_from_a_sync_says_nothing_about_a_refusal() {
+    let branch = ShownBranch {
+        name: "task/1-add-the-cursor".to_owned(),
+        last_check: None,
+        sync_refused: false,
+    };
+
+    let json = serde_json::to_value(&branch).unwrap();
+
+    assert_eq!(json, json!({"name": "task/1-add-the-cursor"}));
+    assert_eq!(serde_json::from_value::<ShownBranch>(json).unwrap(), branch);
 }
 
 #[test]
