@@ -1,10 +1,11 @@
 mod branch_check;
+mod branch_sync;
 
 use std::collections::BTreeMap;
 
 use artel_proto::{
     AttentionReason, BodyReference, CheckKind, CopyScript, Event, EventKind, Occurrence,
-    ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome, TaskStep,
+    ProviderFailure, SignalSource, StepMode, SyncMethod, TaskFinish, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 
@@ -25,13 +26,14 @@ use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
 use super::step_visit::StepVisit;
+use super::task_plan::TaskPlan;
 use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
-    Effect, FailedCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal, Remark,
-    RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TestCountProblem,
+    BranchObstacle, Effect, FailedCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal,
+    Remark, RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TestCountProblem,
     TurnPrompt,
 };
 use crate::attention::{
@@ -53,7 +55,9 @@ pub struct TaskState {
     base_gate_commands: Vec<String>,
     test_count_command: Option<String>,
     finish: Option<TaskFinish>,
+    sync: Option<SyncMethod>,
     branch: Option<String>,
+    main_branch: Option<String>,
     accepted_files: Vec<String>,
     comparison_point: Option<String>,
     last_known_test_count: Option<u64>,
@@ -87,37 +91,34 @@ impl TaskState {
         project_settings: &ProjectSettings,
         time: Timestamp,
     ) -> Vec<Occurrence> {
-        let steps: Vec<TaskStep> = template
-            .steps()
-            .iter()
-            .map(|step| step.task_step(project_settings.quick_check()))
-            .collect();
-        let protected_paths = project_settings.protected_paths().to_vec();
-        let base_gate_commands = template.base_gate();
-        let test_count_command = project_settings
-            .test_count_command()
-            .filter(|_| template.has_a_gate())
-            .map(str::to_owned);
-        let finish = Some(project_settings.finish());
-        let state = Self::new(
-            number,
-            title.to_owned(),
-            steps.clone(),
-            protected_paths.clone(),
-            base_gate_commands.clone(),
-            test_count_command.clone(),
-            finish,
-        );
+        let plan = TaskPlan {
+            title: title.to_owned(),
+            steps: template
+                .steps()
+                .iter()
+                .map(|step| step.task_step(project_settings.quick_check()))
+                .collect(),
+            protected_paths: project_settings.protected_paths().to_vec(),
+            base_gate_commands: template.base_gate(),
+            test_count_command: project_settings
+                .test_count_command()
+                .filter(|_| template.has_a_gate())
+                .map(str::to_owned),
+            finish: Some(project_settings.finish()),
+            sync: Some(project_settings.sync()),
+        };
+        let state = Self::new(number, plan.clone());
         let created = state.occurrence(
             time,
             EventKind::TaskCreated {
-                title: title.to_owned(),
+                title: plan.title,
                 workflow: template.name().to_owned(),
-                steps,
-                protect: protected_paths,
-                base_gate: base_gate_commands,
-                count: test_count_command,
-                finish,
+                steps: plan.steps,
+                protect: plan.protected_paths,
+                base_gate: plan.base_gate_commands,
+                count: plan.test_count_command,
+                finish: plan.finish,
+                sync: plan.sync,
             },
         );
         let mut occurrences = vec![created];
@@ -257,15 +258,16 @@ impl TaskState {
         }
     }
 
-    fn new(
-        number: u64,
-        title: String,
-        steps: Vec<TaskStep>,
-        protected_paths: Vec<String>,
-        base_gate_commands: Vec<String>,
-        test_count_command: Option<String>,
-        finish: Option<TaskFinish>,
-    ) -> Self {
+    fn new(number: u64, plan: TaskPlan) -> Self {
+        let TaskPlan {
+            title,
+            steps,
+            protected_paths,
+            base_gate_commands,
+            test_count_command,
+            finish,
+            sync,
+        } = plan;
         let activity = if steps.is_empty() {
             Activity::Closing {
                 outcome: TaskOutcome::Done,
@@ -282,7 +284,9 @@ impl TaskState {
             steps,
             protected_paths,
             finish,
+            sync,
             branch: None,
+            main_branch: None,
             accepted_files: Vec::new(),
             comparison_point: None,
             last_known_test_count: None,
@@ -323,15 +327,19 @@ impl TaskState {
                 base_gate,
                 count,
                 finish,
+                sync,
                 ..
             } => Some(Self::new(
                 number,
-                title.clone(),
-                steps.clone(),
-                protect.clone(),
-                base_gate.clone(),
-                count.clone(),
-                *finish,
+                TaskPlan {
+                    title: title.clone(),
+                    steps: steps.clone(),
+                    protected_paths: protect.clone(),
+                    base_gate_commands: base_gate.clone(),
+                    test_count_command: count.clone(),
+                    finish: *finish,
+                    sync: *sync,
+                },
             )),
             _ => None,
         }
@@ -363,7 +371,14 @@ impl TaskState {
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
-            EventKind::CopyCreated { branch, .. } => self.branch = Some(branch.clone()),
+            EventKind::CopyCreated {
+                branch,
+                base_branch,
+                ..
+            } => {
+                self.branch = Some(branch.clone());
+                self.main_branch.clone_from(base_branch);
+            }
             EventKind::CopyScriptFinished {
                 script,
                 exit_code,
@@ -524,6 +539,10 @@ impl TaskState {
             EventKind::BranchChecked(checked_branch) => {
                 self.finish_branch_check(checked_branch, occurrence);
             }
+            EventKind::BranchSyncCancelled => self.cancel_branch_sync(occurrence),
+            EventKind::BranchSyncFinished(finished_sync) => {
+                self.finish_branch_sync(finished_sync, body, occurrence);
+            }
             EventKind::StepChecked {
                 commit,
                 protected_files,
@@ -568,6 +587,7 @@ impl TaskState {
             | EventKind::CopyRemoved { .. }
             | EventKind::CheckpointSaved { .. }
             | EventKind::CheckpointRestored { .. }
+            | EventKind::BranchSyncStarted { .. }
             | EventKind::GateStarted { .. }
             | EventKind::CheckCommandStarted { .. }
             | EventKind::CheckCommandFinished { .. }
@@ -603,6 +623,11 @@ impl TaskState {
             }
             Some(StepPhase::CountingTests { .. }) => {
                 self.move_to(StepPhase::CountingTests { test_count: None });
+            }
+            Some(StepPhase::BranchSyncRunning { .. }) => {
+                self.move_to(StepPhase::BranchCheckRunning {
+                    follows_a_sync: false,
+                });
             }
             _ => {}
         }
@@ -1678,8 +1703,10 @@ impl TaskState {
         if self.holds_unsent_messages() {
             return self.standstill_until_the_messages_are_read();
         }
-        if self.branch_the_step_has_to_leave_ready().is_some() {
-            StepPhase::BranchCheckRunning
+        if self.needs_the_branch_check() {
+            StepPhase::BranchCheckRunning {
+                follows_a_sync: false,
+            }
         } else {
             self.phase_with_a_ready_branch()
         }
@@ -1885,14 +1912,20 @@ impl TaskState {
             }
             AttentionSubject::BranchNotReady => {
                 let visit = self.visit()?;
-                let StepPhase::AtBranchNotReady { unready_branch, .. } = &visit.phase else {
+                let StepPhase::AtBranchNotReady { obstacle, .. } = &visit.phase else {
                     return None;
                 };
-                AttentionMatter::BranchNotReady(DecisionPoint::branch_not_ready(
-                    &self.steps[visit.step],
-                    unready_branch,
-                    visit.branch_returns.used_up(),
-                ))
+                AttentionMatter::BranchNotReady {
+                    decision_point: DecisionPoint::branch_not_ready(
+                        &self.steps[visit.step],
+                        obstacle,
+                        visit.branch_returns.used_up(),
+                    ),
+                    output_of_the_sync: match obstacle {
+                        BranchObstacle::NotReady(_) => None,
+                        BranchObstacle::NotSynchronized(failed_sync) => failed_sync.output.clone(),
+                    },
+                }
             }
             AttentionSubject::BaseGateRed => {
                 let BaseGate::Red {
@@ -2366,6 +2399,14 @@ impl TaskState {
                     self.occurrence(time, branch_checked)
                 }
             }
+            TaskCommand::RecordBranchSync(finished_sync) => {
+                let branch_sync_finished = EventKind::BranchSyncFinished(finished_sync);
+                if self.runs_the_branch_sync() {
+                    self.occurrence_on_current_step(time, branch_sync_finished)
+                } else {
+                    self.occurrence(time, branch_sync_finished)
+                }
+            }
             TaskCommand::RecordStepCheck {
                 commit,
                 protected_files,
@@ -2465,6 +2506,9 @@ impl TaskState {
                         phase: StepPhase::QuickCheckRunning(quick_check),
                         ..
                     }) => self.cancellation_of_quick_check(time, quick_check.turn),
+                    _ if self.runs_the_branch_sync() => {
+                        self.occurrence_on_current_step(time, EventKind::BranchSyncCancelled)
+                    }
                     _ => return Err(TaskCommandRefusal::NothingToStop { task: self.number }),
                 }
             }
@@ -2737,8 +2781,16 @@ impl TaskState {
                 commands: step.gate.clone(),
             }],
             StepPhase::CountingTests { .. } => self.count_of_tests_to_run().into_iter().collect(),
-            StepPhase::BranchCheckRunning => vec![Effect::CheckBranch {
+            StepPhase::BranchCheckRunning { .. } => vec![Effect::CheckBranch {
                 step: step.id.clone(),
+            }],
+            StepPhase::BranchSyncRunning {
+                method,
+                main_commit,
+            } => vec![Effect::SynchronizeBranch {
+                step: step.id.clone(),
+                method: *method,
+                main_commit: main_commit.clone(),
             }],
             StepPhase::StepCheckRunning { .. } => vec![Effect::CheckStep {
                 step: step.id.clone(),

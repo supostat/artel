@@ -59,6 +59,7 @@ fn copy_of(
         directory: copy.directory().display().to_string(),
         branch: branch.to_owned(),
         base: copy.head_commit()?,
+        base_branch: copies.main_branch()?,
     };
     Ok((copy, Some(shown_copy)))
 }

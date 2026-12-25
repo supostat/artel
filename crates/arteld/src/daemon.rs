@@ -1,4 +1,5 @@
 mod branch_check;
+mod branch_sync;
 mod command_lists;
 mod dialogue_operations;
 mod step_check;

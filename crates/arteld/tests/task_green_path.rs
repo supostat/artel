@@ -66,6 +66,7 @@ async fn task_of_two_steps_passes_with_the_ready_signals_of_the_human() {
     stage.events_with_attention(1, "no_ready_signal");
     let after_the_first_signal = soon(client.signal_ready(&task)).await.unwrap();
     assert_eq!(after_the_first_signal.step.as_deref(), Some("plan"));
+    stage.events_with_attention(1, "approval");
     let approval = only_attention_item(&mut client).await;
     assert_eq!(approval.reason, AttentionReason::Approval);
     assert_eq!(approval.question, "Approve step `plan`?");
@@ -92,6 +93,7 @@ async fn task_of_two_steps_passes_with_the_ready_signals_of_the_human() {
             "attention_raised",
             "ready_signalled",
             "attention_resolved",
+            "branch_checked",
             "attention_raised",
             "step_approved",
             "attention_resolved",

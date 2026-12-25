@@ -35,6 +35,7 @@ async fn task_that_waited_for_an_approval_waits_for_the_same_approval_after_the_
     let task = created_task(&mut client, "feature").await;
     stage.events_with_attention(1, "no_ready_signal");
     soon(client.signal_ready(&task)).await.unwrap();
+    stage.events_with_attention(1, "approval");
     let approval_before_the_restart = only_attention_item(&mut client).await;
     let shown_before_the_restart = soon(client.show_task(&task)).await.unwrap();
 

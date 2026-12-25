@@ -1,4 +1,6 @@
 mod agent_session;
+mod branch_point;
+mod branch_sync_watch;
 mod capabilities_of_agents;
 mod checked_step;
 mod command_line;

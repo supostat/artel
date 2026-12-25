@@ -1,4 +1,6 @@
-use artel_proto::{CheckedBranch, CopyScript, MessageDelivery, ProviderFailure, StepMode};
+use artel_proto::{
+    CheckedBranch, CopyScript, FinishedSync, MessageDelivery, ProviderFailure, StepMode,
+};
 use serde_json::Value;
 
 use super::{ReadySignal, Remark};
@@ -93,6 +95,7 @@ pub enum TaskCommand {
         passed: bool,
     },
     RecordBranchCheck(CheckedBranch),
+    RecordBranchSync(FinishedSync),
     RecordStepCheck {
         commit: String,
         protected_files: Vec<String>,

@@ -2,8 +2,8 @@ use artel_proto::BodyReference;
 
 use super::words_of_the_human::words_of_the_human;
 use super::{
-    FailedCommand, MisplacedCopy, QuestionAnswer, Remark, Rework, TestCountProblem, UnreadyBranch,
-    last_lines,
+    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, QuestionAnswer, ReadyBranchPurpose,
+    Remark, Rework, TestCountProblem, UnreadyBranch, last_lines,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum HarnessNote {
         failed_command: Option<FailedCommand>,
     },
     BranchNotReady {
-        unready_branch: UnreadyBranch,
+        obstacle: BranchObstacle,
     },
     ProtectedFilesRejected {
         files: Vec<String>,
@@ -74,7 +74,12 @@ impl HarnessNote {
                     output_tail_lines,
                 )
             }
-            Self::BranchNotReady { unready_branch } => branch_not_ready_text(unready_branch),
+            Self::BranchNotReady {
+                obstacle: BranchObstacle::NotReady(unready_branch),
+            } => branch_not_ready_text(unready_branch),
+            Self::BranchNotReady {
+                obstacle: BranchObstacle::NotSynchronized(failed_sync),
+            } => branch_not_synchronized_text(failed_sync, read_body, output_tail_lines)?,
             Self::ProtectedFilesRejected { files } => protected_files_text(files),
             Self::TestCountRejected { problem } => {
                 test_count_text(problem, read_body, output_tail_lines)?
@@ -154,10 +159,17 @@ fn gate_failure_text(
 
 fn branch_not_ready_text(unready_branch: &UnreadyBranch) -> String {
     let branch_of_the_task = &unready_branch.branch_of_the_task;
-    let mut text = format!(
-        "The task ends when all its work is committed on branch `{branch_of_the_task}`. \
-         This is not so yet."
-    );
+    let mut text = match unready_branch.purpose {
+        ReadyBranchPurpose::EndOfTheTask => format!(
+            "The task ends when all its work is committed on branch `{branch_of_the_task}`. \
+             This is not so yet."
+        ),
+        ReadyBranchPurpose::SyncWithTheMainBranch => format!(
+            "Before the human looks at the step, branch `{branch_of_the_task}` has to be brought \
+             up to date with the main branch. For this all its work has to be committed on it. \
+             This is not so yet."
+        ),
+    };
     if let Some(operation) = &unready_branch.unfinished_operation {
         text.push_str(&format!(
             "\n\n`git {operation}` is not finished in the working copy. Finish it or abort it."
@@ -183,6 +195,40 @@ fn branch_not_ready_text(unready_branch: &UnreadyBranch) -> String {
     }
     text.push_str("\n\nAfter that signal again that the step is ready.");
     text
+}
+
+fn branch_not_synchronized_text<ReadError>(
+    failed_sync: &FailedSync,
+    read_body: impl Fn(&BodyReference) -> Result<Vec<u8>, ReadError>,
+    output_tail_lines: u32,
+) -> Result<String, ReadError> {
+    let mut text = format!(
+        "Branch `{}` is behind the main branch, and the harness could not bring it up to date: \
+         {}. The working copy is back as it was before.",
+        failed_sync.branch_of_the_task,
+        failed_sync.failure()
+    );
+    if !failed_sync.conflicting_files.is_empty() {
+        text.push_str(&format!(
+            "\n\nThese files conflict:\n- {}",
+            failed_sync.conflicting_files.join("\n- ")
+        ));
+    }
+    if let Some(output) = &failed_sync.output {
+        text.push_str(&end_of_the_output(&read_body(output)?, output_tail_lines));
+    }
+    let what_to_do = if failed_sync.conflicting_files.is_empty() {
+        "put right what stops it"
+    } else {
+        "resolve the conflicts so that both the work of the task and the changes of the main \
+         branch stay"
+    };
+    text.push_str(&format!(
+        "\n\nRun `{}` yourself, {what_to_do}, and bring it to its end.\n\n\
+         After that signal again that the step is ready.",
+        failed_sync.command()
+    ));
+    Ok(text)
 }
 
 fn protected_files_text(files: &[String]) -> String {

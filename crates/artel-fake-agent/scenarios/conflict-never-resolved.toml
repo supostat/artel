@@ -1,0 +1,26 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["These files conflict:\n- feature.txt"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The conflict is not resolved." } }
+
+[[turn]]
+expect = ["These files conflict:\n- feature.txt"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The conflict is still not resolved." } }

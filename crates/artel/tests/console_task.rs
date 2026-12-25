@@ -69,17 +69,21 @@ const NO_READY_SIGNAL_QUESTION: &str = "The turn ended without a ready signal: \
 
 fn stage_with_a_task(scenario: &str, steps: &str) -> TaskStage {
     let stage = TaskStage::with_one_agent(arteld(), scenario);
+    create_a_task_on(&stage, steps);
+    stage
+}
+
+fn create_a_task_on(stage: &TaskStage, steps: &str) {
     stage.write_workflow("feature", steps);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(stage, &["project", "add", "web", "web-repository"]);
     let created = printed_by(
-        &stage,
+        stage,
         &["task", "create", "web", "feature", "Add the cursor"],
     );
     assert_eq!(
         created,
         format!("web/1\ton step {}\tAdd the cursor\n", first_step_of(steps))
     );
-    stage
 }
 
 fn first_step_of(steps: &str) -> &str {
@@ -452,6 +456,51 @@ fn uncommitted_work_is_named_to_the_human_and_by_the_task_that_was_abandoned_wit
         shown.contains(
             "\nbranch\ttask/1-add-the-cursor\tcommits 0\n\
              uncommitted\tfeature.txt\n"
+        ),
+        "{shown}"
+    );
+}
+
+#[test]
+fn branch_that_could_not_catch_up_is_shown_with_the_output_of_git_and_its_lag() {
+    let stage = TaskStage::with_one_agent(arteld(), "conflict-never-resolved");
+    let commit_to_main = stage.shell_command_committing_into_repository("feature.txt", "feed");
+    stage.write_project_config(&format!("[worktree]\nsetup = [{commit_to_main:?}]\n"));
+    create_a_task_on(&stage, STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    let events = stage.events_with_attention(1, "branch_not_ready");
+    let failed_sync = number_of_the_last_attention(&events, "branch_not_ready");
+
+    let waiting_for_the_human = printed_by(&stage, &["attention", "list"]);
+    printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            "web/1",
+            &failed_sync.to_string(),
+            "--option",
+            "accept",
+        ],
+    );
+    stage.events_with(1, "task_closed");
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
+
+    let main_commit = git(&stage.repository(), &["rev-parse", "main"]);
+    assert!(
+        waiting_for_the_human.contains(&format!(
+            "Branch `task/1-add-the-cursor` is behind the main branch and could not be brought \
+             up to date: `git rebase {main_commit}` stopped on a conflict. \
+             Files in conflict: feature.txt. Accept this and go on with step `implement`?\n"
+        )),
+        "{waiting_for_the_human}"
+    );
+    assert!(
+        waiting_for_the_human.contains("\toutput\tCONFLICT (add/add)"),
+        "{waiting_for_the_human}"
+    );
+    assert!(
+        shown.contains(
+            "\nbranch\ttask/1-add-the-cursor\tcommits 1\tbehind the main branch by 1\ncommit\t"
         ),
         "{shown}"
     );

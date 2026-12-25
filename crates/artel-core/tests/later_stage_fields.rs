@@ -7,7 +7,7 @@ use artel_core::settings::{
     SharedSettings,
 };
 use artel_core::workflow::WorkflowTemplate;
-use artel_proto::TaskFinish;
+use artel_proto::{SyncMethod, TaskFinish};
 use tempfile::TempDir;
 
 const SHARED_CONFIG: &str = r#"
@@ -262,6 +262,50 @@ fn finish_belongs_to_the_config_of_a_project() {
         &SettingsOnDisk::new(),
         &format!("finish = \"branch\"\n{SHARED_CONFIG}"),
         "finish".to_owned(),
+    );
+
+    assert!(
+        matches!(declared.refusal, SettingsError::UnknownField { .. }),
+        "{}",
+        declared.refusal
+    );
+}
+
+#[test]
+fn branch_is_synchronized_by_a_rebase_unless_the_project_asks_for_a_merge() {
+    for (project_config, method) in [
+        ("", SyncMethod::Rebase),
+        ("sync = \"rebase\"", SyncMethod::Rebase),
+        ("sync = \"merge\"", SyncMethod::Merge),
+    ] {
+        let settings_on_disk = SettingsOnDisk::new();
+        settings_on_disk.write("data/projects/demo/config.toml", project_config);
+
+        assert_eq!(settings_on_disk.load_project().unwrap().sync(), method);
+    }
+}
+
+#[test]
+fn sync_that_this_stage_does_not_know_is_refused_with_the_accepted_values() {
+    for project_config in ["sync = \"ask\"", "sync = \"squash\""] {
+        let declared =
+            declare_in_project_config(&SettingsOnDisk::new(), project_config, "sync".to_owned());
+
+        let SettingsError::InvalidValue { location, expected } = &declared.refusal else {
+            panic!("{}", declared.refusal);
+        };
+        assert_eq!(location.field(), declared.field);
+        assert_eq!(location.file(), declared.file);
+        assert_eq!(*expected, "\"rebase\" or \"merge\"");
+    }
+}
+
+#[test]
+fn sync_belongs_to_the_config_of_a_project() {
+    let declared = declare_in_shared_config(
+        &SettingsOnDisk::new(),
+        &format!("sync = \"rebase\"\n{SHARED_CONFIG}"),
+        "sync".to_owned(),
     );
 
     assert!(

@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 
 use super::Daemon;
 use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
+use crate::branch_point::BranchPoint;
 use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
@@ -168,6 +169,9 @@ impl Daemon {
         if run.work.is_some() || run.stalled.is_some() {
             return Ok(());
         }
+        if let Some(after_event) = run.history.unfinished_sync() {
+            return self.undo_the_unfinished_sync(task, after_event);
+        }
         match awaited_effect {
             None => Ok(()),
             Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
@@ -184,6 +188,11 @@ impl Daemon {
                 attempt, commands, ..
             }) => self.run_gate(task, attempt, commands),
             Some(Effect::CheckBranch { .. }) => self.check_branch(task),
+            Some(Effect::SynchronizeBranch {
+                method,
+                main_commit,
+                ..
+            }) => self.synchronize_branch(task, method, main_commit),
             Some(Effect::CheckStep {
                 comparison_point,
                 protected_paths,
@@ -307,11 +316,11 @@ impl Daemon {
             };
             return self.open_session(task, opening);
         };
-        let base_of_the_changes_to_brief_on = if session.briefing_is_due {
-            run.history.copy().map(|copy| copy.base.clone())
-        } else {
-            None
-        };
+        let copy_to_brief_on = run
+            .history
+            .copy()
+            .filter(|_| session.briefing_is_due)
+            .cloned();
         let project_settings = self.project_settings(&task.project)?;
         let copies = self.copies_of(&task.project)?;
         let reports = self.reports.clone();
@@ -326,8 +335,11 @@ impl Daemon {
                 .and_then(|copy| {
                     Ok(SavedCheckpoint {
                         commit: copy.save_checkpoint(Checkpoint::BeforeTurn { turn })?,
-                        changes_of_the_copy: base_of_the_changes_to_brief_on
-                            .map(|base| copy.changes_since(&base))
+                        changes_of_the_copy: copy_to_brief_on
+                            .map(|copy_in_the_journal| {
+                                let branch_point = BranchPoint::of(&copy, &copy_in_the_journal)?;
+                                copy.changes_since(&branch_point.base)
+                            })
                             .transpose()?,
                     })
                 })
@@ -418,6 +430,23 @@ impl Daemon {
                 after_event,
                 checked_branch,
             } => self.take_checked_branch(task, after_event, checked_branch),
+            WorkNews::BranchSyncStarted {
+                method,
+                main_commit,
+                after_event,
+                pid,
+                started_at,
+            } => self.take_started_sync(
+                task,
+                EventKind::BranchSyncStarted {
+                    method,
+                    main_commit,
+                    after_event,
+                    pid,
+                    started_at,
+                },
+            ),
+            WorkNews::BranchSyncFinished(outcome) => self.take_finished_sync(task, outcome),
             WorkNews::StepChecked {
                 after_event,
                 checked_step,
@@ -453,6 +482,7 @@ impl Daemon {
             directory,
             branch,
             base,
+            base_branch,
         }) = preparation.copy_new_to_the_journal
         {
             let copy_created = self.occurrence_of_task(
@@ -461,6 +491,7 @@ impl Daemon {
                     directory,
                     branch,
                     base,
+                    base_branch,
                 },
             )?;
             self.record(&task.project, copy_created, None)?;

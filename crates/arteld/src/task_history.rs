@@ -10,6 +10,7 @@ pub struct TaskHistory {
     workflow: String,
     copy: Option<ShownCopy>,
     branch: Option<ShownBranch>,
+    unfinished_sync: Option<u64>,
     agents_of_roles: BTreeMap<String, String>,
     last_session: Option<EarlierSession>,
     passed_steps: Vec<PassedStep>,
@@ -37,6 +38,7 @@ impl TaskHistory {
             workflow: String::new(),
             copy: None,
             branch: None,
+            unfinished_sync: None,
             agents_of_roles: BTreeMap::new(),
             last_session: None,
             passed_steps: Vec::new(),
@@ -60,6 +62,10 @@ impl TaskHistory {
 
     pub fn branch(&self) -> Option<&ShownBranch> {
         self.branch.as_ref()
+    }
+
+    pub fn unfinished_sync(&self) -> Option<u64> {
+        self.unfinished_sync
     }
 
     pub fn agents_of_roles(&self) -> &BTreeMap<String, String> {
@@ -102,6 +108,7 @@ impl TaskHistory {
                     directory,
                     branch,
                     base,
+                    base_branch,
                 },
                 _,
             ) => {
@@ -109,6 +116,7 @@ impl TaskHistory {
                     directory: directory.clone(),
                     branch: branch.clone(),
                     base: base.clone(),
+                    base_branch: base_branch.clone(),
                 });
                 self.branch = Some(ShownBranch {
                     name: branch.clone(),
@@ -135,6 +143,10 @@ impl TaskHistory {
                     last_check.uncommitted = uncommitted.clone();
                 }
             }
+            (EventKind::BranchSyncStarted { after_event, .. }, _) => {
+                self.unfinished_sync = Some(*after_event);
+            }
+            (EventKind::BranchSyncFinished(_), _) => self.unfinished_sync = None,
             (EventKind::CopyRemoved { .. }, _) => self.copy = None,
             (EventKind::SessionOpened { session }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {

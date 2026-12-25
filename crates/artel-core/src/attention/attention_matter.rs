@@ -25,7 +25,10 @@ pub enum AttentionMatter {
         red_commands: Vec<FailedCommand>,
         failed_count: Option<FailedCommand>,
     },
-    BranchNotReady(DecisionPoint),
+    BranchNotReady {
+        decision_point: DecisionPoint,
+        output_of_the_sync: Option<BodyReference>,
+    },
     PermissionRequest(PermissionRequest),
     Blocked {
         reason: String,
@@ -66,7 +69,7 @@ impl AttentionMatter {
             Self::ReturnCeiling(_) => AttentionReason::ReturnCeiling,
             Self::GateProtection { .. } => AttentionReason::GateProtection,
             Self::BaseGateRed { .. } => AttentionReason::BaseGateRed,
-            Self::BranchNotReady(_) => AttentionReason::BranchNotReady,
+            Self::BranchNotReady { .. } => AttentionReason::BranchNotReady,
             Self::PermissionRequest(_) => AttentionReason::Permission,
             Self::Blocked { .. } => AttentionReason::Blocked,
             Self::CopySetupFailed { .. } => AttentionReason::CopySetupFailed,
@@ -87,7 +90,7 @@ impl AttentionMatter {
             | Self::ReturnCeiling(decision_point)
             | Self::GateProtection { decision_point, .. }
             | Self::BaseGateRed { decision_point, .. }
-            | Self::BranchNotReady(decision_point) => Some(decision_point),
+            | Self::BranchNotReady { decision_point, .. } => Some(decision_point),
             Self::PermissionRequest(_)
             | Self::Blocked { .. }
             | Self::CopySetupFailed { .. }

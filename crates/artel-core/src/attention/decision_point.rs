@@ -2,7 +2,10 @@ use artel_proto::TaskStep;
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
-use crate::task::{FailedCommand, MisplacedCopy, TestCountProblem, UnreadyBranch};
+use crate::task::{
+    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, ReadyBranchPurpose, TestCountProblem,
+    UnreadyBranch,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionPoint {
@@ -109,7 +112,7 @@ impl DecisionPoint {
 
     pub(crate) fn branch_not_ready(
         step: &TaskStep,
-        unready_branch: &UnreadyBranch,
+        obstacle: &BranchObstacle,
         used_up_returns: Option<u64>,
     ) -> Self {
         let rationale = match used_up_returns {
@@ -119,12 +122,12 @@ impl DecisionPoint {
             None => "The step is a dialog, so the harness does not send the agent back by itself."
                 .to_owned(),
         };
+        let findings = match obstacle {
+            BranchObstacle::NotReady(unready_branch) => findings_about_the_branch(unready_branch),
+            BranchObstacle::NotSynchronized(failed_sync) => findings_of_the_sync(failed_sync),
+        };
         Self {
-            question: format!(
-                "{}Accept this and go on with step `{}`?",
-                findings_about_the_branch(unready_branch),
-                step.id
-            ),
+            question: format!("{findings}Accept this and go on with step `{}`?", step.id),
             options: vec![
                 DecisionOption::new(DecisionOption::ACCEPT, "Accept this, the step goes on"),
                 DecisionOption::new(
@@ -190,7 +193,12 @@ impl DecisionPoint {
 
 fn findings_about_the_branch(unready_branch: &UnreadyBranch) -> String {
     let branch_of_the_task = &unready_branch.branch_of_the_task;
-    let mut findings = String::new();
+    let mut findings = match unready_branch.purpose {
+        ReadyBranchPurpose::EndOfTheTask => String::new(),
+        ReadyBranchPurpose::SyncWithTheMainBranch => format!(
+            "Branch `{branch_of_the_task}` cannot be brought up to date with the main branch yet. "
+        ),
+    };
     if let Some(operation) = &unready_branch.unfinished_operation {
         findings.push_str(&format!(
             "`git {operation}` is not finished in the working copy. "
@@ -209,6 +217,21 @@ fn findings_about_the_branch(unready_branch: &UnreadyBranch) -> String {
         findings.push_str(&format!(
             "Files not committed: {}. ",
             unready_branch.uncommitted.join(", ")
+        ));
+    }
+    findings
+}
+
+fn findings_of_the_sync(failed_sync: &FailedSync) -> String {
+    let mut findings = format!(
+        "Branch `{}` is behind the main branch and could not be brought up to date: {}. ",
+        failed_sync.branch_of_the_task,
+        failed_sync.failure()
+    );
+    if !failed_sync.conflicting_files.is_empty() {
+        findings.push_str(&format!(
+            "Files in conflict: {}. ",
+            failed_sync.conflicting_files.join(", ")
         ));
     }
     findings

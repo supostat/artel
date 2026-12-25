@@ -1,7 +1,7 @@
 use artel_proto::{
-    Approval, AttentionReason, BranchCommit, CheckKind, CheckedBranch, CopyScript, Event,
-    EventKind, Occurrence, ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome,
-    TaskStep,
+    Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, CopyScript,
+    Event, EventKind, FinishedSync, Occurrence, ProviderFailure, SignalSource, StepMode,
+    SyncMethod, TaskFinish, TaskOutcome, TaskStep,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -68,6 +68,7 @@ fn task_created_carries_its_steps_whole() {
         base_gate: vec!["make test".to_owned()],
         count: Some("make count".to_owned()),
         finish: Some(TaskFinish::Branch),
+        sync: Some(SyncMethod::Merge),
     });
 
     assert_eq!(
@@ -104,6 +105,7 @@ fn task_created_carries_its_steps_whole() {
             "base_gate": ["make test"],
             "count": "make count",
             "finish": "branch",
+            "sync": "merge",
         })
     );
 }
@@ -387,12 +389,14 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                 directory: "/copies/demo-7".to_owned(),
                 branch: "task/7-add-the-cursor".to_owned(),
                 base: "0a1b2c".to_owned(),
+                base_branch: Some("refs/heads/main".to_owned()),
             },
             json!({
                 "type": "copy_created",
                 "directory": "/copies/demo-7",
                 "branch": "task/7-add-the-cursor",
                 "base": "0a1b2c",
+                "base_branch": "refs/heads/main",
             }),
         ),
         (
@@ -458,6 +462,10 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                     author: "Agent".to_owned(),
                     subject: "Add the cursor".to_owned(),
                 }],
+                lag: Some(BranchLag {
+                    main_commit: "9f8e7d".to_owned(),
+                    commits_behind: 2,
+                }),
             }),
             json!({
                 "type": "branch_checked",
@@ -467,6 +475,7 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                 "commits": [
                     { "commit": "0a1b2c", "author": "Agent", "subject": "Add the cursor" },
                 ],
+                "lag": { "main_commit": "9f8e7d", "commits_behind": 2 },
             }),
         ),
         (
@@ -513,8 +522,87 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
 }
 
 #[test]
+fn sync_kinds_carry_their_process_their_point_and_their_outcome() {
+    let kinds_and_fields = [
+        (
+            EventKind::BranchSyncStarted {
+                method: SyncMethod::Rebase,
+                main_commit: "9f8e7d".to_owned(),
+                after_event: 41,
+                pid: 4242,
+                started_at: Some("2026-12-23T18:44:59Z".parse().unwrap()),
+            },
+            json!({
+                "type": "branch_sync_started",
+                "method": "rebase",
+                "main_commit": "9f8e7d",
+                "after_event": 41,
+                "pid": 4242,
+                "started_at": "2026-12-23T18:44:59Z",
+            }),
+        ),
+        (
+            EventKind::BranchSyncCancelled,
+            json!({ "type": "branch_sync_cancelled" }),
+        ),
+        (
+            EventKind::BranchSyncFinished(FinishedSync::Synchronized {
+                commit: "0a1b2c".to_owned(),
+            }),
+            json!({
+                "type": "branch_sync_finished",
+                "outcome": "synchronized",
+                "commit": "0a1b2c",
+            }),
+        ),
+        (
+            EventKind::BranchSyncFinished(FinishedSync::Undone {
+                conflicting_files: vec!["src/app.rs".to_owned()],
+                timed_out: false,
+            }),
+            json!({
+                "type": "branch_sync_finished",
+                "outcome": "undone",
+                "conflicting_files": ["src/app.rs"],
+            }),
+        ),
+        (
+            EventKind::BranchSyncFinished(FinishedSync::Undone {
+                conflicting_files: Vec::new(),
+                timed_out: true,
+            }),
+            json!({ "type": "branch_sync_finished", "outcome": "undone", "timed_out": true }),
+        ),
+        (
+            EventKind::BranchSyncFinished(FinishedSync::Stopped),
+            json!({ "type": "branch_sync_finished", "outcome": "stopped" }),
+        ),
+    ];
+
+    for (kind, fields) in kinds_and_fields {
+        let json = written_and_read_back(kind);
+
+        assert_eq!(kind_fields(&json), fields);
+    }
+}
+
+#[test]
 fn absent_optional_fields_of_a_kind_are_not_written() {
     let kinds_and_fields = [
+        (
+            EventKind::CopyCreated {
+                directory: "/copies/demo-7".to_owned(),
+                branch: "task/7-cursor".to_owned(),
+                base: "0a1b2c".to_owned(),
+                base_branch: None,
+            },
+            json!({
+                "type": "copy_created",
+                "directory": "/copies/demo-7",
+                "branch": "task/7-cursor",
+                "base": "0a1b2c",
+            }),
+        ),
         (
             EventKind::GateCommandFinished {
                 command: "cargo test".to_owned(),

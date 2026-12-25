@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use artel_proto::TaskFinish;
+use artel_proto::{SyncMethod, TaskFinish};
 use toml::{Table, Value};
 
 use super::gate_settings::GateSettings;
@@ -10,6 +10,8 @@ use crate::data_directory::ProjectDirectory;
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const FINISH_WITH_A_BRANCH: &str = "branch";
+const SYNC_BY_A_REBASE: &str = "rebase";
+const SYNC_BY_A_MERGE: &str = "merge";
 const DEFAULT_COPY_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +24,7 @@ pub struct ProjectSettings {
     roles: Roles,
     decision_mode: DecisionMode,
     finish: TaskFinish,
+    sync: SyncMethod,
 }
 
 impl ProjectSettings {
@@ -38,6 +41,7 @@ impl ProjectSettings {
             .take_time_limit("idle_timeout")?
             .unwrap_or(DEFAULT_IDLE_TIMEOUT);
         let finish = read_finish(&mut document)?;
+        let sync = read_sync(&mut document)?;
         let (worktree_section, copy_script_timeout) =
             match document.take_section("worktree", Some(FieldPlace::Worktree))? {
                 Some(mut worktree_section) => {
@@ -68,6 +72,7 @@ impl ProjectSettings {
             roles,
             decision_mode,
             finish,
+            sync,
         })
     }
 
@@ -121,6 +126,18 @@ impl ProjectSettings {
 
     pub fn finish(&self) -> TaskFinish {
         self.finish
+    }
+
+    pub fn sync(&self) -> SyncMethod {
+        self.sync
+    }
+}
+
+fn read_sync(document: &mut TableReader<'_>) -> Result<SyncMethod, SettingsError> {
+    match document.take_text("sync")?.as_deref() {
+        None | Some(SYNC_BY_A_REBASE) => Ok(SyncMethod::Rebase),
+        Some(SYNC_BY_A_MERGE) => Ok(SyncMethod::Merge),
+        Some(_) => Err(document.invalid("sync", "\"rebase\" or \"merge\"")),
     }
 }
 

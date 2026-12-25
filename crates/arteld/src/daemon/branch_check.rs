@@ -1,12 +1,13 @@
 use std::thread;
 
 use artel_core::task::TaskCommand;
-use artel_proto::{BranchCommit, CheckedBranch, EventKind, TaskAddress};
-use artel_worktree::{BranchState, UnfinishedOperation};
+use artel_proto::{BranchCommit, BranchLag, CheckedBranch, EventKind, ShownCopy, TaskAddress};
+use artel_worktree::{CopyError, TaskCopy, UnfinishedOperation};
 
 use super::Daemon;
 use super::command_lists::occurrence_that_came_late;
 use super::task_execution::copy_of_task;
+use crate::branch_point::BranchPoint;
 use crate::daemon_error::DaemonError;
 use crate::task_run::Work;
 use crate::work_report::{WorkNews, WorkReport};
@@ -26,10 +27,7 @@ impl Daemon {
         let task = task.clone();
         thread::spawn(move || {
             let checked_branch = copy_of_task(&copies, task.task)
-                .and_then(|copy| {
-                    copy.branch_state(&copy_in_the_journal.branch, &copy_in_the_journal.base)
-                })
-                .map(checked_branch_of)
+                .and_then(|copy| checked_branch_in(&copy, &copy_in_the_journal))
                 .map_err(|failure| failure.to_string());
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
@@ -72,8 +70,13 @@ impl Daemon {
     }
 }
 
-fn checked_branch_of(branch_state: BranchState) -> CheckedBranch {
-    CheckedBranch {
+fn checked_branch_in(
+    copy: &TaskCopy,
+    copy_in_the_journal: &ShownCopy,
+) -> Result<CheckedBranch, CopyError> {
+    let BranchPoint { base, lag } = BranchPoint::of(copy, copy_in_the_journal)?;
+    let branch_state = copy.branch_state(&copy_in_the_journal.branch, &base)?;
+    Ok(CheckedBranch {
         current_branch: branch_state.current_branch,
         unfinished_operation: branch_state
             .unfinished_operation
@@ -89,5 +92,11 @@ fn checked_branch_of(branch_state: BranchState) -> CheckedBranch {
                 subject: commit.subject,
             })
             .collect(),
-    }
+        lag: lag
+            .filter(|lag| lag.commits_behind > 0)
+            .map(|lag| BranchLag {
+                main_commit: lag.main_commit,
+                commits_behind: u64::try_from(lag.commits_behind).unwrap_or(u64::MAX),
+            }),
+    })
 }

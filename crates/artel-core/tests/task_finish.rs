@@ -105,6 +105,7 @@ fn branch_with(uncommitted: &[&str]) -> CheckedBranch {
             author: "Agent".to_owned(),
             subject: "Add the cursor".to_owned(),
         }],
+        lag: None,
     }
 }
 

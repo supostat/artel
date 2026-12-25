@@ -108,6 +108,10 @@ pub enum DaemonError {
     StepNotChecked { task: TaskAddress, failure: String },
     #[error("the branch of task {task} could not be checked: {failure}")]
     BranchNotChecked { task: TaskAddress, failure: String },
+    #[error(
+        "the branch of task {task} could not be brought up to date with the main branch: {failure}"
+    )]
+    BranchNotSynchronized { task: TaskAddress, failure: String },
     #[error("an event cannot be written as a frame of the operator channel: {source}")]
     UnwritableFrame {
         #[source]

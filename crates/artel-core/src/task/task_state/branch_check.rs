@@ -5,7 +5,7 @@ use super::super::branch_returns::BranchReturns;
 use super::super::standstill::Standstill;
 use super::super::step_check::StepCheck;
 use super::super::step_phase::StepPhase;
-use super::super::{HarnessNote, UnreadyBranch};
+use super::super::{BranchObstacle, HarnessNote, ReadyBranchPurpose, UnreadyBranch};
 use super::TaskState;
 
 impl TaskState {
@@ -15,8 +15,13 @@ impl TaskState {
         self.branch.as_deref().filter(|_| is_the_last_step)
     }
 
+    pub(super) fn needs_the_branch_check(&self) -> bool {
+        self.branch_the_step_has_to_leave_ready().is_some()
+            || self.shows_the_branch_for_an_approval()
+    }
+
     pub(super) fn runs_the_branch_check(&self) -> bool {
-        matches!(self.phase(), Some(StepPhase::BranchCheckRunning))
+        matches!(self.phase(), Some(StepPhase::BranchCheckRunning { .. }))
     }
 
     pub(super) fn finish_branch_check(
@@ -24,13 +29,16 @@ impl TaskState {
         checked_branch: &CheckedBranch,
         occurrence: &Occurrence,
     ) {
-        if !self.is_written_on_the_current_step(occurrence) || !self.runs_the_branch_check() {
+        if !self.is_written_on_the_current_step(occurrence) {
             return;
         }
+        let Some(StepPhase::BranchCheckRunning { follows_a_sync }) = self.phase().cloned() else {
+            return;
+        };
         let phase = if self.holds_unsent_messages() {
             self.standstill_until_the_messages_are_read()
         } else {
-            self.phase_after_branch_check(checked_branch)
+            self.phase_after_branch_check(checked_branch, follows_a_sync)
         };
         self.move_to(phase);
     }
@@ -46,9 +54,10 @@ impl TaskState {
                 UnreadyBranch::left_with_files(uncommitted, branch, &self.accepted_files)
             });
         match unready_branch {
-            Some(unready_branch) => {
-                self.phase_with_an_unready_branch(unready_branch, Some(step_check))
-            }
+            Some(unready_branch) => self.phase_before_the_obstacle(
+                BranchObstacle::NotReady(unready_branch),
+                Some(step_check),
+            ),
             None => {
                 self.forget_the_returns_of_the_branch();
                 self.phase_after_step_check(step_check)
@@ -58,13 +67,15 @@ impl TaskState {
 
     pub(super) fn accept_the_branch_as_it_is(&mut self) {
         let Some(StepPhase::AtBranchNotReady {
-            unready_branch,
+            obstacle,
             step_check,
         }) = self.phase().cloned()
         else {
             return;
         };
-        self.accepted_files.extend(unready_branch.uncommitted);
+        if let BranchObstacle::NotReady(unready_branch) = obstacle {
+            self.accepted_files.extend(unready_branch.uncommitted);
+        }
         self.forget_the_returns_of_the_branch();
         let phase = match step_check {
             Some(step_check) => self.phase_after_step_check(step_check),
@@ -75,34 +86,61 @@ impl TaskState {
 
     pub(super) fn reject_the_branch_as_it_is(&mut self) {
         let Some(StepPhase::AtBranchNotReady {
-            unready_branch,
+            obstacle,
             step_check,
         }) = self.phase().cloned()
         else {
             return;
         };
         self.forget_the_returns_of_the_branch();
-        self.tell_the_agent_about(unready_branch, step_check.as_ref());
+        self.tell_the_agent_about(obstacle, step_check.as_ref());
         self.move_to(StepPhase::Standing {
             cause: Standstill::RetryAsked,
         });
     }
 
-    fn phase_after_branch_check(&mut self, checked_branch: &CheckedBranch) -> StepPhase {
+    fn phase_after_branch_check(
+        &mut self,
+        checked_branch: &CheckedBranch,
+        follows_a_sync: bool,
+    ) -> StepPhase {
+        let due_sync = if follows_a_sync {
+            None
+        } else {
+            self.sync_that_catches_up_with(checked_branch)
+        };
         let unready_branch = self
-            .branch_the_step_has_to_leave_ready()
-            .and_then(|branch| {
-                UnreadyBranch::found_by(checked_branch, branch, &self.accepted_files)
+            .purpose_of_a_ready_branch(checked_branch, due_sync.is_some())
+            .zip(self.branch.as_deref())
+            .and_then(|(purpose, branch)| {
+                UnreadyBranch::found_by(checked_branch, branch, purpose, &self.accepted_files)
             });
-        match unready_branch {
-            Some(unready_branch) => self.phase_with_an_unready_branch(unready_branch, None),
-            None => {
-                if let Activity::OnStep(visit) = &mut self.activity {
-                    visit.branch_returns.forget_those_before_the_gate();
-                    visit.drop_the_note_about_the_branch();
-                }
-                self.phase_with_a_ready_branch()
-            }
+        if let Some(unready_branch) = unready_branch {
+            return self.phase_before_the_obstacle(BranchObstacle::NotReady(unready_branch), None);
+        }
+        if let Some(due_sync) = due_sync {
+            return due_sync;
+        }
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.branch_returns.forget_those_before_the_gate();
+            visit.drop_the_note_about_the_branch();
+        }
+        self.phase_with_a_ready_branch()
+    }
+
+    fn purpose_of_a_ready_branch(
+        &self,
+        checked_branch: &CheckedBranch,
+        sync_is_due: bool,
+    ) -> Option<ReadyBranchPurpose> {
+        let hides_the_lag_of_the_branch = checked_branch.current_branch.is_none()
+            && checked_branch.unfinished_operation.is_some();
+        if self.branch_the_step_has_to_leave_ready().is_some() {
+            Some(ReadyBranchPurpose::EndOfTheTask)
+        } else if sync_is_due || hides_the_lag_of_the_branch {
+            Some(ReadyBranchPurpose::SyncWithTheMainBranch)
+        } else {
+            None
         }
     }
 
@@ -115,9 +153,9 @@ impl TaskState {
         }
     }
 
-    fn phase_with_an_unready_branch(
+    pub(super) fn phase_before_the_obstacle(
         &mut self,
-        unready_branch: UnreadyBranch,
+        obstacle: BranchObstacle,
         step_check: Option<StepCheck>,
     ) -> StepPhase {
         let harness_sends_the_agent_back = self.visit().is_some_and(|visit| {
@@ -125,7 +163,7 @@ impl TaskState {
         });
         if !harness_sends_the_agent_back {
             return StepPhase::AtBranchNotReady {
-                unready_branch,
+                obstacle,
                 step_check,
             };
         }
@@ -135,23 +173,17 @@ impl TaskState {
                 None => visit.branch_returns.count_one_before_the_gate(),
             }
         }
-        self.tell_the_agent_about(unready_branch, step_check.as_ref());
+        self.tell_the_agent_about(obstacle, step_check.as_ref());
         StepPhase::QUIET
     }
 
-    fn tell_the_agent_about(
-        &mut self,
-        unready_branch: UnreadyBranch,
-        step_check: Option<&StepCheck>,
-    ) {
+    fn tell_the_agent_about(&mut self, obstacle: BranchObstacle, step_check: Option<&StepCheck>) {
         if step_check.is_some() {
             self.let_the_green_gate_run_once_more();
         }
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.drop_the_note_about_the_branch();
-            visit
-                .notes
-                .push(HarnessNote::BranchNotReady { unready_branch });
+            visit.notes.push(HarnessNote::BranchNotReady { obstacle });
         }
     }
 

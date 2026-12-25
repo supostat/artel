@@ -53,6 +53,12 @@ fn branch_lines(branch: &ShownBranch) -> Vec<String> {
         branch.name,
         last_check.commits.len()
     );
+    if let Some(lag) = &last_check.lag {
+        branch_line.push_str(&format!(
+            "\tbehind the main branch by {}",
+            lag.commits_behind
+        ));
+    }
     if let Some(place_of_the_copy) = place_of_a_misplaced_copy(&branch.name, last_check) {
         branch_line.push_str(&format!("\t{place_of_the_copy}"));
     }

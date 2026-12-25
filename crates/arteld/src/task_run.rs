@@ -39,6 +39,8 @@ pub enum Work {
     CheckingBranch {
         after_event: u64,
     },
+    SynchronizingBranch(CopyScriptRun),
+    UndoingSync,
     CheckingStep {
         after_event: u64,
     },
@@ -66,7 +68,16 @@ impl TaskRun {
 
     pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {
         let work_is_still_awaited = match (&self.work, awaited_effect) {
-            (None | Some(Work::PreparingCopy(_) | Work::FoldingCopy { .. }), _) => true,
+            (
+                None
+                | Some(
+                    Work::PreparingCopy(_)
+                    | Work::FoldingCopy { .. }
+                    | Work::SynchronizingBranch(_)
+                    | Work::UndoingSync,
+                ),
+                _,
+            ) => true,
             (Some(Work::OpeningSession { opening, .. }), Some(Effect::OpenSession(awaited))) => {
                 opening == awaited
             }
@@ -96,6 +107,11 @@ impl TaskRun {
         };
         if !work_is_still_awaited {
             self.work = None;
+        }
+        if let Some(Work::SynchronizingBranch(sync)) = &self.work
+            && !matches!(awaited_effect, Some(Effect::SynchronizeBranch { .. }))
+        {
+            sync.stop();
         }
         if !self.waits_out_the_awaited_pause(awaited_effect) {
             self.provider_pause = None;

@@ -8,8 +8,8 @@ use artel_core::task::{
     TurnPrompt,
 };
 use artel_proto::{
-    BodyReference, CheckedBranch, CopyScript, Event, EventKind, MessageDelivery, Occurrence,
-    ProviderFailure,
+    BodyReference, CheckedBranch, CopyScript, Event, EventKind, FinishedSync, MessageDelivery,
+    Occurrence, ProviderFailure,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -47,10 +47,21 @@ impl TaskInJournal {
     pub fn created_before_the_finish_was_recorded(feature_template: &str) -> Self {
         let project = DemoProject::with_feature_template(feature_template);
         let mut creation = Self::creation_in(&project);
-        let EventKind::TaskCreated { finish, .. } = &mut creation[0].kind else {
+        let EventKind::TaskCreated { finish, sync, .. } = &mut creation[0].kind else {
             panic!("first occurrence: {:?}", creation[0]);
         };
         *finish = None;
+        *sync = None;
+        Self::recorded_in(project, creation)
+    }
+
+    pub fn created_before_the_sync_was_recorded(feature_template: &str) -> Self {
+        let project = DemoProject::with_feature_template(feature_template);
+        let mut creation = Self::creation_in(&project);
+        let EventKind::TaskCreated { sync, .. } = &mut creation[0].kind else {
+            panic!("first occurrence: {:?}", creation[0]);
+        };
+        *sync = None;
         Self::recorded_in(project, creation)
     }
 
@@ -150,6 +161,10 @@ impl TaskInJournal {
     }
 
     pub fn prepare_the_copy_on_branch(&mut self, branch: &str) {
+        self.prepare_the_copy_made_from(None, branch);
+    }
+
+    pub fn prepare_the_copy_made_from(&mut self, base_branch: Option<&str>, branch: &str) {
         let copy_created = Occurrence {
             task: Some(TASK_NUMBER),
             ..Occurrence::new(
@@ -158,6 +173,7 @@ impl TaskInJournal {
                     directory: "/copies/demo-1".to_owned(),
                     branch: branch.to_owned(),
                     base: "0a1b2c".to_owned(),
+                    base_branch: base_branch.map(str::to_owned),
                 },
             )
         };
@@ -398,6 +414,17 @@ impl TaskInJournal {
             panic!("no branch check is due: {:?}", self.effects());
         };
         self.handle(TaskCommand::RecordBranchCheck(checked_branch))
+    }
+
+    pub fn finish_the_sync(&mut self, finished_sync: FinishedSync) -> Vec<Event> {
+        self.end_the_sync(finished_sync, "")
+    }
+
+    pub fn end_the_sync(&mut self, finished_sync: FinishedSync, output: &str) -> Vec<Event> {
+        let Effect::SynchronizeBranch { .. } = self.only_effect() else {
+            panic!("no sync is due: {:?}", self.effects());
+        };
+        self.handle_with_output(TaskCommand::RecordBranchSync(finished_sync), output)
     }
 
     pub fn count_the_tests(&mut self, tests: u64) -> Vec<Event> {

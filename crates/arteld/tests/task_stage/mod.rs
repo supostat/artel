@@ -104,6 +104,15 @@ impl TaskStage {
         );
     }
 
+    pub fn shell_command_committing_into_repository(&self, file: &str, contents: &str) -> String {
+        format!(
+            "cd '{}' && echo '{contents}' > {file} && git add {file} && \
+             git -c user.name=Human -c user.email=human@example.com \
+             commit --quiet --message 'Add {file}'",
+            self.repository().display()
+        )
+    }
+
     pub fn write_workflow(&self, name: &str, steps: &str) {
         self.stage.write_into_data_directory(
             &format!("workflows/{name}.toml"),

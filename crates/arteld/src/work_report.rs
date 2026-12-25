@@ -1,6 +1,6 @@
 use artel_agents::SessionEvent;
-use artel_proto::{CheckedBranch, TaskAddress};
-use artel_worktree::ScriptOutcome;
+use artel_proto::{CheckedBranch, SyncMethod, TaskAddress};
+use artel_worktree::{ScriptOutcome, SyncOutcome};
 use jiff::Timestamp;
 
 use crate::checked_step::CheckedStep;
@@ -47,6 +47,14 @@ pub enum WorkNews {
         after_event: u64,
         checked_branch: Result<CheckedBranch, String>,
     },
+    BranchSyncStarted {
+        method: SyncMethod,
+        main_commit: String,
+        after_event: u64,
+        pid: u32,
+        started_at: Option<Timestamp>,
+    },
+    BranchSyncFinished(Result<SyncOutcome, String>),
     StepChecked {
         after_event: u64,
         checked_step: Result<CheckedStep, String>,

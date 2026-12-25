@@ -1,3 +1,4 @@
+use artel_proto::SyncMethod;
 use jiff::Timestamp;
 
 use super::{SessionOpening, TurnPrompt};
@@ -35,6 +36,11 @@ pub enum Effect {
     },
     CheckBranch {
         step: String,
+    },
+    SynchronizeBranch {
+        step: String,
+        method: SyncMethod,
+        main_commit: String,
     },
     CheckStep {
         step: String,

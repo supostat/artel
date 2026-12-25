@@ -1,0 +1,34 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "test.txt", content = "test\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Test the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is tested." } }
+
+[[turn]]
+expect = ["is behind the main branch", "These files conflict:\n- feature.txt"]
+
+[[turn.action]]
+run = "git -c user.name=Agent -c user.email=agent@example.com rebase main || printf 'cursor of the feed\n' > feature.txt; git add feature.txt && GIT_EDITOR=true git -c user.name=Agent -c user.email=agent@example.com rebase --continue"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The conflict is resolved." } }

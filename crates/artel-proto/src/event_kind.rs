@@ -4,8 +4,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CheckKind, CheckedBranch, CopyScript, MessageDelivery, PermissionOption,
-    ProviderFailure, SignalSource, StepMode, TaskFinish, TaskOutcome, TaskStep,
+    AttentionReason, CheckKind, CheckedBranch, CopyScript, FinishedSync, MessageDelivery,
+    PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod, TaskFinish, TaskOutcome,
+    TaskStep,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,8 @@ pub enum EventKind {
         count: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finish: Option<TaskFinish>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sync: Option<SyncMethod>,
     },
     StepEntered,
     StepPassed,
@@ -54,6 +57,8 @@ pub enum EventKind {
         directory: String,
         branch: String,
         base: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_branch: Option<String>,
     },
     CopyScriptFinished {
         script: CopyScript,
@@ -175,6 +180,16 @@ pub enum EventKind {
         check: CheckKind,
     },
     BranchChecked(CheckedBranch),
+    BranchSyncStarted {
+        method: SyncMethod,
+        main_commit: String,
+        after_event: u64,
+        pid: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        started_at: Option<Timestamp>,
+    },
+    BranchSyncCancelled,
+    BranchSyncFinished(FinishedSync),
     StepChecked {
         commit: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

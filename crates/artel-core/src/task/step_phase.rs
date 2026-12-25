@@ -1,3 +1,4 @@
+use artel_proto::SyncMethod;
 use jiff::Timestamp;
 
 use super::attention_subject::AttentionSubject;
@@ -6,7 +7,7 @@ use super::standstill::Standstill;
 use super::step_check::StepCheck;
 use super::test_count::TestCount;
 use super::turn_course::TurnCourse;
-use super::{FailedCommand, UnreadyBranch};
+use super::{BranchObstacle, FailedCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StepPhase {
@@ -23,9 +24,15 @@ pub(super) enum StepPhase {
         course: TurnCourse,
     },
     QuickCheckRunning(QuickCheck),
-    BranchCheckRunning,
+    BranchCheckRunning {
+        follows_a_sync: bool,
+    },
+    BranchSyncRunning {
+        method: SyncMethod,
+        main_commit: String,
+    },
     AtBranchNotReady {
-        unready_branch: UnreadyBranch,
+        obstacle: BranchObstacle,
         step_check: Option<StepCheck>,
     },
     GateRunning {
@@ -85,7 +92,8 @@ impl StepPhase {
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }
             | Self::QuickCheckRunning(_)
-            | Self::BranchCheckRunning
+            | Self::BranchCheckRunning { .. }
+            | Self::BranchSyncRunning { .. }
             | Self::GateRunning { .. }
             | Self::CountingTests { .. }
             | Self::StepCheckRunning { .. }

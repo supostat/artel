@@ -299,8 +299,7 @@ impl Daemon {
         };
         match matter {
             AttentionMatter::AgentQuestion(decision_point)
-            | AttentionMatter::ReturnCeiling(decision_point)
-            | AttentionMatter::BranchNotReady(decision_point) => {
+            | AttentionMatter::ReturnCeiling(decision_point) => {
                 show_decision_point(&mut listed, decision_point);
             }
             AttentionMatter::StepApproval {
@@ -319,6 +318,10 @@ impl Daemon {
             AttentionMatter::AttemptCeiling {
                 decision_point,
                 output,
+            }
+            | AttentionMatter::BranchNotReady {
+                decision_point,
+                output_of_the_sync: output,
             } => {
                 show_decision_point(&mut listed, decision_point);
                 if let Some(output) = self.text_of_body(task, output)? {
