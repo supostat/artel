@@ -3,7 +3,7 @@ use artel_proto::{BranchLag, TaskStep};
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
 use crate::task::{
-    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, ReadyBranchPurpose, TestCountProblem,
+    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, ReadyBranchPurpose, TestCountFinding,
     UnreadyBranch,
 };
 
@@ -25,7 +25,7 @@ impl DecisionPoint {
     pub(crate) fn step_approval(
         step: &TaskStep,
         protected_files: &[String],
-        test_count_problem: Option<&TestCountProblem>,
+        test_count_finding: Option<&TestCountFinding>,
     ) -> Self {
         let rationale = if step.gate.is_empty() {
             "The step has no gate: it got here by the ready signal."
@@ -35,7 +35,7 @@ impl DecisionPoint {
         Self {
             question: format!(
                 "{}Approve step `{}`?",
-                findings_of_the_check(protected_files, test_count_problem),
+                findings_of_the_check(protected_files, test_count_finding),
                 step.id
             ),
             options: vec![
@@ -89,12 +89,12 @@ impl DecisionPoint {
     pub(crate) fn gate_protection(
         step: &TaskStep,
         protected_files: &[String],
-        test_count_problem: Option<&TestCountProblem>,
+        test_count_finding: Option<&TestCountFinding>,
     ) -> Self {
         Self {
             question: format!(
                 "{}Accept this and pass step `{}`?",
-                findings_of_the_check(protected_files, test_count_problem),
+                findings_of_the_check(protected_files, test_count_finding),
                 step.id
             ),
             options: vec![
@@ -284,7 +284,7 @@ fn findings_of_the_sync(failed_sync: &FailedSync) -> String {
 
 fn findings_of_the_check(
     protected_files: &[String],
-    test_count_problem: Option<&TestCountProblem>,
+    test_count_finding: Option<&TestCountFinding>,
 ) -> String {
     let mut findings = String::new();
     if !protected_files.is_empty() {
@@ -293,8 +293,8 @@ fn findings_of_the_check(
             protected_files.join(", ")
         ));
     }
-    if let Some(problem) = test_count_problem {
-        findings.push_str(&format!("{}. ", problem.description()));
+    if let Some(finding) = test_count_finding {
+        findings.push_str(&format!("{}. ", finding.description()));
     }
     findings
 }

@@ -4,6 +4,8 @@ use super::super::activity::Activity;
 use super::super::step_phase::StepPhase;
 use super::super::sync_after_check::SyncAfterCheck;
 use super::super::sync_decision::SyncDecision;
+use super::super::test_count::TestCount;
+use super::super::test_count_moment::TestCountMoment;
 use super::super::{BranchObstacle, FailedSync};
 use super::TaskState;
 
@@ -45,6 +47,7 @@ impl TaskState {
             Some(method) => StepPhase::BranchSyncRunning {
                 method,
                 main_commit: lag.main_commit.clone(),
+                tests_before: None,
             },
             None => StepPhase::AtBranchBehind { lag: lag.clone() },
         })
@@ -66,6 +69,65 @@ impl TaskState {
                 main_commit: main_commit.clone(),
                 method: Some(method),
             });
+        }
+    }
+
+    pub(super) fn phase_before_the_sync(&self, due_sync: StepPhase) -> StepPhase {
+        let follows_the_number_of_tests =
+            self.test_count_command.is_some() && self.known_test_count.is_known();
+        match due_sync {
+            StepPhase::BranchSyncRunning {
+                method,
+                main_commit,
+                ..
+            } if follows_the_number_of_tests => StepPhase::CountingTests {
+                moment: TestCountMoment::BeforeTheSync {
+                    method,
+                    main_commit,
+                },
+                test_count: None,
+            },
+            _ => due_sync,
+        }
+    }
+
+    pub(super) fn start_the_counted_sync(
+        &mut self,
+        method: SyncMethod,
+        main_commit: String,
+        test_count: &TestCount,
+    ) {
+        let phase = if self.holds_unsent_messages() {
+            self.standstill_until_the_messages_are_read()
+        } else {
+            StepPhase::BranchSyncRunning {
+                method,
+                main_commit,
+                tests_before: test_count.known(),
+            }
+        };
+        self.move_to(phase);
+    }
+
+    pub(super) fn end_the_counted_sync(
+        &mut self,
+        main_commit: &str,
+        tests_before: u64,
+        test_count: &TestCount,
+    ) {
+        self.known_test_count
+            .move_with_the_sync(main_commit, tests_before, test_count);
+        let phase = self.phase_after_a_clean_sync();
+        self.move_to(phase);
+    }
+
+    fn phase_after_a_clean_sync(&mut self) -> StepPhase {
+        if self.holds_unsent_messages() {
+            self.standstill_until_the_messages_are_read()
+        } else {
+            StepPhase::BranchCheckRunning {
+                sync: SyncAfterCheck::DoneAlready,
+            }
         }
     }
 
@@ -120,6 +182,7 @@ impl TaskState {
             Some(StepPhase::BranchSyncRunning {
                 method,
                 main_commit,
+                tests_before,
             }),
             Some(branch_of_the_task),
         ) = (self.phase().cloned(), self.branch.clone())
@@ -130,24 +193,39 @@ impl TaskState {
             FinishedSync::Stopped => StepPhase::BranchCheckRunning {
                 sync: SyncAfterCheck::AsDecided,
             },
-            _ if self.holds_unsent_messages() => self.standstill_until_the_messages_are_read(),
-            FinishedSync::Synchronized { .. } => StepPhase::BranchCheckRunning {
-                sync: SyncAfterCheck::DoneAlready,
+            FinishedSync::Synchronized { .. } => match tests_before {
+                Some(tests_before) => StepPhase::CountingTests {
+                    moment: TestCountMoment::AfterTheSync {
+                        main_commit,
+                        tests_before,
+                    },
+                    test_count: None,
+                },
+                None => {
+                    self.known_test_count.leave_the_sync_uncounted(&main_commit);
+                    self.phase_after_a_clean_sync()
+                }
             },
+            FinishedSync::Undone { .. } if self.holds_unsent_messages() => {
+                self.standstill_until_the_messages_are_read()
+            }
             FinishedSync::Undone {
                 conflicting_files,
                 timed_out,
-            } => self.phase_before_the_obstacle(
-                BranchObstacle::NotSynchronized(FailedSync {
-                    branch_of_the_task,
-                    method,
-                    main_commit,
-                    conflicting_files: conflicting_files.clone(),
-                    timed_out: *timed_out,
-                    output: output.cloned(),
-                }),
-                None,
-            ),
+            } => {
+                self.known_test_count.leave_the_sync_uncounted(&main_commit);
+                self.phase_before_the_obstacle(
+                    BranchObstacle::NotSynchronized(FailedSync {
+                        branch_of_the_task,
+                        method,
+                        main_commit,
+                        conflicting_files: conflicting_files.clone(),
+                        timed_out: *timed_out,
+                        output: output.cloned(),
+                    }),
+                    None,
+                )
+            }
         };
         self.move_to(phase);
     }

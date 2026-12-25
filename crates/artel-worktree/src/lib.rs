@@ -1,3 +1,4 @@
+mod accepted_state;
 mod branch_commit;
 mod branch_lag;
 mod branch_scheme;
@@ -21,6 +22,7 @@ mod uncommitted_changes;
 mod undone_sync;
 mod unfinished_operation;
 
+pub use accepted_state::AcceptedState;
 pub use branch_commit::BranchCommit;
 pub use branch_lag::BranchLag;
 pub use branch_state::BranchState;

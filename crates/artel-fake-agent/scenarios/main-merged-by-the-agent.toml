@@ -1,0 +1,17 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = "git -c user.name=Agent -c user.email=agent@example.com merge --quiet --no-edit main"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }

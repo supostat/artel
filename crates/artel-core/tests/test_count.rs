@@ -3,7 +3,7 @@ mod task_in_journal;
 use artel_core::attention::{AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption};
 use artel_core::task::{
     Effect, FailedCommand, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal,
-    TestCountProblem,
+    TestCountFinding, TestCountProblem,
 };
 use artel_proto::{
     AttentionReason, CheckKind, Event, EventKind, MessageDelivery, Occurrence, TaskOutcome,
@@ -131,6 +131,15 @@ fn finish_the_red_base_gate(task: &mut TaskInJournal) {
         duration_milliseconds: 1_500,
     });
     task.handle(TaskCommand::RecordBaseGateFinished { passed: false });
+}
+
+fn rejection_of_fewer_tests(before: u64, after: u64) -> HarnessNote {
+    HarnessNote::TestCountRejected {
+        finding: TestCountFinding {
+            problem: TestCountProblem::Fewer { before, after },
+            follows_an_uncounted_sync: false,
+        },
+    }
 }
 
 #[test]
@@ -330,13 +339,11 @@ fn rejected_number_is_named_again_after_an_interrupted_turn() {
     task.handle(plain_interruption_of(turn));
     task.open_session_for("implement", "claude");
 
-    let rejected_number = HarnessNote::TestCountRejected {
-        problem: TestCountProblem::Fewer {
-            before: 12,
-            after: 9,
-        },
-    };
-    assert!(task.due_prompt().notes.contains(&rejected_number));
+    assert!(
+        task.due_prompt()
+            .notes
+            .contains(&rejection_of_fewer_tests(12, 9))
+    );
 }
 
 #[test]
@@ -512,12 +519,7 @@ fn changed_files_and_fewer_tests_share_one_stop_and_one_turn() {
             HarnessNote::ProtectedFilesRejected {
                 files: vec!["tests/login.rs".to_owned()],
             },
-            HarnessNote::TestCountRejected {
-                problem: TestCountProblem::Fewer {
-                    before: 12,
-                    after: 9,
-                },
-            },
+            rejection_of_fewer_tests(12, 9),
         ]
     );
 }
@@ -531,15 +533,7 @@ fn fewer_tests_stop_a_step_whose_protected_files_are_untouched() {
     let attention = task.only_attention_item().number;
     task.answer(attention, DecisionOption::REJECT);
 
-    assert_eq!(
-        task.due_prompt().notes,
-        [HarnessNote::TestCountRejected {
-            problem: TestCountProblem::Fewer {
-                before: 12,
-                after: 9,
-            },
-        }]
-    );
+    assert_eq!(task.due_prompt().notes, [rejection_of_fewer_tests(12, 9)]);
 }
 
 #[test]

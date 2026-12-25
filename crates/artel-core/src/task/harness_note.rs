@@ -3,7 +3,7 @@ use artel_proto::BodyReference;
 use super::words_of_the_human::words_of_the_human;
 use super::{
     BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, QuestionAnswer, ReadyBranchPurpose,
-    Remark, Rework, TestCountProblem, UnreadyBranch, last_lines,
+    Remark, Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub enum HarnessNote {
         files: Vec<String>,
     },
     TestCountRejected {
-        problem: TestCountProblem,
+        finding: TestCountFinding,
     },
     Rework {
         step: String,
@@ -81,8 +81,8 @@ impl HarnessNote {
                 obstacle: BranchObstacle::NotSynchronized(failed_sync),
             } => branch_not_synchronized_text(failed_sync, read_body, output_tail_lines)?,
             Self::ProtectedFilesRejected { files } => protected_files_text(files),
-            Self::TestCountRejected { problem } => {
-                test_count_text(problem, read_body, output_tail_lines)?
+            Self::TestCountRejected { finding } => {
+                test_count_text(finding, read_body, output_tail_lines)?
             }
             Self::Rework { step, rework } => rework_text(step, rework),
             Self::Interruption {
@@ -240,15 +240,18 @@ fn protected_files_text(files: &[String]) -> String {
 }
 
 fn test_count_text<ReadError>(
-    problem: &TestCountProblem,
+    finding: &TestCountFinding,
     read_body: impl Fn(&BodyReference) -> Result<Vec<u8>, ReadError>,
     output_tail_lines: u32,
 ) -> Result<String, ReadError> {
     let mut text = format!(
         "The human did not accept the number of tests. {}.",
-        problem.description()
+        finding.description()
     );
-    let what_to_do = match problem {
+    let what_to_do = match &finding.problem {
+        TestCountProblem::Fewer { .. } if finding.follows_an_uncounted_sync => {
+            "Bring the removed tests back, except those that the main branch removed itself,"
+        }
         TestCountProblem::Fewer { .. } => "Bring the removed tests back",
         TestCountProblem::Unknown(failed_count) => {
             if let Some(output) = &failed_count.output {

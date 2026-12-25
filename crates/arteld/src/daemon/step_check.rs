@@ -1,12 +1,13 @@
 use std::thread;
 
 use artel_core::task::TaskCommand;
-use artel_proto::{EventKind, TaskAddress};
-use artel_worktree::{Checkpoint, CopyError, TaskCopy};
+use artel_proto::{EventKind, ShownCopy, TaskAddress};
+use artel_worktree::{AcceptedState, Checkpoint, CopyError, TaskCopy};
 
 use super::Daemon;
 use super::command_lists::occurrence_that_came_late;
 use super::task_execution::copy_of_task;
+use crate::branch_point::BranchPoint;
 use crate::checked_step::CheckedStep;
 use crate::daemon_error::DaemonError;
 use crate::task_run::Work;
@@ -23,13 +24,20 @@ impl Daemon {
         let copies = self.copies_of(&task.project)?;
         let after_event = self.journal(&task.project)?.last_sequence_number();
         let reports = self.reports.clone();
-        self.run_mut(task)?.work = Some(Work::CheckingStep { after_event });
+        let run = self.run_mut(task)?;
+        let copy_in_the_journal = run
+            .history
+            .copy()
+            .cloned()
+            .ok_or_else(|| DaemonError::NoWorkingCopy { task: task.clone() })?;
+        run.work = Some(Work::CheckingStep { after_event });
         let task = task.clone();
         thread::spawn(move || {
             let checked_step = copy_of_task(&copies, task.task)
                 .and_then(|copy| {
                     let (commit, protected_files) = compare(
                         &copy,
+                        &copy_in_the_journal,
                         Checkpoint::OfStepCheck { after_event },
                         comparison_point.as_deref(),
                         &protected_paths,
@@ -110,6 +118,7 @@ impl Daemon {
 
 fn compare(
     copy: &TaskCopy,
+    copy_in_the_journal: &ShownCopy,
     checkpoint: Checkpoint,
     comparison_point: Option<&str>,
     protected_paths: &[String],
@@ -117,7 +126,9 @@ fn compare(
     let commit = copy.save_checkpoint(checkpoint)?;
     let protected_files = match comparison_point {
         Some(comparison_point) => {
-            copy.files_changed_between(comparison_point, &commit, protected_paths)?
+            let BranchPoint { base, .. } = BranchPoint::of(copy, copy_in_the_journal)?;
+            AcceptedState::moved_to_the_base(copy, comparison_point, &base)?
+                .files_changed_in(&commit, protected_paths)?
         }
         None => Vec::new(),
     };

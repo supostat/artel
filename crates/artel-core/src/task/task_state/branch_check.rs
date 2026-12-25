@@ -88,6 +88,8 @@ impl TaskState {
             BranchObstacle::NotSynchronized(failed_sync) => Some(failed_sync.main_commit),
         };
         if let Some(main_commit) = main_commit_left_out {
+            self.known_test_count
+                .forget_the_sync_that_was_refused(&main_commit);
             self.sync_decision = Some(SyncDecision::refusal_of(main_commit));
         }
         self.forget_the_returns_of_the_branch();
@@ -161,7 +163,7 @@ impl TaskState {
         }
         if let Some(due_sync) = due_sync {
             self.remember_the_chosen_sync(&due_sync, sync);
-            return due_sync;
+            return self.phase_before_the_sync(due_sync);
         }
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.branch_returns.forget_those_before_the_gate();

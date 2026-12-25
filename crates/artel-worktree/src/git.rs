@@ -57,6 +57,19 @@ impl<'directory> Git<'directory> {
         }
     }
 
+    pub(crate) fn output_even_with_conflicts<Argument: AsRef<OsStr>>(
+        &self,
+        arguments: &[Argument],
+    ) -> Result<String, CopyError> {
+        let output = self.run(arguments)?;
+        let merged = printed_text(&output);
+        let has_merged = matches!(output.status.code(), Some(0 | 1)) && !merged.is_empty();
+        if !has_merged {
+            return Err(self.failure_of(arguments, &output));
+        }
+        Ok(merged)
+    }
+
     pub(crate) fn command<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Command {
         let mut command = Command::new("git");
         command

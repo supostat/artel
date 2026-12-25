@@ -659,7 +659,9 @@ fn approval_moves_the_known_number_of_tests_at_once() {
 
     task.answer(approval, "approve");
     task.finish_the_branch_check(branch_behind(MAIN_COMMIT));
+    task.count_the_tests(10);
     task.finish_the_sync(synchronized());
+    task.count_the_tests(10);
     task.finish_the_branch_check(ready_branch());
     task.finish_the_gate(true);
     task.count_the_tests(10);

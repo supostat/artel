@@ -7,6 +7,7 @@ use super::standstill::Standstill;
 use super::step_check::StepCheck;
 use super::sync_after_check::SyncAfterCheck;
 use super::test_count::TestCount;
+use super::test_count_moment::TestCountMoment;
 use super::turn_course::TurnCourse;
 use super::{BranchObstacle, FailedCommand};
 
@@ -34,6 +35,7 @@ pub(super) enum StepPhase {
     BranchSyncRunning {
         method: SyncMethod,
         main_commit: String,
+        tests_before: Option<u64>,
     },
     AtBranchNotReady {
         obstacle: BranchObstacle,
@@ -43,6 +45,7 @@ pub(super) enum StepPhase {
         failed_command: Option<FailedCommand>,
     },
     CountingTests {
+        moment: TestCountMoment,
         test_count: Option<TestCount>,
     },
     StepCheckRunning {

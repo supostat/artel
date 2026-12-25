@@ -17,11 +17,4 @@ impl TestCountProblem {
             }
         }
     }
-
-    pub(super) fn failed_count(self) -> Option<FailedCommand> {
-        match self {
-            Self::Fewer { .. } => None,
-            Self::Unknown(failed_count) => Some(failed_count),
-        }
-    }
 }
