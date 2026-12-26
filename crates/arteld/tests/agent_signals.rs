@@ -83,7 +83,7 @@ async fn question_of_the_agent_waits_for_the_human_and_the_answer_comes_with_the
     let mut client = client_with_the_project(&stage).await;
 
     let task = created_task(&mut client, "feature").await;
-    let events_while_waiting = stage.events_with_attention(1, "agent_question");
+    let events_while_waiting = stage.events_with(1, "turn_ended");
     let question = only_attention_item(&mut client).await;
     soon(client.answer_attention(&task, question.number, ChosenAnswer::Option("2".to_owned())))
         .await
