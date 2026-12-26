@@ -1,0 +1,52 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "draft\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Draft the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is drafted." } }
+
+[[turn]]
+expect = [
+  "The task continues task 1 on branch `task/1-add-the-cursor`",
+  "1. feature.txt:1: Name the cursor\n2. Mention the cursor\n",
+  "- task 1, `implement`: The cursor is drafted.",
+  "Implement the feature.",
+]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the cursor'"
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "half of the notes\n" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = [
+  "The task continues task 2 on branch `task/1-add-the-cursor`",
+  "1. feature.txt:1: Name the cursor\n2. Mention the cursor\n3. Finish the notes\n",
+  "- task 1, `implement`: The cursor is drafted.",
+  "+half of the notes",
+  "Work the remarks off.",
+]
+
+[[turn.action]]
+run = "grep --quiet half notes.txt && echo 'notes of the cursor' > notes.txt"
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Finish the notes'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The remarks are worked off." } }

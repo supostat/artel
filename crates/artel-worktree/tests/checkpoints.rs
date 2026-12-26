@@ -435,3 +435,44 @@ fn restore_is_refused_while_the_branch_of_the_task_is_open_in_the_main_copy() {
     assert_eq!(commit_under(&work.copy, BRANCH), work.commit_of_the_agent);
     assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
 }
+
+#[test]
+fn copy_that_lost_its_repository_is_refused_and_the_repository_around_it_is_left_alone() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+    let around_the_copies = repository.root();
+    git(
+        &around_the_copies,
+        &["init", "--quiet", "--initial-branch=main"],
+    );
+    write(&around_the_copies.join(".gitignore"), "/copies/\n/main/\n");
+    write(&around_the_copies.join("journal.txt"), "first event\n");
+    commit_everything(&around_the_copies, "Keep the journal");
+    write(
+        &around_the_copies.join("journal.txt"),
+        "first event\nsecond event\n",
+    );
+    fs::remove_file(copy.directory().join(".git")).unwrap();
+
+    let checkpoint = copy.save_checkpoint(BEFORE_FIRST_TURN);
+    let restoration = copy.restore(BEFORE_FIRST_TURN, 9, BRANCH);
+    let changes = copy.uncommitted_files();
+
+    let references = git(&around_the_copies, &["for-each-ref", "--format=%(refname)"]);
+    assert_eq!(references, "refs/heads/main");
+    assert_eq!(
+        read(&around_the_copies.join("journal.txt")),
+        "first event\nsecond event\n"
+    );
+    for failure in [
+        checkpoint.unwrap_err(),
+        restoration.unwrap_err(),
+        changes.unwrap_err(),
+    ] {
+        assert!(
+            matches!(&failure, CopyError::GitFailed { output, .. }
+                if output.contains("not a git repository")),
+            "{failure}"
+        );
+    }
+}

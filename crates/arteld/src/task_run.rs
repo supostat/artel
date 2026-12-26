@@ -1,8 +1,8 @@
 use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
-use artel_core::task::{Effect, SessionOpening, TaskState};
-use artel_proto::{Event, ShownBranch};
+use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
+use artel_proto::{Event, ShownBranch, TaskOutcome};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
@@ -75,6 +75,14 @@ impl TaskRun {
                 .and_then(|last_check| last_check.lag.as_ref())
                 .is_some_and(|lag| self.state.refuses_the_sync_with(&lag.main_commit)),
         })
+    }
+
+    pub fn remarks_not_worked_off(&self) -> Vec<Remark> {
+        let taken_from_the_earlier_task = match self.state.outcome() {
+            Some(TaskOutcome::Abandoned) => self.history.remarks_to_work_on(),
+            Some(TaskOutcome::Done) | None => &[],
+        };
+        [taken_from_the_earlier_task, self.state.remarks()].concat()
     }
 
     pub fn drop_what_is_no_longer_awaited(&mut self, awaited_effect: Option<&Effect>) {

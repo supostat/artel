@@ -202,10 +202,8 @@ impl Daemon {
         let continued_task = run.history.continues();
         let next_task = self.task_that_continues(task);
         let remarks = if next_task.is_none() {
-            run.state
-                .remarks()
-                .iter()
-                .cloned()
+            run.remarks_not_worked_off()
+                .into_iter()
                 .map(WrittenRemark::from)
                 .collect()
         } else {

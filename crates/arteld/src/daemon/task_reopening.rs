@@ -50,7 +50,7 @@ impl Daemon {
             existing_branch: Some(branch),
             continuation: Some(Continuation {
                 continues,
-                remarks: run.state.remarks().to_vec(),
+                remarks: run.remarks_not_worked_off(),
             }),
         };
         self.begin_task(task.project, new_task, &template, &project_settings)
@@ -69,7 +69,7 @@ impl Daemon {
         let Some(branch) = run.history.branch() else {
             return Err(DaemonError::TaskWithoutBranch { task });
         };
-        if run.state.remarks().is_empty() {
+        if run.remarks_not_worked_off().is_empty() {
             return Err(DaemonError::NoRemarksToWorkOn { task });
         }
         Ok(branch.to_owned())

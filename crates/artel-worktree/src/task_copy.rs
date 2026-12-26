@@ -296,7 +296,7 @@ impl TaskCopy {
     }
 
     pub(crate) fn git(&self) -> Git<'_> {
-        Git::in_directory(&self.directory)
+        Git::only_in_directory(&self.directory)
     }
 
     fn commit_under(&self, reference: &str) -> Result<String, CopyError> {

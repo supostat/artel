@@ -3,11 +3,12 @@ mod task_client;
 mod task_stage;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use artel_proto::{
-    CheckedBranch, ChosenAnswer, ContinuedTask, Event, EventKind, ListedTask, OperatorClient,
-    ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork, WrittenRemark,
+    CheckedBranch, ChosenAnswer, ContinuedTask, Event, EventKind, ListedAttention, ListedTask,
+    OperatorClient, ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork,
+    WrittenRemark,
 };
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{git, write};
@@ -145,6 +146,16 @@ fn events_of(events: &[Event], task: u64) -> Vec<Event> {
         .filter(|event| event.occurrence.task == Some(task))
         .cloned()
         .collect()
+}
+
+fn remarks_given_to(events: &[Event], task: u64) -> Vec<WrittenRemark> {
+    events_of(events, task)
+        .into_iter()
+        .find_map(|event| match event.occurrence.kind {
+            EventKind::TaskCreated { remarks, .. } => Some(remarks),
+            _ => None,
+        })
+        .expect("the task was created")
 }
 
 fn outcomes(events: &[Event]) -> Vec<(Option<u64>, TaskOutcome)> {
@@ -426,6 +437,54 @@ async fn three_tasks_in_a_row_work_on_one_branch_and_every_session_learns_what_c
 }
 
 #[tokio::test]
+async fn remarks_an_abandoned_task_did_not_work_off_go_on_together_with_the_new_ones() {
+    let stage = stage_with_one_agent();
+    let mut client = client_with_the_project(&stage).await;
+    let first = done_task_with_a_remark(&stage, &mut client).await;
+    let_the_script_wait_for_a_file(&stage, "setup");
+
+    let second = address_of(&soon(client.reopen_task(&first, None, false)).await.unwrap());
+    let shown_while_open = soon(client.show_task(&second)).await.unwrap();
+    soon(client.abandon_task(&second)).await.unwrap();
+    stage.events_with(4, "copy_script_finished");
+    let shown_when_abandoned = soon(client.show_task(&second)).await.unwrap();
+    let third = address_of(
+        &soon(client.reopen_task(&second, None, false))
+            .await
+            .unwrap(),
+    );
+    soon(client.abandon_task(&third)).await.unwrap();
+    stage.events_with(6, "copy_script_finished");
+    add_remark(&mut client, &third, "Mention the cursor").await;
+    let shown_with_a_new_remark = soon(client.show_task(&third)).await.unwrap();
+    write(&file_that_ends_the_script(&stage), "");
+    soon(client.reopen_task(&third, None, false)).await.unwrap();
+    let events = stage.events_with(8, "copy_script_finished");
+
+    let earlier_remark = written_remark("Name the cursor", None, None);
+    let new_remark = written_remark("Mention the cursor", None, None);
+    assert_eq!(shown_while_open.remarks, []);
+    assert_eq!(
+        shown_when_abandoned.remarks,
+        std::slice::from_ref(&earlier_remark)
+    );
+    assert_eq!(
+        shown_with_a_new_remark.remarks,
+        [earlier_remark.clone(), new_remark.clone()]
+    );
+    assert_eq!(
+        remarks_given_to(&events, 3),
+        std::slice::from_ref(&earlier_remark)
+    );
+    assert_eq!(remarks_given_to(&events, 4), [earlier_remark, new_remark]);
+    assert!(
+        stage
+            .prompt_of_turn(SCRIPTED_AGENT, 2)
+            .contains("\n\nRemarks:\n1. Name the cursor\n2. Mention the cursor\n\n")
+    );
+}
+
+#[tokio::test]
 async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_changed() {
     let stage = stage_with_one_agent();
     let repository = stage.repository();
@@ -687,4 +746,112 @@ async fn copy_that_cannot_be_removed_stays_whole_and_the_human_tries_again() {
         outcomes(&events),
         [(Some(1), TaskOutcome::Done), (Some(2), TaskOutcome::Done)]
     );
+}
+
+struct ReopeningStoppedByAHalfRemovedCopy {
+    task: TaskAddress,
+    next_task: TaskAddress,
+    old_copy: PathBuf,
+    attention: ListedAttention,
+}
+
+async fn reopening_stopped_by_a_copy_without(
+    lost_file: &str,
+    stage: &TaskStage,
+    client: &mut OperatorClient,
+) -> ReopeningStoppedByAHalfRemovedCopy {
+    let repository = stage.repository();
+    let task = done_task_with_a_remark(stage, client).await;
+    let old_copy = stage.copy_directory();
+    let path_of_the_copy = old_copy.to_str().unwrap();
+    git(&repository, &["worktree", "lock", path_of_the_copy]);
+    let next_task = address_of(&soon(client.reopen_task(&task, None, false)).await.unwrap());
+    stage.events_with_attention(1, "copy_setup_failed");
+    let locked = only_attention_item(client).await;
+    git(&repository, &["worktree", "unlock", path_of_the_copy]);
+    fs::remove_file(old_copy.join(lost_file)).unwrap();
+    try_again(client, &next_task, &locked).await;
+    stage.events_with_attention(2, "copy_setup_failed");
+    let attention = only_attention_item(client).await;
+    ReopeningStoppedByAHalfRemovedCopy {
+        task,
+        next_task,
+        old_copy,
+        attention,
+    }
+}
+
+async fn try_again(client: &mut OperatorClient, task: &TaskAddress, attention: &ListedAttention) {
+    soon(client.answer_attention(
+        task,
+        attention.number,
+        ChosenAnswer::Option("retry".to_owned()),
+    ))
+    .await
+    .unwrap();
+}
+
+fn assert_the_new_task_is_done_and_the_old_copy_removed_once(stage: &TaskStage, old_copy: &Path) {
+    let events = stage.events_with(2, "task_closed");
+    assert_eq!(
+        removed_copies(&events),
+        [(Some(1), old_copy.display().to_string())]
+    );
+    assert_eq!(
+        outcomes(&events),
+        [(Some(1), TaskOutcome::Done), (Some(2), TaskOutcome::Done)]
+    );
+    assert_eq!(
+        git(
+            &stage.repository(),
+            &["show", &format!("{BRANCH}:feature.txt")]
+        ),
+        "cursor"
+    );
+}
+
+#[tokio::test]
+async fn copy_left_half_removed_is_dropped_by_the_human_and_the_new_task_goes_on() {
+    let stage = stage_with_one_agent();
+    let mut client = client_with_the_project(&stage).await;
+    let stopped = reopening_stopped_by_a_copy_without("feature.txt", &stage, &mut client).await;
+
+    soon(client.remove_copy(&stopped.task, true)).await.unwrap();
+    try_again(&mut client, &stopped.next_task, &stopped.attention).await;
+
+    assert!(
+        stopped
+            .attention
+            .output
+            .as_ref()
+            .is_some_and(|output| output.contains("the working copy of task 1 has changed")),
+        "{:?}",
+        stopped.attention
+    );
+    assert_the_new_task_is_done_and_the_old_copy_removed_once(&stage, &stopped.old_copy);
+}
+
+#[tokio::test]
+async fn copy_that_git_no_longer_knows_is_deleted_by_the_human_and_the_new_task_goes_on() {
+    let stage = stage_with_one_agent();
+    let mut client = client_with_the_project(&stage).await;
+    let stopped = reopening_stopped_by_a_copy_without(".git", &stage, &mut client).await;
+
+    let refusal_to_remove = refusal_of(soon(client.remove_copy(&stopped.task, true)).await);
+    let refusal_to_list = refusal_of(soon(client.list_copies(PROJECT)).await);
+    fs::remove_dir_all(&stopped.old_copy).unwrap();
+    try_again(&mut client, &stopped.next_task, &stopped.attention).await;
+
+    let place_and_reason = format!(
+        "failed in {}: fatal: not a git repository",
+        stopped.old_copy.display()
+    );
+    for refusal in [
+        stopped.attention.output.as_ref().unwrap(),
+        &refusal_to_remove,
+        &refusal_to_list,
+    ] {
+        assert!(refusal.contains(&place_and_reason), "{refusal}");
+    }
+    assert_the_new_task_is_done_and_the_old_copy_removed_once(&stage, &stopped.old_copy);
 }

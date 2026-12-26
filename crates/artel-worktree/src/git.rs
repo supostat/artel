@@ -4,6 +4,8 @@ use std::process::{Command, Output};
 
 use super::CopyError;
 
+const DIRECTORIES_GIT_DOES_NOT_CLIMB_TO: &str = "GIT_CEILING_DIRECTORIES";
+
 pub(crate) struct Git<'directory> {
     directory: &'directory Path,
     variables: Vec<(&'static str, OsString)>,
@@ -14,6 +16,14 @@ impl<'directory> Git<'directory> {
         Self {
             directory,
             variables: Vec::new(),
+        }
+    }
+
+    pub(crate) fn only_in_directory(directory: &'directory Path) -> Self {
+        let git = Self::in_directory(directory);
+        match directory.parent() {
+            Some(parent) => git.with_variable(DIRECTORIES_GIT_DOES_NOT_CLIMB_TO, parent),
+            None => git,
         }
     }
 
