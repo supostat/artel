@@ -6,7 +6,7 @@ mod task_stage;
 
 use std::fs;
 
-use daemon_stage::git;
+use daemon_stage::{git, write};
 use task_console::{
     artel, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention, printed_by,
 };
@@ -733,6 +733,31 @@ fn closed_task_with_remarks_is_reopened_and_both_tasks_show_the_link() {
             "artel: arteld refused: task web/1 is continued by task web/2: go on with that one\n"
         )
     );
+}
+
+#[test]
+fn shown_task_tells_where_the_uncommitted_changes_of_the_earlier_one_went() {
+    for (keys, what_became_of_them) in [
+        (&[][..], "carried over from"),
+        (&["--discard-changes"][..], "left in"),
+    ] {
+        let stage = TaskStage::with_one_agent(arteld(), "remarks-worked-off");
+        create_a_task_on(&stage, STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+        stage.events_with(2, "copy_script_finished");
+        write(&stage.copy_directory().join("draft.txt"), "draft\n");
+        printed_by(&stage, &["review", "remark", "web/1", "Name the cursor"]);
+
+        printed_by(&stage, &[&["task", "reopen", "web/1"], keys].concat());
+        let shown = printed_by(&stage, &["task", "show", "web/2"]);
+
+        assert!(
+            shown.contains(&format!(
+                "\ncontinues\tweb/1\n\
+                 uncommitted changes\t{what_became_of_them} refs/checkpoints/1/before-reopening-"
+            )),
+            "{shown}"
+        );
+    }
 }
 
 #[test]

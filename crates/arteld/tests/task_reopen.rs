@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use artel_proto::{
     CheckedBranch, ChosenAnswer, ContinuedTask, Event, EventKind, ListedTask, OperatorClient,
-    ReviewRemark, TaskAddress, TaskOutcome, WrittenRemark,
+    ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork, WrittenRemark,
 };
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{git, write};
@@ -222,7 +222,7 @@ async fn three_tasks_in_a_row_work_on_one_branch_and_every_session_learns_what_c
     let shown_with_remarks = soon(client.show_task(&first)).await.unwrap();
     let tip_of_the_first = git(&repository, &["rev-parse", BRANCH]);
 
-    let second = soon(client.reopen_task(&first, None)).await.unwrap();
+    let second = soon(client.reopen_task(&first, None, false)).await.unwrap();
     let events_of_two_tasks = stage.events_with(4, "copy_script_finished");
     let first_after_the_reopening = soon(client.show_task(&first)).await.unwrap();
     let second_copy = stage
@@ -232,7 +232,7 @@ async fn three_tasks_in_a_row_work_on_one_branch_and_every_session_learns_what_c
 
     let second_address = address_of(&second);
     add_remark(&mut client, &second_address, "Mention the cursor").await;
-    let third = soon(client.reopen_task(&second_address, Some("fix")))
+    let third = soon(client.reopen_task(&second_address, Some("fix"), false))
         .await
         .unwrap();
     let events = stage.events_with(6, "copy_script_finished");
@@ -270,7 +270,21 @@ async fn three_tasks_in_a_row_work_on_one_branch_and_every_session_learns_what_c
         (title.as_str(), workflow.as_str(), branch.as_deref()),
         (TASK_TITLE, "feature", Some(BRANCH))
     );
-    assert_eq!(continues, &Some(ContinuedTask { task: 1 }));
+    assert_eq!(
+        continues,
+        &Some(ContinuedTask {
+            task: 1,
+            copy_of_task: None,
+            saved_work: Some(SavedWork {
+                checkpoint: format!(
+                    "refs/checkpoints/1/before-reopening-{}",
+                    events_of_the_second[0].sequence_number
+                ),
+                uncommitted: UncommittedWork::Absent,
+            }),
+            accepted_work: None,
+        })
+    );
     assert_eq!(*remarks, shown_with_remarks.remarks);
 
     assert_eq!(
@@ -418,16 +432,10 @@ async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_c
     let own_directory = stage.root().join("own-copy");
     let mut client = client_with_the_project(&stage).await;
     let task = done_task(&stage, &mut client).await;
-    let copy = stage.copy_directory();
-    let draft = copy.join("draft.txt");
 
     let without_remarks = refusal_to_reopen(&stage, &task, None);
     add_remark(&mut client, &task, "Name the cursor").await;
     let with_an_unknown_template = refusal_to_reopen(&stage, &task, Some("ghost"));
-    write(&draft, "not committed\n");
-    let with_uncommitted_changes = refusal_to_reopen(&stage, &task, None);
-    let draft_after_the_refusal = fs::read_to_string(&draft).unwrap();
-    fs::remove_file(&draft).unwrap();
     soon(client.remove_copy(&task, false)).await.unwrap();
     git(&repository, &["branch", "--move", BRANCH, "renamed"]);
     let with_a_renamed_branch = refusal_to_reopen(&stage, &task, None);
@@ -462,12 +470,6 @@ async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_c
         "{with_an_unknown_template}"
     );
     assert_eq!(
-        with_uncommitted_changes,
-        "the working copy of task web/1 holds uncommitted changes: \
-         commit them or remove the copy, then reopen the task"
-    );
-    assert_eq!(draft_after_the_refusal, "not committed\n");
-    assert_eq!(
         with_a_renamed_branch,
         format!("there is no local branch {BRANCH} in the repository")
     );
@@ -493,7 +495,7 @@ async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_c
 }
 
 #[tokio::test]
-async fn task_that_is_not_done_yet_or_was_abandoned_is_refused() {
+async fn task_that_is_not_closed_or_never_had_a_branch_is_refused() {
     let stage = stage_with_one_agent();
     let mut client = client_with_the_project(&stage).await;
 
@@ -516,19 +518,11 @@ async fn task_that_is_not_done_yet_or_was_abandoned_is_refused() {
     let copy_during_the_teardown = directory_of_the_copy_of(&stage, 2).exists();
     write(&file_that_ends_the_script(&stage), "");
     stage.events_with(4, "copy_script_finished");
-
-    stage.write_project_config("[worktree]\nsetup = [\"exit 1\"]\n");
-    let abandoned = created_task(&mut client, "feature").await;
-    stage.events_with_attention(2, "copy_setup_failed");
-    soon(client.abandon_task(&abandoned)).await.unwrap();
-    stage.events_with(6, "copy_script_finished");
-    add_remark(&mut client, &abandoned, "Finish it").await;
-    let of_an_abandoned_task = refusal_to_reopen(&stage, &abandoned, None);
     let of_a_missing_task = refusal_to_reopen(
         &stage,
         &TaskAddress {
             task: 9,
-            ..abandoned.clone()
+            ..done.clone()
         },
         None,
     );
@@ -546,14 +540,10 @@ async fn task_that_is_not_done_yet_or_was_abandoned_is_refused() {
         "task web/2 runs a turn, a gate or a script of its copy now: stop it or wait"
     );
     assert!(copy_during_the_teardown);
-    assert_eq!(
-        of_an_abandoned_task,
-        "task web/3 was abandoned: only a task that is done can be reopened"
-    );
     assert_eq!(of_a_missing_task, "there is no task web/9");
     assert_eq!(
         events_named(&stage.events_of_the_task(), "task_created").len(),
-        3
+        2
     );
 }
 
@@ -570,7 +560,7 @@ async fn copy_that_is_gone_before_the_reopening_is_no_obstacle() {
             fs::remove_dir_all(&copy).unwrap();
         }
 
-        soon(client.reopen_task(&task, None)).await.unwrap();
+        soon(client.reopen_task(&task, None, false)).await.unwrap();
         let events = stage.events_with(2, "task_closed");
 
         assert_eq!(
@@ -593,7 +583,7 @@ async fn replacement_of_the_copy_cut_by_a_restart_is_finished_and_recorded_once(
     let old_copy = stage.copy_directory();
     let new_copy = directory_of_the_copy_of(&stage, 2);
     let_the_script_wait_for_a_file(&stage, "setup");
-    soon(client.reopen_task(&task, None)).await.unwrap();
+    soon(client.reopen_task(&task, None, false)).await.unwrap();
     wait_until("the creation of the new copy", || {
         new_copy.join("feature.txt").exists()
     });
@@ -647,7 +637,7 @@ async fn copy_that_cannot_be_removed_stays_whole_and_the_human_tries_again() {
         &["worktree", "lock", old_copy.to_str().unwrap()],
     );
 
-    let next_task = address_of(&soon(client.reopen_task(&task, None)).await.unwrap());
+    let next_task = address_of(&soon(client.reopen_task(&task, None, false)).await.unwrap());
     stage.events_with_attention(1, "copy_setup_failed");
     let locked = only_attention_item(&mut client).await;
     git(
@@ -676,12 +666,16 @@ async fn copy_that_cannot_be_removed_stays_whole_and_the_human_tries_again() {
             )),
         "{locked:?}"
     );
-    assert_eq!(
-        with_a_draft.output.as_deref(),
-        Some(
-            "the working copy of the earlier task could not be removed: \
-             working copy of task 1 has uncommitted changes"
-        )
+    assert!(
+        with_a_draft
+            .output
+            .as_ref()
+            .is_some_and(|output| output.starts_with(
+                "the working copy of the earlier task could not be removed: \
+                 the working copy of task 1 has changed since it was saved in \
+                 refs/checkpoints/1/before-reopening-"
+            )),
+        "{with_a_draft:?}"
     );
     assert_eq!(draft_after_the_failure, "written after the reopening\n");
     assert_eq!(removed_copies(&events_with_a_draft), []);

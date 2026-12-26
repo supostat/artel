@@ -189,6 +189,19 @@ impl ProjectCopies {
         }
     }
 
+    pub fn remove_if_saved_in(&self, reference: &str, task: u64) -> Result<(), CopyError> {
+        let Some(copy) = self.of_task(task)? else {
+            return Ok(());
+        };
+        if copy.is_on_the_disk()? && !copy.is_the_same_as_in(reference)? {
+            return Err(CopyError::CopyChangedSinceTheCheckpoint {
+                task,
+                reference: reference.to_owned(),
+            });
+        }
+        self.remove(task, UncommittedChanges::Discard)
+    }
+
     fn start_point(&self) -> &str {
         self.settings.base().unwrap_or(BRANCH_OF_THE_MAIN_COPY)
     }

@@ -1,8 +1,9 @@
 use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
     GateState, ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint,
-    ReviewRemark, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode, StepProgress,
-    TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, WrittenRemark,
+    ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode,
+    StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore,
+    UncommittedWork, WrittenRemark,
 };
 use serde_json::{Value, json};
 
@@ -53,6 +54,7 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
                 project: "demo".to_owned(),
                 task: 1,
                 workflow: None,
+                discard_changes: false,
             }),
             "task.reopen",
             address.clone(),
@@ -62,9 +64,10 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
                 project: "demo".to_owned(),
                 task: 1,
                 workflow: Some("fix".to_owned()),
+                discard_changes: true,
             }),
             "task.reopen",
-            json!({"project": "demo", "task": 1, "workflow": "fix"}),
+            json!({"project": "demo", "task": 1, "workflow": "fix", "discard_changes": true}),
         ),
         (
             Operation::TaskList(TaskList {
@@ -319,6 +322,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         workflow: "feature".to_owned(),
         outcome: None,
         continues: None,
+        saved_work: None,
         continued_by: None,
         last_turn: 3,
         copy: Some(ShownCopy {
@@ -431,6 +435,10 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         workflow: "feature".to_owned(),
         outcome: Some(TaskOutcome::Done),
         continues: Some(1),
+        saved_work: Some(SavedWork {
+            checkpoint: "refs/checkpoints/1/before-reopening-40".to_owned(),
+            uncommitted: UncommittedWork::LeftInTheCheckpoint,
+        }),
         continued_by: Some(3),
         last_turn: 3,
         copy: None,
@@ -462,6 +470,10 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
             "workflow": "feature",
             "outcome": "done",
             "continues": 1,
+            "saved_work": {
+                "checkpoint": "refs/checkpoints/1/before-reopening-40",
+                "uncommitted": "left_in_the_checkpoint",
+            },
             "continued_by": 3,
             "last_turn": 3,
             "steps": [],

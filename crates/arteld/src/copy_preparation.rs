@@ -1,4 +1,4 @@
-use artel_proto::ShownCopy;
+use artel_proto::{SavedWork, ShownCopy, UncommittedWork};
 use artel_worktree::{
     CopyError, ProjectCopies, ScriptOutcome, ScriptWatch, TaskCopy, UncommittedChanges,
 };
@@ -63,13 +63,19 @@ fn remove_the_copy_to_replace(
     branch: &BranchForTheCopy,
 ) -> Result<bool, CopyError> {
     let BranchForTheCopy::Existing {
-        task_with_the_copy_to_replace: Some(earlier_task),
+        continues: Some(continued_task),
         ..
     } = branch
     else {
         return Ok(false);
     };
-    copies.remove_if_present(*earlier_task, UncommittedChanges::Keep)?;
+    let task_with_the_copy = continued_task.task_with_the_copy();
+    match &continued_task.saved_work {
+        Some(saved_work) => {
+            copies.remove_if_saved_in(&saved_work.checkpoint, task_with_the_copy)?;
+        }
+        None => copies.remove_if_present(task_with_the_copy, UncommittedChanges::Keep)?,
+    }
     Ok(true)
 }
 
@@ -91,6 +97,9 @@ fn copy_of(
     if copy_in_the_journal == CopyInTheJournal::Recorded {
         return Ok((copy, None));
     }
+    if let Some(checkpoint) = checkpoint_with_files_to_lay_out(branch) {
+        copy.lay_out_the_files_of(checkpoint)?;
+    }
     let Some(branch) = copy.branch() else {
         return Err(CopyError::NoCopyOfTask { task });
     };
@@ -101,4 +110,21 @@ fn copy_of(
         base_branch: copies.main_branch()?,
     };
     Ok((copy, Some(shown_copy)))
+}
+
+fn checkpoint_with_files_to_lay_out(branch: &BranchForTheCopy) -> Option<&str> {
+    let BranchForTheCopy::Existing {
+        continues: Some(continued_task),
+        ..
+    } = branch
+    else {
+        return None;
+    };
+    match &continued_task.saved_work {
+        Some(SavedWork {
+            checkpoint,
+            uncommitted: UncommittedWork::CarriedOver,
+        }) => Some(checkpoint),
+        _ => None,
+    }
 }

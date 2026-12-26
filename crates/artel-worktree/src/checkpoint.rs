@@ -4,6 +4,7 @@ pub enum Checkpoint {
     BeforeRestore { event: u64 },
     OfStepCheck { after_event: u64 },
     BeforeSync { after_event: u64 },
+    BeforeReopening { event: u64 },
 }
 
 impl Checkpoint {
@@ -19,6 +20,9 @@ impl Checkpoint {
             Self::BeforeSync { after_event } => {
                 format!("refs/checkpoints/{task}/before-sync-{after_event}")
             }
+            Self::BeforeReopening { event } => {
+                format!("refs/checkpoints/{task}/before-reopening-{event}")
+            }
         }
     }
 
@@ -32,6 +36,7 @@ impl Checkpoint {
             Self::BeforeSync { after_event } => {
                 format!("Checkpoint before the sync after event {after_event}")
             }
+            Self::BeforeReopening { event } => format!("Checkpoint before reopening {event}"),
         }
     }
 }

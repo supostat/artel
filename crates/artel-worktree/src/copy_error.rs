@@ -53,6 +53,27 @@ pub enum CopyError {
     MainBranchNotFound { reference: String },
     #[error("the working copy does not stand on branch {branch} of the task")]
     NotOnBranchOfTask { branch: String },
+    #[error("the working copy stands on branch {current_branch} and not on its own, {branch}")]
+    CopyOnAnotherBranch {
+        current_branch: String,
+        branch: String,
+    },
+    #[error("the working copy stands on no branch, its own is {branch}")]
+    CopyOnNoBranch { branch: String },
+    #[error("the working copy is in the middle of `git {operation}`")]
+    OperationNotFinished { operation: &'static str },
+    #[error(
+        "{path} in the working copy is a git repository of its own, \
+         its files are not saved together with the copy"
+    )]
+    RepositoryInsideCopy { path: String },
+    #[error("the working copy of task {task} has changed since it was saved in {reference}")]
+    CopyChangedSinceTheCheckpoint { task: u64, reference: String },
+    #[error(
+        "the branch no longer ends with the commit under {reference}: \
+         the files saved there would undo what the branch got since"
+    )]
+    BranchMovedSinceTheCheckpoint { reference: String },
 }
 
 impl CopyError {

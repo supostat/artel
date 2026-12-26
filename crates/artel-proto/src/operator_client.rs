@@ -88,11 +88,13 @@ impl OperatorClient {
         &mut self,
         task: &TaskAddress,
         workflow: Option<&str>,
+        discard_changes: bool,
     ) -> Result<ListedTask, ClientError> {
         self.call(Operation::TaskReopen(TaskReopen {
             project: task.project.clone(),
             task: task.task,
             workflow: workflow.map(str::to_owned),
+            discard_changes,
         }))
         .await
     }

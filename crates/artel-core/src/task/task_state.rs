@@ -4,9 +4,9 @@ mod branch_sync;
 use std::collections::BTreeMap;
 
 use artel_proto::{
-    AttentionReason, BodyReference, CheckKind, ContinuedTask, CopyScript, Event, EventKind,
-    Occurrence, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish,
-    TaskOutcome, TaskStep, WrittenRemark,
+    AcceptedWork, AttentionReason, BodyReference, CheckKind, ContinuedTask, CopyScript, Event,
+    EventKind, Occurrence, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy,
+    TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 use jiff::Timestamp;
 
@@ -104,9 +104,10 @@ impl TaskState {
             continuation,
         } = new_task;
         let (continues, remarks) = match continuation {
-            Some(Continuation { task, remarks }) => (Some(ContinuedTask { task }), remarks),
+            Some(Continuation { continues, remarks }) => (Some(continues), remarks),
             None => (None, Vec::new()),
         };
+        let accepted_work = accepted_work_of(continues.as_ref());
         let plan = TaskPlan {
             title,
             steps: template
@@ -115,13 +116,18 @@ impl TaskState {
                 .map(|step| step.task_step(project_settings.quick_check()))
                 .collect(),
             protected_paths: project_settings.protected_paths().to_vec(),
-            base_gate_commands: template.base_gate(),
+            base_gate_commands: if accepted_work.is_none() {
+                template.base_gate()
+            } else {
+                Vec::new()
+            },
             test_count_command: project_settings
                 .test_count_command()
                 .filter(|_| template.has_a_gate())
                 .map(str::to_owned),
             finish: Some(project_settings.finish()),
             sync: Some(project_settings.sync()),
+            accepted_work,
         };
         let state = Self::new(number, plan.clone());
         let created = state.occurrence(
@@ -275,6 +281,11 @@ impl TaskState {
         &self.remarks
     }
 
+    pub fn accepted_work(&self) -> AcceptedWork {
+        self.known_test_count
+            .accepted_with(self.comparison_point.clone())
+    }
+
     pub fn outcome(&self) -> Option<TaskOutcome> {
         match self.activity {
             Activity::Closed { outcome } => Some(outcome),
@@ -291,7 +302,13 @@ impl TaskState {
             test_count_command,
             finish,
             sync,
+            accepted_work,
         } = plan;
+        let known_test_count = accepted_work
+            .as_ref()
+            .map(KnownTestCount::taken_over_with)
+            .unwrap_or_default();
+        let counts_tests_at_the_base = test_count_command.is_some() && !known_test_count.is_known();
         let activity = if steps.is_empty() {
             Activity::Closing {
                 outcome: TaskOutcome::Done,
@@ -313,10 +330,10 @@ impl TaskState {
             branch: None,
             main_branch: None,
             accepted_branch: AcceptedBranch::default(),
-            comparison_point: None,
-            known_test_count: KnownTestCount::default(),
+            comparison_point: accepted_work.and_then(|accepted_work| accepted_work.commit),
+            known_test_count,
             copy: CopyState::Unprepared,
-            base_gate: BaseGate::not_run_yet(&base_gate_commands, test_count_command.is_some()),
+            base_gate: BaseGate::not_run_yet(&base_gate_commands, counts_tests_at_the_base),
             base_gate_commands,
             test_count_command,
             session: None,
@@ -353,6 +370,7 @@ impl TaskState {
                 count,
                 finish,
                 sync,
+                continues,
                 ..
             } => Some(Self::new(
                 number,
@@ -364,6 +382,7 @@ impl TaskState {
                     test_count_command: count.clone(),
                     finish: *finish,
                     sync: *sync,
+                    accepted_work: accepted_work_of(continues.as_ref()),
                 },
             )),
             _ => None,
@@ -3226,6 +3245,10 @@ impl TaskState {
         occurrence.turn = Some(turn);
         occurrence
     }
+}
+
+fn accepted_work_of(continues: Option<&ContinuedTask>) -> Option<AcceptedWork> {
+    continues.and_then(|continued_task| continued_task.accepted_work.clone())
 }
 
 fn refused_agents_of(visit: &StepVisit) -> &[String] {

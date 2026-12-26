@@ -19,7 +19,7 @@ pub enum TaskCommand {
         branch: Option<String>,
     },
     #[command(
-        about = "Go on with a task that is done: a new task works on its remarks on the same branch"
+        about = "Go on with a closed task: a new task works on its remarks on the same branch"
     )]
     Reopen {
         #[arg(
@@ -33,6 +33,11 @@ pub enum TaskCommand {
             help = "Workflow template of the new task instead of the one of the closed task"
         )]
         workflow: Option<String>,
+        #[arg(
+            long,
+            help = "Start from the last commit: the uncommitted changes stay in a checkpoint only"
+        )]
+        discard_changes: bool,
     },
     #[command(about = "List the tasks")]
     List {

@@ -1,7 +1,8 @@
 use artel_proto::{
-    Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, ContinuedTask,
-    CopyScript, Event, EventKind, FinishedSync, Occurrence, ProviderFailure, SignalSource,
-    StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    AcceptedWork, Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch,
+    ContinuedTask, CopyScript, Event, EventKind, FinishedSync, Occurrence, ProviderFailure,
+    SavedWork, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
+    UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -70,7 +71,19 @@ fn task_created_carries_its_steps_whole() {
         finish: Some(TaskFinish::Branch),
         sync: Some(SyncPolicy::Merge),
         branch: Some("feature/login".to_owned()),
-        continues: Some(ContinuedTask { task: 3 }),
+        continues: Some(ContinuedTask {
+            task: 3,
+            copy_of_task: Some(2),
+            saved_work: Some(SavedWork {
+                checkpoint: "refs/checkpoints/2/before-reopening-40".to_owned(),
+                uncommitted: UncommittedWork::CarriedOver,
+            }),
+            accepted_work: Some(AcceptedWork {
+                commit: Some("0a1b2c".to_owned()),
+                tests: Some(12),
+                main_commits_not_counted: vec!["9f8e7d".to_owned()],
+            }),
+        }),
         remarks: vec![
             WrittenRemark {
                 text: "Курсор теряется.".to_owned(),
@@ -121,13 +134,57 @@ fn task_created_carries_its_steps_whole() {
             "finish": "branch",
             "sync": "merge",
             "branch": "feature/login",
-            "continues": { "task": 3 },
+            "continues": {
+                "task": 3,
+                "copy_of_task": 2,
+                "saved_work": {
+                    "checkpoint": "refs/checkpoints/2/before-reopening-40",
+                    "uncommitted": "carried_over",
+                },
+                "accepted_work": {
+                    "commit": "0a1b2c",
+                    "tests": 12,
+                    "main_commits_not_counted": ["9f8e7d"],
+                },
+            },
             "remarks": [
                 { "text": "Курсор теряется.", "file": "src/journal.rs", "line": 42 },
                 { "text": "Нет теста на обрыв." },
             ],
         })
     );
+}
+
+#[test]
+fn continued_task_is_written_with_only_what_was_taken_over_from_it() {
+    let continues_only = ContinuedTask {
+        task: 3,
+        copy_of_task: None,
+        saved_work: None,
+        accepted_work: None,
+    };
+    let abandoned_before_anything_was_accepted = ContinuedTask {
+        accepted_work: Some(AcceptedWork {
+            commit: None,
+            tests: None,
+            main_commits_not_counted: Vec::new(),
+        }),
+        ..continues_only.clone()
+    };
+
+    for (continued_task, written) in [
+        (continues_only, json!({ "task": 3 })),
+        (
+            abandoned_before_anything_was_accepted,
+            json!({ "task": 3, "accepted_work": {} }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&continued_task).unwrap(), written);
+        assert_eq!(
+            serde_json::from_value::<ContinuedTask>(written).unwrap(),
+            continued_task
+        );
+    }
 }
 
 #[test]

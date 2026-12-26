@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use artel_proto::AcceptedWork;
+
 use super::test_count::TestCount;
 use super::{TestCountFinding, TestCountProblem};
 
@@ -10,6 +12,25 @@ pub(super) struct KnownTestCount {
 }
 
 impl KnownTestCount {
+    pub(super) fn taken_over_with(accepted_work: &AcceptedWork) -> Self {
+        Self {
+            tests: accepted_work.tests,
+            main_commits_not_counted: accepted_work
+                .main_commits_not_counted
+                .iter()
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub(super) fn accepted_with(&self, commit: Option<String>) -> AcceptedWork {
+        AcceptedWork {
+            commit,
+            tests: self.tests,
+            main_commits_not_counted: self.main_commits_not_counted.iter().cloned().collect(),
+        }
+    }
+
     pub(super) fn is_known(&self) -> bool {
         self.tests.is_some()
     }

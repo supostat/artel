@@ -6,6 +6,7 @@ mod step_check;
 mod task_execution;
 mod task_operations;
 mod task_reopening;
+mod unfinished_work;
 
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, Permissions};
@@ -130,6 +131,7 @@ impl Daemon {
         }
         daemon.take_over(journals_of_the_earlier_daemon);
         daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
+        daemon.record_the_copies_replaced_before_the_stop();
         daemon.drive_every_task();
         Ok(daemon)
     }

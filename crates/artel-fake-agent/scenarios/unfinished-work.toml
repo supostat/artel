@@ -1,0 +1,32 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "draft of the cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Draft the cursor'"
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "half of the cursor\n" }
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "half of the notes\n" }
+
+[[turn.action]]
+write_file = { path = "tests/login.txt", content = "weakened\n" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["Finish the cursor"]
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --allow-empty --message 'Finish the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is finished." } }

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use artel_core::task::Remark;
-use artel_proto::{BodyReference, CheckedBranch, Event, EventKind, GateState, ShownCopy};
+use artel_proto::{
+    BodyReference, CheckedBranch, ContinuedTask, Event, EventKind, GateState, ShownCopy,
+};
 
 use crate::earlier_session::EarlierSession;
 
@@ -11,7 +13,8 @@ pub struct TaskHistory {
     workflow: String,
     copy: Option<ShownCopy>,
     existing_branch: Option<String>,
-    continues: Option<u64>,
+    continues: Option<ContinuedTask>,
+    has_had_a_copy: bool,
     remarks_to_work_on: Vec<Remark>,
     branch: Option<String>,
     last_branch_check: Option<CheckedBranch>,
@@ -44,6 +47,7 @@ impl TaskHistory {
             copy: None,
             existing_branch: None,
             continues: None,
+            has_had_a_copy: false,
             remarks_to_work_on: Vec::new(),
             branch: None,
             last_branch_check: None,
@@ -73,8 +77,12 @@ impl TaskHistory {
         self.existing_branch.as_deref()
     }
 
-    pub fn continues(&self) -> Option<u64> {
-        self.continues
+    pub fn continues(&self) -> Option<&ContinuedTask> {
+        self.continues.as_ref()
+    }
+
+    pub fn takeover_not_finished(&self) -> Option<&ContinuedTask> {
+        self.continues.as_ref().filter(|_| !self.has_had_a_copy)
     }
 
     pub fn remarks_to_work_on(&self) -> &[Remark] {
@@ -139,7 +147,7 @@ impl TaskHistory {
             ) => {
                 self.workflow = workflow.clone();
                 self.existing_branch.clone_from(branch);
-                self.continues = continues.as_ref().map(|continued| continued.task);
+                self.continues.clone_from(continues);
                 self.remarks_to_work_on = remarks.iter().map(Remark::from).collect();
                 self.branch.clone_from(branch);
             }
@@ -159,6 +167,7 @@ impl TaskHistory {
                     base_branch: base_branch.clone(),
                 });
                 self.branch = Some(branch.clone());
+                self.has_had_a_copy = true;
             }
             (EventKind::BranchChecked(checked_branch), Some(_)) => {
                 self.last_branch_check = Some(checked_branch.clone());

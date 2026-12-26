@@ -230,7 +230,7 @@ impl Daemon {
         let branch = match run.history.existing_branch() {
             Some(name) => BranchForTheCopy::Existing {
                 name: name.to_owned(),
-                task_with_the_copy_to_replace: run.history.continues(),
+                continues: run.history.continues().cloned(),
             },
             None => BranchForTheCopy::New {
                 title: run.state.title().to_owned(),

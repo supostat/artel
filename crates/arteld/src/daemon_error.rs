@@ -96,6 +96,11 @@ pub enum DaemonError {
     CopyHoldsUncommittedChanges { task: TaskAddress },
     #[error("branch {branch} belongs to task {task}, which is not closed")]
     BranchOfOpenTask { branch: String, task: TaskAddress },
+    #[error(
+        "the last task on branch {branch}, {task}, was abandoned, its changes were never accepted: \
+         reopen task {task}, a task created anew would take them for accepted ones"
+    )]
+    BranchOfAbandonedTask { branch: String, task: TaskAddress },
     #[error("task {task} is not closed: only a closed task can be reopened")]
     ReopeningOfOpenTask { task: TaskAddress },
     #[error("task {task} is continued by task {next_task}: go on with that one")]
@@ -105,15 +110,17 @@ pub enum DaemonError {
     },
     #[error("task {task} has no branch to go on with: it was closed before its copy was created")]
     TaskWithoutBranch { task: TaskAddress },
-    #[error("task {task} was abandoned: only a task that is done can be reopened")]
-    ReopeningOfAbandonedTask { task: TaskAddress },
     #[error("task {task} has no remarks: add what the next task is to work on and reopen it then")]
     NoRemarksToWorkOn { task: TaskAddress },
     #[error(
-        "the working copy of task {task} holds uncommitted changes: \
-         commit them or remove the copy, then reopen the task"
+        "the files of task {task} cannot be carried over to a new one: {obstacle}. \
+         Put the working copy right or confirm that its changes may be left behind"
     )]
-    UncommittedChangesNotCarriedOver { task: TaskAddress },
+    WorkNotCarriedOver {
+        task: TaskAddress,
+        #[source]
+        obstacle: CopyError,
+    },
     #[error("a remark names line {line} without the file the line is in")]
     RemarkLineWithoutFile { line: u32 },
     #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
@@ -167,12 +174,12 @@ impl DaemonError {
                         | CopyError::BranchOpenElsewhere { .. }
                 )
                 | Self::BranchOfOpenTask { .. }
+                | Self::BranchOfAbandonedTask { .. }
                 | Self::ReopeningOfOpenTask { .. }
                 | Self::TaskAlreadyContinued { .. }
                 | Self::TaskWithoutBranch { .. }
-                | Self::ReopeningOfAbandonedTask { .. }
                 | Self::NoRemarksToWorkOn { .. }
-                | Self::UncommittedChangesNotCarriedOver { .. }
+                | Self::WorkNotCarriedOver { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
                 | Self::RemarkLineWithoutFile { .. }

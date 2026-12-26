@@ -324,28 +324,35 @@ async fn branch_that_cannot_be_taken_is_refused_before_the_task_is_created() {
 }
 
 #[tokio::test]
-async fn branch_of_an_open_task_is_refused_by_the_name_of_the_task_until_its_copy_is_removed() {
+async fn branch_of_an_open_task_is_refused_by_the_name_of_the_task() {
     let stage = StageWithAFinishedBranch::with_one_agent("hold");
     stage.let_the_setup_wait_for_a_file();
     let mut client = client_with_the_project(&stage.stage).await;
-    let task = created_task_on(&mut client, "feature", Some(BRANCH)).await;
+    created_task_on(&mut client, "feature", Some(BRANCH)).await;
 
     let refusal_before_the_copy_is_ready = refusal_to_start_on(&mut client, BRANCH).await;
     write(&stage.file_that_ends_the_setup(), "");
     stage.stage.events_with(1, "turn_started");
     let refusal_during_the_turn = refusal_to_start_on(&mut client, BRANCH).await;
-    soon(client.abandon_task(&task)).await.unwrap();
+
+    let belongs_to_the_task = "branch feature/login belongs to task web/1, which is not closed";
+    assert_eq!(refusal_before_the_copy_is_ready, belongs_to_the_task);
+    assert_eq!(refusal_during_the_turn, belongs_to_the_task);
+}
+
+#[tokio::test]
+async fn branch_of_a_done_task_is_free_as_soon_as_the_copy_of_the_task_is_removed() {
+    let stage = StageWithAFinishedBranch::with_one_agent("work-committed-at-once");
+    let mut client = client_with_the_project(&stage.stage).await;
+    let task = created_task_on(&mut client, "feature", Some(BRANCH)).await;
     stage.stage.events_with(2, "copy_script_finished");
-    let refusal_beside_the_copy_of_a_closed_task = refusal_to_start_on(&mut client, BRANCH).await;
+
+    let refusal_beside_the_copy = refusal_to_start_on(&mut client, BRANCH).await;
     soon(client.remove_copy(&task, false)).await.unwrap();
     let second_task = created_task_on(&mut client, "feature", Some(BRANCH)).await;
 
-    let belongs_to_the_task =
-        "branch feature/login belongs to task web/1, which is not closed".to_owned();
-    assert_eq!(refusal_before_the_copy_is_ready, belongs_to_the_task);
-    assert_eq!(refusal_during_the_turn, belongs_to_the_task);
     assert_eq!(
-        refusal_beside_the_copy_of_a_closed_task,
+        refusal_beside_the_copy,
         format!(
             "branch feature/login is open in {}: switch that directory to another branch first",
             stage.copy_on_the_disk().display()

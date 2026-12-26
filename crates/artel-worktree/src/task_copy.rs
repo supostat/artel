@@ -17,6 +17,7 @@ use super::{
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
 const LENGTH_OF_THE_STATUS_BEFORE_A_FILE: usize = 3;
+const MODE_OF_A_REPOSITORY_IN_A_TREE: &str = "160000 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCopy {
@@ -46,12 +47,14 @@ impl TaskCopy {
         self.branch.as_deref()
     }
 
-    pub fn has_uncommitted_changes(&self) -> Result<bool, CopyError> {
-        let directory_is_left = self
-            .directory
+    pub fn is_on_the_disk(&self) -> Result<bool, CopyError> {
+        self.directory
             .try_exists()
-            .map_err(CopyError::io(&self.directory))?;
-        Ok(directory_is_left && !self.uncommitted_files()?.is_empty())
+            .map_err(CopyError::io(&self.directory))
+    }
+
+    pub fn has_uncommitted_changes(&self) -> Result<bool, CopyError> {
+        Ok(self.is_on_the_disk()? && !self.uncommitted_files()?.is_empty())
     }
 
     pub fn uncommitted_files(&self) -> Result<Vec<String>, CopyError> {
@@ -232,6 +235,61 @@ impl TaskCopy {
         Ok(commit_before_the_restore)
     }
 
+    pub fn refuse_files_that_cannot_be_carried_over(&self, branch: &str) -> Result<(), CopyError> {
+        if let Some(unfinished_operation) = UnfinishedOperation::found_in(&self.git())? {
+            return Err(CopyError::OperationNotFinished {
+                operation: unfinished_operation.git_command(),
+            });
+        }
+        match self.current_branch()? {
+            None => {
+                return Err(CopyError::CopyOnNoBranch {
+                    branch: branch.to_owned(),
+                });
+            }
+            Some(current_branch) if current_branch != branch => {
+                return Err(CopyError::CopyOnAnotherBranch {
+                    current_branch,
+                    branch: branch.to_owned(),
+                });
+            }
+            Some(_) => {}
+        }
+        match self
+            .repositories_a_checkpoint_does_not_keep()?
+            .into_iter()
+            .next()
+        {
+            Some(path) => Err(CopyError::RepositoryInsideCopy { path }),
+            None => Ok(()),
+        }
+    }
+
+    pub fn lay_out_the_files_of(&self, reference: &str) -> Result<(), CopyError> {
+        if self.head_commit()? != self.commit_under(reference)? {
+            return Err(CopyError::BranchMovedSinceTheCheckpoint {
+                reference: reference.to_owned(),
+            });
+        }
+        self.lay_out_the_files_over_any_commit(reference)
+    }
+
+    pub fn lay_out_the_files_over_any_commit(&self, reference: &str) -> Result<(), CopyError> {
+        self.git()
+            .output_of(&["read-tree", "--reset", "-u", reference])?;
+        self.git()
+            .output_of(&["reset", "--quiet", "--mixed", "HEAD"])?;
+        Ok(())
+    }
+
+    pub(crate) fn is_the_same_as_in(&self, reference: &str) -> Result<bool, CopyError> {
+        let saved_tree =
+            self.git()
+                .output_of(&["rev-parse", "--verify", &format!("{reference}^{{tree}}")])?;
+        Ok(self.head_commit()? == self.commit_under(reference)?
+            && self.tree_of_the_files_as_they_are()? == saved_tree)
+    }
+
     pub(crate) fn current_branch(&self) -> Result<Option<String>, CopyError> {
         let current_branch = self.git().output_of(&["branch", "--show-current"])?;
         Ok(Some(current_branch).filter(|branch| !branch.is_empty()))
@@ -239,6 +297,36 @@ impl TaskCopy {
 
     pub(crate) fn git(&self) -> Git<'_> {
         Git::in_directory(&self.directory)
+    }
+
+    fn commit_under(&self, reference: &str) -> Result<String, CopyError> {
+        self.git()
+            .output_of(&["rev-parse", "--verify", &format!("{reference}^")])
+    }
+
+    fn repositories_a_checkpoint_does_not_keep(&self) -> Result<Vec<String>, CopyError> {
+        let repositories_in_the_last_commit = self.repositories_named_in("HEAD")?;
+        let uncommitted_files = self.uncommitted_files()?;
+        let mut repositories =
+            self.repositories_named_in(&self.tree_of_the_files_as_they_are()?)?;
+        repositories.retain(|path| {
+            let own_git_directory = self.directory.join(path).join(".git");
+            let is_a_clean_submodule = own_git_directory.is_file()
+                && repositories_in_the_last_commit.contains(path)
+                && !uncommitted_files.contains(path);
+            own_git_directory.exists() && !is_a_clean_submodule
+        });
+        Ok(repositories)
+    }
+
+    fn repositories_named_in(&self, tree: &str) -> Result<Vec<String>, CopyError> {
+        let entries = self.git().output_of(&["ls-tree", "-r", "-z", tree])?;
+        Ok(entries
+            .split_terminator('\0')
+            .filter(|entry| entry.starts_with(MODE_OF_A_REPOSITORY_IN_A_TREE))
+            .filter_map(|entry| entry.split_once('\t'))
+            .map(|(_, path)| path.to_owned())
+            .collect())
     }
 
     fn save_checkpoint_before_restore(

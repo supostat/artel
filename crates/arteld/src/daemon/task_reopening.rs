@@ -1,5 +1,5 @@
 use artel_core::task::{Continuation, NewTask};
-use artel_proto::{EventKind, ResponseError, TaskAddress, TaskOutcome, TaskReopen};
+use artel_proto::{ContinuedTask, ResponseError, TaskAddress, TaskOutcome, TaskReopen};
 
 use super::{Answer, Daemon};
 use crate::continued_work::ContinuedWork;
@@ -13,6 +13,7 @@ impl Daemon {
             project,
             task,
             workflow,
+            discard_changes,
         } = task_reopen;
         let task = TaskAddress { project, task };
         let branch = self.branch_to_go_on_with(&task)?;
@@ -26,13 +27,29 @@ impl Daemon {
             &project_settings,
         )?;
         self.refuse_the_branch_of_an_open_task(&task.project, &branch)?;
-        self.refuse_a_copy_that_cannot_be_replaced(&task, &branch)?;
+        let copy_to_replace = self.copy_with_the_work_of(&task)?;
+        self.refuse_a_copy_that_cannot_be_replaced(
+            &task,
+            copy_to_replace.as_ref(),
+            &branch,
+            discard_changes,
+        )?;
+        let continues = ContinuedTask {
+            task: task.task,
+            copy_of_task: copy_to_replace
+                .as_ref()
+                .map(|copy| copy.task())
+                .filter(|task_with_the_copy| *task_with_the_copy != task.task),
+            saved_work: self.save_the_work_of(&task, copy_to_replace, discard_changes)?,
+            accepted_work: (run.state.outcome() == Some(TaskOutcome::Abandoned))
+                .then(|| run.state.accepted_work()),
+        };
         let new_task = NewTask {
             number: self.next_number_in(&task.project),
             title: run.state.title().to_owned(),
             existing_branch: Some(branch),
             continuation: Some(Continuation {
-                task: task.task,
+                continues,
                 remarks: run.state.remarks().to_vec(),
             }),
         };
@@ -42,9 +59,9 @@ impl Daemon {
     fn branch_to_go_on_with(&self, task: &TaskAddress) -> Result<String, DaemonError> {
         let run = self.run(task)?;
         let task = task.clone();
-        let Some(outcome) = run.state.outcome() else {
+        if run.state.outcome().is_none() {
             return Err(DaemonError::ReopeningOfOpenTask { task });
-        };
+        }
         self.refuse_a_continued_task(&task)?;
         if run.teardown_is_not_over() {
             return Err(DaemonError::TaskIsBusy { task });
@@ -52,29 +69,10 @@ impl Daemon {
         let Some(branch) = run.history.branch() else {
             return Err(DaemonError::TaskWithoutBranch { task });
         };
-        if outcome == TaskOutcome::Abandoned {
-            return Err(DaemonError::ReopeningOfAbandonedTask { task });
-        }
         if run.state.remarks().is_empty() {
             return Err(DaemonError::NoRemarksToWorkOn { task });
         }
         Ok(branch.to_owned())
-    }
-
-    fn refuse_a_copy_that_cannot_be_replaced(
-        &self,
-        task: &TaskAddress,
-        branch: &str,
-    ) -> Result<(), DaemonError> {
-        let copies = self.copies_of(&task.project)?;
-        let copy_to_be_replaced = copies.of_task(task.task)?;
-        copies.refuse_a_branch_unfit_for_a_copy(branch, copy_to_be_replaced.as_ref())?;
-        match copy_to_be_replaced {
-            Some(copy) if copy.has_uncommitted_changes()? => {
-                Err(DaemonError::UncommittedChangesNotCarriedOver { task: task.clone() })
-            }
-            _ => Ok(()),
-        }
     }
 
     pub(super) fn refuse_a_continued_task(&self, task: &TaskAddress) -> Result<(), DaemonError> {
@@ -91,7 +89,11 @@ impl Daemon {
         self.tasks
             .iter()
             .find(|(next_task, run)| {
-                next_task.project == task.project && run.history.continues() == Some(task.task)
+                next_task.project == task.project
+                    && run
+                        .history
+                        .continues()
+                        .is_some_and(|continued_task| continued_task.task == task.task)
             })
             .map(|(next_task, _)| next_task.clone())
     }
@@ -100,28 +102,8 @@ impl Daemon {
         let continued_task = self.run(task)?.history.continues();
         Ok(continued_task.map(|continued_task| TaskAddress {
             project: task.project.clone(),
-            task: continued_task,
+            task: continued_task.task,
         }))
-    }
-
-    pub(super) fn record_the_removal_of_the_copy_replaced_by(
-        &mut self,
-        task: &TaskAddress,
-    ) -> Result<(), DaemonError> {
-        let Some(earlier_task) = self.task_continued_by(task)? else {
-            return Ok(());
-        };
-        let Some(copy_in_the_journal) = self.run(&earlier_task)?.history.copy() else {
-            return Ok(());
-        };
-        let copy_removed = self.occurrence_of_task(
-            &earlier_task,
-            EventKind::CopyRemoved {
-                directory: copy_in_the_journal.directory.clone(),
-            },
-        )?;
-        self.record(&earlier_task.project, copy_removed, None)?;
-        Ok(())
     }
 
     pub(super) fn work_continued_by(

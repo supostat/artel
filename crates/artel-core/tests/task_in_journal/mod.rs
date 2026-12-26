@@ -4,12 +4,12 @@ mod demo_project;
 
 use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::task::{
-    Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, TaskCommand, TaskCommandRefusal,
-    TaskState, TurnPrompt,
+    Continuation, Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, TaskCommand,
+    TaskCommandRefusal, TaskState, TurnPrompt,
 };
 use artel_proto::{
-    BodyReference, CheckedBranch, CopyScript, Event, EventKind, FinishedSync, MessageDelivery,
-    Occurrence, ProviderFailure,
+    BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, FinishedSync,
+    MessageDelivery, Occurrence, ProviderFailure,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -40,13 +40,22 @@ impl TaskInJournal {
     }
 
     pub fn created_in(project: DemoProject) -> Self {
-        let creation = Self::creation_in(&project);
+        let creation = Self::creation_in(&project, None);
+        Self::recorded_in(project, creation)
+    }
+
+    pub fn created_to_continue(project: DemoProject, continues: ContinuedTask) -> Self {
+        let continuation = Continuation {
+            continues,
+            remarks: Vec::new(),
+        };
+        let creation = Self::creation_in(&project, Some(continuation));
         Self::recorded_in(project, creation)
     }
 
     pub fn created_before_the_finish_was_recorded(feature_template: &str) -> Self {
         let project = DemoProject::with_feature_template(feature_template);
-        let mut creation = Self::creation_in(&project);
+        let mut creation = Self::creation_in(&project, None);
         let EventKind::TaskCreated { finish, sync, .. } = &mut creation[0].kind else {
             panic!("first occurrence: {:?}", creation[0]);
         };
@@ -57,7 +66,7 @@ impl TaskInJournal {
 
     pub fn created_before_the_sync_was_recorded(feature_template: &str) -> Self {
         let project = DemoProject::with_feature_template(feature_template);
-        let mut creation = Self::creation_in(&project);
+        let mut creation = Self::creation_in(&project, None);
         let EventKind::TaskCreated { sync, .. } = &mut creation[0].kind else {
             panic!("first occurrence: {:?}", creation[0]);
         };
@@ -65,13 +74,13 @@ impl TaskInJournal {
         Self::recorded_in(project, creation)
     }
 
-    fn creation_in(project: &DemoProject) -> Vec<Occurrence> {
+    fn creation_in(project: &DemoProject, continuation: Option<Continuation>) -> Vec<Occurrence> {
         TaskState::creation(
             NewTask {
                 number: TASK_NUMBER,
                 title: TASK_TITLE.to_owned(),
                 existing_branch: None,
-                continuation: None,
+                continuation,
             },
             &project.feature_template,
             &project.settings,

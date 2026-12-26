@@ -10,7 +10,7 @@ use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
     AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
     ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
-    StepProgress, TaskAddress, TaskCreate, TaskList, TaskRestore, WrittenRemark,
+    StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore, WrittenRemark,
 };
 use artel_worktree::Checkpoint;
 use jiff::Timestamp;
@@ -37,6 +37,7 @@ impl Daemon {
         let template = self.workflow_template(&project, &workflow, &project_settings)?;
         if let Some(branch) = &branch {
             self.refuse_the_branch_of_an_open_task(&project, branch)?;
+            self.refuse_the_branch_of_an_abandoned_task(&project, branch)?;
             copies
                 .refuse_a_branch_unfit_for_a_copy(branch, None)
                 .map_err(DaemonError::from)?;
@@ -126,6 +127,27 @@ impl Daemon {
         }
     }
 
+    fn refuse_the_branch_of_an_abandoned_task(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<(), DaemonError> {
+        let last_task_on_the_branch = self
+            .tasks
+            .iter()
+            .filter(|(task, run)| task.project == project && run.history.branch() == Some(branch))
+            .max_by_key(|(task, _)| task.task);
+        match last_task_on_the_branch {
+            Some((task, run)) if run.state.outcome() == Some(TaskOutcome::Abandoned) => {
+                Err(DaemonError::BranchOfAbandonedTask {
+                    branch: branch.to_owned(),
+                    task: task.clone(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn list_tasks(&self, task_list: &TaskList) -> Result<Answer, ResponseError> {
         if let Some(project) = &task_list.only_project {
             self.journal(project)?;
@@ -177,6 +199,7 @@ impl Daemon {
                 }
             })
             .collect();
+        let continued_task = run.history.continues();
         let next_task = self.task_that_continues(task);
         let remarks = if next_task.is_none() {
             run.state
@@ -194,7 +217,8 @@ impl Daemon {
             title: run.state.title().to_owned(),
             workflow: run.history.workflow().to_owned(),
             outcome: run.state.outcome(),
-            continues: run.history.continues(),
+            continues: continued_task.map(|continued_task| continued_task.task),
+            saved_work: continued_task.and_then(|continued_task| continued_task.saved_work.clone()),
             continued_by: next_task.map(|next_task| next_task.task),
             last_turn: run.state.last_turn(),
             copy: run.history.copy().cloned(),
@@ -564,6 +588,9 @@ fn listed(task: &TaskAddress, run: &TaskRun) -> ListedTask {
         title: run.state.title().to_owned(),
         step: run.state.current_step().map(|step| step.id.clone()),
         outcome: run.state.outcome(),
-        continues: run.history.continues(),
+        continues: run
+            .history
+            .continues()
+            .map(|continued_task| continued_task.task),
     }
 }

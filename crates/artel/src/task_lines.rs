@@ -1,6 +1,6 @@
 use artel_proto::{
-    BranchCommit, CheckedBranch, ListedTask, Restoration, ShownBranch, ShownStep, ShownTask,
-    TaskOutcome, WrittenRemark,
+    BranchCommit, CheckedBranch, ListedTask, Restoration, SavedWork, ShownBranch, ShownStep,
+    ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
 };
 
 use crate::wire_name::wire_name;
@@ -35,6 +35,7 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     if let Some(continued_task) = task.continues {
         lines.push(format!("continues\t{}/{continued_task}", task.project));
     }
+    lines.extend(task.saved_work.as_ref().and_then(uncommitted_changes_line));
     if let Some(next_task) = task.continued_by {
         lines.push(format!("continued by\t{}/{next_task}", task.project));
     }
@@ -56,6 +57,18 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     }
     lines.extend(task.remarks.iter().flat_map(remark_lines));
     Ok(lines)
+}
+
+fn uncommitted_changes_line(saved_work: &SavedWork) -> Option<String> {
+    let what_became_of_them = match saved_work.uncommitted {
+        UncommittedWork::Absent => return None,
+        UncommittedWork::CarriedOver => "carried over from",
+        UncommittedWork::LeftInTheCheckpoint => "left in",
+    };
+    Some(format!(
+        "uncommitted changes\t{what_became_of_them} {}",
+        saved_work.checkpoint
+    ))
 }
 
 fn remark_lines(remark: &WrittenRemark) -> Vec<String> {
