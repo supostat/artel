@@ -16,5 +16,5 @@ pub use scenario::Scenario;
 pub use scenario_error::ScenarioError;
 pub use scenario_state::ScenarioState;
 pub use scripted_agent::ScriptedAgent;
-pub use workspace_binary::workspace_binary;
+pub use workspace_binary::{variable_with_the_path_of, workspace_binary};
 pub use workspace_binary_error::WorkspaceBinaryError;

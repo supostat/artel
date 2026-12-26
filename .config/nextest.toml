@@ -1,0 +1,13 @@
+nextest-version = "0.9.98"
+experimental = ["setup-scripts"]
+
+[scripts.setup.workspace-binaries]
+command = "cargo run --quiet --package artel-fake-agent --bin build_for_nextest"
+
+[[profile.default.scripts]]
+filter = "rdeps(artel-fake-agent)"
+setup = "workspace-binaries"
+
+[[profile.default.overrides]]
+filter = "binary(=wire_provider_failures) | binary(=provider_pause)"
+priority = 100

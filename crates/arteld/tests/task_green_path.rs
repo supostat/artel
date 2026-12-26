@@ -466,7 +466,7 @@ async fn commands_the_task_does_not_wait_for_are_refused_and_write_nothing() {
     stage.write_workflow("feature", PLAN_THEN_IMPLEMENT);
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
-    let events_before = stage.events_with(1, "turn_ended");
+    let events_before = stage.events_with_attention(1, "no_ready_signal");
 
     assert_eq!(
         refusal_of(soon(client.approve_step(&task)).await),

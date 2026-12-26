@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::env;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -8,7 +9,14 @@ use super::WorkspaceBinaryError;
 
 static BUILT: OnceLock<Mutex<HashMap<(String, String), PathBuf>>> = OnceLock::new();
 
+pub fn variable_with_the_path_of(binary: &str) -> String {
+    format!("BUILT_{}", binary.replace('-', "_").to_uppercase())
+}
+
 pub fn workspace_binary(package: &str, binary: &str) -> Result<PathBuf, WorkspaceBinaryError> {
+    if let Some(built_before_the_tests) = env::var_os(variable_with_the_path_of(binary)) {
+        return Ok(PathBuf::from(built_before_the_tests));
+    }
     let mut built = BUILT
         .get_or_init(Mutex::default)
         .lock()
