@@ -5,10 +5,12 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 use artel_fake_agent::workspace_binary;
-use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
+use artel_proto::{Event, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 
 use crate::daemon_stage::git;
-use crate::task_stage::TaskStage;
+use crate::task_stage::{TaskStage, attentions_raised};
+
+pub const TASK: &str = "web/1";
 
 const BRANCH_OF_THE_TASK: &str = "task/1-add-the-cursor";
 
@@ -53,6 +55,27 @@ pub fn printed_by(stage: &TaskStage, arguments: &[&str]) -> String {
         "artel {arguments:?} failed"
     );
     printed.output
+}
+
+pub fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {
+    attentions_raised(events, reason)
+        .last()
+        .unwrap()
+        .sequence_number
+}
+
+pub fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
+    printed_by(
+        stage,
+        &[
+            "attention",
+            "answer",
+            TASK,
+            &attention.to_string(),
+            "--option",
+            option,
+        ],
+    )
 }
 
 pub fn lines_of_the_branch_with_commits(stage: &TaskStage, subjects: &[&str]) -> String {

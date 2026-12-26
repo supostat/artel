@@ -6,10 +6,11 @@ mod task_stage;
 
 use std::fs;
 
-use artel_proto::Event;
 use daemon_stage::git;
-use task_console::{artel, arteld, lines_of_the_branch_with_commits, printed_by};
-use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, wait_until};
+use task_console::{
+    artel, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention, printed_by,
+};
+use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
 const PLAN_THEN_IMPLEMENT: &str = r#"
 [[step]]
@@ -92,13 +93,6 @@ fn first_step_of(steps: &str) -> &str {
         .find_map(|line| line.strip_prefix("id = \""))
         .and_then(|rest_of_the_line| rest_of_the_line.strip_suffix('"'))
         .unwrap()
-}
-
-fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {
-    attentions_raised(events, reason)
-        .last()
-        .unwrap()
-        .sequence_number
 }
 
 #[test]

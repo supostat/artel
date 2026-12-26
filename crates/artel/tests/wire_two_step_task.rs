@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use artel_proto::{Event, EventKind, SCHEMA_VERSION, TaskOutcome};
 use daemon_stage::git;
-use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
+use task_console::{TASK, arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, name_of, names_of};
 
 const PLAN_IN_A_DIALOG_THEN_IMPLEMENT: &str = r#"
@@ -35,7 +35,6 @@ else
 fi
 "#;
 
-const TASK: &str = "web/1";
 const BRANCH_OF_THE_TASK: &str = "task/1-add-the-cursor";
 const NAME_OF_THE_PRODUCT: &str = "artel";
 const PUSH_OF_THE_AGENT: &str = "git push origin HEAD";

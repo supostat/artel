@@ -49,15 +49,6 @@ fn write_config_where_main_moves(stage: &TaskStage, settings: &str, commits_to_m
     ));
 }
 
-fn removal_in_main(stage: &TaskStage, file: &str) -> String {
-    format!(
-        "cd '{}' && git rm --quiet {file} && \
-         git -c user.name=Human -c user.email=human@example.com \
-         commit --quiet --message 'Remove {file}'",
-        stage.repository().display()
-    )
-}
-
 fn order_around_the_checks(events: &[Event]) -> Vec<String> {
     events
         .iter()
@@ -109,7 +100,7 @@ async fn protected_file_and_removed_test_of_main_raise_no_question() {
         stage.write_workflow("feature", STEP_WITH_A_GATE);
         let commits_to_main = [
             stage.shell_command_committing_into_repository("tests/login.txt", "stricter"),
-            removal_in_main(&stage, "tests/logout.txt"),
+            stage.shell_command_removing_from_repository("tests/logout.txt"),
         ];
         let sync = match method {
             SyncMethod::Rebase => "sync = \"rebase\"",
@@ -210,7 +201,7 @@ async fn test_lost_after_a_conflict_stops_the_step_and_the_question_names_the_sy
         "test -f '{marker}' || {{ touch '{marker}'; ({conflict}); ({removal}); false; }}",
         marker = main_has_moved.display(),
         conflict = stage.shell_command_committing_into_repository("feature.txt", "feed"),
-        removal = removal_in_main(&stage, "tests/logout.txt"),
+        removal = stage.shell_command_removing_from_repository("tests/logout.txt"),
     );
     stage.write_workflow(
         "feature",

@@ -6,7 +6,7 @@ mod task_stage;
 
 use artel_proto::{Event, EventKind};
 use daemon_stage::git;
-use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
+use task_console::{TASK, answer, arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named};
 
 const TWO_STEPS_WITH_A_GATE_ON_THE_FIRST: &str = r#"
@@ -30,7 +30,6 @@ instruction = "Implement the feature."
 
 const FIRST_AGENT: &str = "first";
 const SECOND_AGENT: &str = "second";
-const TASK: &str = "web/1";
 const TASK_ON_ITS_STEP: &str = "web/1\ton step implement\tAdd the cursor\n";
 
 fn register_the_project_and_create_the_task(stage: &TaskStage) {
@@ -47,20 +46,6 @@ fn number_of_the_only_attention(events: &[Event], reason: &str) -> u64 {
         panic!("attention `{reason}` was not raised once: {events:#?}");
     };
     raised.sequence_number
-}
-
-fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
-    printed_by(
-        stage,
-        &[
-            "attention",
-            "answer",
-            TASK,
-            &attention.to_string(),
-            "--option",
-            option,
-        ],
-    )
 }
 
 fn feed_lines_of<'feed>(feed: &'feed str, kind_name: &str) -> Vec<&'feed str> {

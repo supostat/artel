@@ -113,6 +113,15 @@ impl TaskStage {
         )
     }
 
+    pub fn shell_command_removing_from_repository(&self, file: &str) -> String {
+        format!(
+            "cd '{}' && git rm --quiet {file} && \
+             git -c user.name=Human -c user.email=human@example.com \
+             commit --quiet --message 'Remove {file}'",
+            self.repository().display()
+        )
+    }
+
     pub fn write_workflow(&self, name: &str, steps: &str) {
         self.stage.write_into_data_directory(
             &format!("workflows/{name}.toml"),

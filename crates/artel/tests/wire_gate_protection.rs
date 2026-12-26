@@ -6,8 +6,11 @@ mod task_stage;
 
 use artel_proto::{CheckKind, Event, EventKind, TaskOutcome};
 use daemon_stage::git;
-use task_console::{arteld, lines_of_the_branch_with_commits, printed_by};
-use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named};
+use task_console::{
+    TASK, answer, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention,
+    printed_by,
+};
+use task_stage::{SCRIPTED_AGENT, TaskStage, events_named};
 
 const THREE_STEPS: &str = r#"
 [[step]]
@@ -45,8 +48,6 @@ else
 fi
 "#;
 
-const TASK: &str = "web/1";
-
 fn stage_with_two_tests() -> TaskStage {
     let stage = TaskStage::with_one_agent(arteld(), "gate-protection");
     stage.commit_into_repository("check.sh", CHECK_OF_THE_CURSOR);
@@ -55,27 +56,6 @@ fn stage_with_two_tests() -> TaskStage {
     stage.write_project_config(PROTECTION_OF_THE_GATE);
     stage.write_workflow("feature", THREE_STEPS);
     stage
-}
-
-fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {
-    attentions_raised(events, reason)
-        .last()
-        .unwrap()
-        .sequence_number
-}
-
-fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
-    printed_by(
-        stage,
-        &[
-            "attention",
-            "answer",
-            TASK,
-            &attention.to_string(),
-            "--option",
-            option,
-        ],
-    )
 }
 
 fn stop_of_the_step(attention: u64, step: &str, finding: &str) -> String {
