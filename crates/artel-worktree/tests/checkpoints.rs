@@ -442,6 +442,9 @@ fn restore_in_the_middle_of_an_operation(start_the_operation: impl Fn(&Path)) {
     };
     start_the_operation(directory);
     assert!(unfinished_operation().is_some());
+    for name_of_the_committer in ["user.name", "user.email"] {
+        git(directory, &["config", name_of_the_committer, ""]);
+    }
 
     work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
 

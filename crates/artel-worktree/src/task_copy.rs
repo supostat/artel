@@ -195,13 +195,7 @@ impl TaskCopy {
         for parent in parents {
             arguments.extend(["-p", parent]);
         }
-        let commit = self
-            .git()
-            .with_variable("GIT_AUTHOR_NAME", CHECKPOINT_AUTHOR_NAME)
-            .with_variable("GIT_AUTHOR_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
-            .with_variable("GIT_COMMITTER_NAME", CHECKPOINT_AUTHOR_NAME)
-            .with_variable("GIT_COMMITTER_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
-            .output_of(&arguments)?;
+        let commit = self.git_of_the_checkpoint_author().output_of(&arguments)?;
         self.git()
             .output_of(&["update-ref", &checkpoint.reference(self.task), &commit])?;
         Ok(commit)
@@ -222,7 +216,7 @@ impl TaskCopy {
         let commit_before_the_restore =
             self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
         if let Some(unfinished_operation) = UnfinishedOperation::found_in(&self.git())? {
-            unfinished_operation.forget_in(&self.git())?;
+            unfinished_operation.forget_in(&self.git_of_the_checkpoint_author())?;
         }
         self.git()
             .output_of(&["read-tree", "--reset", "-u", &reference])?;
@@ -298,6 +292,14 @@ impl TaskCopy {
 
     pub(crate) fn git(&self) -> Git<'_> {
         Git::only_in_directory(&self.directory)
+    }
+
+    fn git_of_the_checkpoint_author(&self) -> Git<'_> {
+        self.git()
+            .with_variable("GIT_AUTHOR_NAME", CHECKPOINT_AUTHOR_NAME)
+            .with_variable("GIT_AUTHOR_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
+            .with_variable("GIT_COMMITTER_NAME", CHECKPOINT_AUTHOR_NAME)
+            .with_variable("GIT_COMMITTER_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
     }
 
     fn commit_under(&self, reference: &str) -> Result<String, CopyError> {

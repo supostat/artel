@@ -7,7 +7,8 @@ use super::ended_command::EndedCommand;
 use super::git::Git;
 use super::{Checkpoint, CopyError, ScriptWatch, SyncMethod, SyncOutcome, TaskCopy, UndoneSync};
 
-const NO_ADVICE: &str = "0";
+const LANGUAGE_OF_THE_OUTPUT: &str = "C";
+const START_OF_AN_ADVICE: &str = "hint:";
 
 pub struct BranchSync<'copy> {
     copy: &'copy TaskCopy,
@@ -62,7 +63,7 @@ impl<'copy> BranchSync<'copy> {
         Ok(SyncOutcome::Undone(UndoneSync {
             conflicting_files,
             timed_out: git_was_killed && watch.time_is_up(),
-            output,
+            output: without_the_advice_of_git(&output),
         }))
     }
 
@@ -99,7 +100,7 @@ impl<'copy> BranchSync<'copy> {
         let git = self
             .copy
             .git()
-            .with_variable("GIT_ADVICE", NO_ADVICE)
+            .with_variable("LC_ALL", LANGUAGE_OF_THE_OUTPUT)
             .with_variable("GIT_COMMITTER_NAME", &name)
             .with_variable("GIT_COMMITTER_EMAIL", &email);
         Ok(match method {
@@ -150,4 +151,11 @@ fn remove_if_present(file: &Path) -> Result<(), CopyError> {
         Err(source) if source.kind() != io::ErrorKind::NotFound => Err(CopyError::io(file)(source)),
         _ => Ok(()),
     }
+}
+
+fn without_the_advice_of_git(output: &str) -> String {
+    output
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with(START_OF_AN_ADVICE))
+        .collect()
 }
