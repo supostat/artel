@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use artel_core::task::Remark;
 use artel_proto::{BodyReference, CheckedBranch, Event, EventKind, GateState, ShownCopy};
 
 use crate::earlier_session::EarlierSession;
@@ -10,6 +11,8 @@ pub struct TaskHistory {
     workflow: String,
     copy: Option<ShownCopy>,
     existing_branch: Option<String>,
+    continues: Option<u64>,
+    remarks_to_work_on: Vec<Remark>,
     branch: Option<String>,
     last_branch_check: Option<CheckedBranch>,
     unfinished_sync: Option<u64>,
@@ -40,6 +43,8 @@ impl TaskHistory {
             workflow: String::new(),
             copy: None,
             existing_branch: None,
+            continues: None,
+            remarks_to_work_on: Vec::new(),
             branch: None,
             last_branch_check: None,
             unfinished_sync: None,
@@ -66,6 +71,14 @@ impl TaskHistory {
 
     pub fn existing_branch(&self) -> Option<&str> {
         self.existing_branch.as_deref()
+    }
+
+    pub fn continues(&self) -> Option<u64> {
+        self.continues
+    }
+
+    pub fn remarks_to_work_on(&self) -> &[Remark] {
+        &self.remarks_to_work_on
     }
 
     pub fn branch(&self) -> Option<&str> {
@@ -116,12 +129,18 @@ impl TaskHistory {
         match (&occurrence.kind, &occurrence.step) {
             (
                 EventKind::TaskCreated {
-                    workflow, branch, ..
+                    workflow,
+                    branch,
+                    continues,
+                    remarks,
+                    ..
                 },
                 _,
             ) => {
                 self.workflow = workflow.clone();
                 self.existing_branch.clone_from(branch);
+                self.continues = continues.as_ref().map(|continued| continued.task);
+                self.remarks_to_work_on = remarks.iter().map(Remark::from).collect();
                 self.branch.clone_from(branch);
             }
             (

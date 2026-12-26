@@ -68,6 +68,7 @@ impl TasksInJournal {
                 number: task_number,
                 title: format!("Задача {task_number}"),
                 existing_branch: None,
+                continuation: None,
             },
             &self.project.feature_template,
             &self.project.settings,

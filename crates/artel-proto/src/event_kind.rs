@@ -4,9 +4,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CheckKind, CheckedBranch, CopyScript, FinishedSync, MessageDelivery,
-    PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish,
-    TaskOutcome, TaskStep,
+    AttentionReason, CheckKind, CheckedBranch, ContinuedTask, CopyScript, FinishedSync,
+    MessageDelivery, PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod,
+    SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,10 @@ pub enum EventKind {
         sync: Option<SyncPolicy>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continues: Option<ContinuedTask>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remarks: Vec<WrittenRemark>,
     },
     StepEntered,
     StepPassed,
@@ -215,13 +219,7 @@ pub enum EventKind {
         mode: StepMode,
     },
     TurnStopped,
-    RemarkAdded {
-        text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        file: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        line: Option<u32>,
-    },
+    RemarkAdded(WrittenRemark),
     StepApproved,
     StepRejected,
     AttentionRaised {

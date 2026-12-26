@@ -178,6 +178,48 @@ fn branch_open_in_another_directory_is_refused_with_that_directory() {
 }
 
 #[test]
+fn branch_held_only_by_the_copy_to_be_replaced_is_fit_for_the_next_one() {
+    let repository = repository_with_a_finished_branch();
+    let main_copy = repository.main_copy();
+    let copies = repository.copies("base = \"main\"");
+    let copy_to_be_replaced = copies.create_on_existing_branch(3, BRANCH).unwrap();
+    let copy_of_another_task = copies.create(4, "Another task").unwrap();
+
+    let beside_the_replaced_copy =
+        copies.refuse_a_branch_unfit_for_a_copy(BRANCH, Some(&copy_to_be_replaced));
+    let beside_a_copy_that_stays =
+        copies.refuse_a_branch_unfit_for_a_copy(BRANCH, Some(&copy_of_another_task));
+    let main_branch = copies.refuse_a_branch_unfit_for_a_copy("main", Some(&copy_to_be_replaced));
+    git(
+        copy_to_be_replaced.directory(),
+        &["switch", "--quiet", "--detach"],
+    );
+    git(&main_copy, &["switch", "--quiet", BRANCH]);
+    let beside_the_main_copy =
+        copies.refuse_a_branch_unfit_for_a_copy(BRANCH, Some(&copy_to_be_replaced));
+
+    assert!(beside_the_replaced_copy.is_ok());
+    for (refusal, directory_with_the_branch) in [
+        (beside_a_copy_that_stays, copy_to_be_replaced.directory()),
+        (beside_the_main_copy, main_copy.as_path()),
+    ] {
+        let refusal = refusal.unwrap_err();
+        assert!(
+            matches!(
+                &refusal,
+                CopyError::BranchOpenElsewhere { branch, directory }
+                    if branch == BRANCH && directory == directory_with_the_branch
+            ),
+            "{refusal}"
+        );
+    }
+    assert!(matches!(
+        main_branch.unwrap_err(),
+        CopyError::MainBranchNotForTasks { .. }
+    ));
+}
+
+#[test]
 fn branch_in_the_middle_of_a_rebase_elsewhere_is_refused_by_git() {
     let repository = DemoRepository::new();
     let main_copy = repository.main_copy();

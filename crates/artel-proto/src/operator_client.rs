@@ -13,7 +13,7 @@ use crate::{
     ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation, PROTOCOL_VERSION,
     ProjectAdd, QueueEdit, QueueRemove, Request, Response, Restoration, RestorePoint, ReviewRemark,
     SessionSend, SessionSetMode, ShownTask, StatsGates, StepMode, Subscription, TaskAddress,
-    TaskCreate, TaskList, TaskRestore, WorktreeList, WorktreeRemove,
+    TaskCreate, TaskList, TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -80,6 +80,19 @@ impl OperatorClient {
             workflow: workflow.to_owned(),
             title: title.to_owned(),
             branch: existing_branch.map(str::to_owned),
+        }))
+        .await
+    }
+
+    pub async fn reopen_task(
+        &mut self,
+        task: &TaskAddress,
+        workflow: Option<&str>,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskReopen(TaskReopen {
+            project: task.project.clone(),
+            task: task.task,
+            workflow: workflow.map(str::to_owned),
         }))
         .await
     }

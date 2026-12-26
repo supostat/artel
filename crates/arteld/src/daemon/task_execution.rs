@@ -230,6 +230,7 @@ impl Daemon {
         let branch = match run.history.existing_branch() {
             Some(name) => BranchForTheCopy::Existing {
                 name: name.to_owned(),
+                task_with_the_copy_to_replace: run.history.continues(),
             },
             None => BranchForTheCopy::New {
                 title: run.state.title().to_owned(),
@@ -490,6 +491,9 @@ impl Daemon {
             return Ok(());
         }
         run.work = None;
+        if preparation.replaced_copy_is_gone {
+            self.record_the_removal_of_the_copy_replaced_by(task)?;
+        }
         if let Some(ShownCopy {
             directory,
             branch,
@@ -672,20 +676,11 @@ impl Daemon {
             .as_ref()
             .is_some_and(|session| session.briefing_is_due)
         {
-            let mut summaries_of_passed_steps = Vec::new();
-            for passed_step in run.history.passed_steps() {
-                let summary = passed_step
-                    .summary
-                    .as_ref()
-                    .map(|summary| journal.read_body(summary))
-                    .transpose()?
-                    .map(|summary| String::from_utf8_lossy(&summary).into_owned());
-                summaries_of_passed_steps.push((passed_step.step.clone(), summary));
-            }
             let briefing = SessionBriefing {
                 another_session_worked_on_the_task: turn > 1,
                 branch_older_than_the_task: run.history.existing_branch().map(str::to_owned),
-                summaries_of_passed_steps,
+                continued_work: self.work_continued_by(task)?,
+                summaries_of_passed_steps: self.summaries_of_passed_steps(task)?,
                 changes_of_the_copy,
             };
             if let Some(briefing_text) = briefing.text() {

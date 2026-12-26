@@ -2,7 +2,7 @@ use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
     GateState, ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint,
     ReviewRemark, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode, StepProgress,
-    TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore,
+    TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, WrittenRemark,
 };
 use serde_json::{Value, json};
 
@@ -47,6 +47,24 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
                 "title": "Finish the login",
                 "branch": "feature/login",
             }),
+        ),
+        (
+            Operation::TaskReopen(TaskReopen {
+                project: "demo".to_owned(),
+                task: 1,
+                workflow: None,
+            }),
+            "task.reopen",
+            address.clone(),
+        ),
+        (
+            Operation::TaskReopen(TaskReopen {
+                project: "demo".to_owned(),
+                task: 1,
+                workflow: Some("fix".to_owned()),
+            }),
+            "task.reopen",
+            json!({"project": "demo", "task": 1, "workflow": "fix"}),
         ),
         (
             Operation::TaskList(TaskList {
@@ -201,6 +219,10 @@ fn params_with_an_unknown_field_or_two_restore_points_are_refused() {
             &json!({"project": "demo", "task": 1, "verbose": true}),
         ),
         request_line(
+            "task.reopen",
+            &json!({"project": "demo", "task": 1, "branch": "feature/login"}),
+        ),
+        request_line(
             "task.restore",
             &json!({"project": "demo", "task": 1, "to": {"before_turn": 2, "before_restore": 41}}),
         ),
@@ -243,17 +265,23 @@ fn a_task_address_is_written_as_the_project_a_slash_and_the_number() {
 }
 
 #[test]
-fn a_listed_task_names_its_step_or_its_outcome() {
+fn a_listed_task_names_its_step_or_its_outcome_and_the_task_it_continues() {
     let running = ListedTask {
         project: "demo".to_owned(),
         task: 1,
         title: "Add the cursor".to_owned(),
         step: Some("plan".to_owned()),
         outcome: None,
+        continues: None,
     };
     let closed = ListedTask {
         step: None,
         outcome: Some(TaskOutcome::Abandoned),
+        ..running.clone()
+    };
+    let continuing = ListedTask {
+        task: 2,
+        continues: Some(1),
         ..running.clone()
     };
 
@@ -265,6 +293,21 @@ fn a_listed_task_names_its_step_or_its_outcome() {
         serde_json::to_value(&closed).unwrap(),
         json!({"project": "demo", "task": 1, "title": "Add the cursor", "outcome": "abandoned"})
     );
+    let written = serde_json::to_value(&continuing).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "project": "demo",
+            "task": 2,
+            "title": "Add the cursor",
+            "step": "plan",
+            "continues": 1,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<ListedTask>(written).unwrap(),
+        continuing
+    );
 }
 
 #[test]
@@ -275,6 +318,8 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         title: "Add the cursor".to_owned(),
         workflow: "feature".to_owned(),
         outcome: None,
+        continues: None,
+        continued_by: None,
         last_turn: 3,
         copy: Some(ShownCopy {
             directory: "/copies/demo-1".to_owned(),
@@ -326,6 +371,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 }),
             },
         ],
+        remarks: Vec::new(),
         stalled: None,
     };
 
@@ -370,6 +416,58 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                     "progress": "waiting",
                     "gate": {"commands": ["make lint"], "state": "not_run"},
                 },
+            ],
+        })
+    );
+    assert_eq!(serde_json::from_value::<ShownTask>(json).unwrap(), shown);
+}
+
+#[test]
+fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_over_yet() {
+    let shown = ShownTask {
+        project: "demo".to_owned(),
+        task: 2,
+        title: "Add the cursor".to_owned(),
+        workflow: "feature".to_owned(),
+        outcome: Some(TaskOutcome::Done),
+        continues: Some(1),
+        continued_by: Some(3),
+        last_turn: 3,
+        copy: None,
+        branch: None,
+        steps: Vec::new(),
+        remarks: vec![
+            WrittenRemark {
+                text: "Name the cursor".to_owned(),
+                file: Some("src/feed.rs".to_owned()),
+                line: Some(12),
+            },
+            WrittenRemark {
+                text: "Too long".to_owned(),
+                file: None,
+                line: None,
+            },
+        ],
+        stalled: None,
+    };
+
+    let json = serde_json::to_value(&shown).unwrap();
+
+    assert_eq!(
+        json,
+        json!({
+            "project": "demo",
+            "task": 2,
+            "title": "Add the cursor",
+            "workflow": "feature",
+            "outcome": "done",
+            "continues": 1,
+            "continued_by": 3,
+            "last_turn": 3,
+            "steps": [],
+            "remarks": [
+                {"text": "Name the cursor", "file": "src/feed.rs", "line": 12},
+                {"text": "Too long"},
             ],
         })
     );

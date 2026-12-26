@@ -1,6 +1,7 @@
 use artel_core::attention::{
     AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
 };
+use artel_core::settings::ProjectSettings;
 use artel_core::task::{
     FailedCommand, NewTask, Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState,
     last_lines,
@@ -9,7 +10,7 @@ use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
     AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
     ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
-    StepProgress, TaskAddress, TaskCreate, TaskList, TaskRestore,
+    StepProgress, TaskAddress, TaskCreate, TaskList, TaskRestore, WrittenRemark,
 };
 use artel_worktree::Checkpoint;
 use jiff::Timestamp;
@@ -32,24 +33,38 @@ impl Daemon {
             return Err(DaemonError::EmptyTitle.into());
         }
         let copies = self.copies_of(&project)?;
-        let project_directory = self
-            .data_directory
-            .project_directory(&project)
-            .map_err(DaemonError::from)?;
         let project_settings = self.project_settings(&project)?;
-        let template = WorkflowTemplate::find(
-            &workflow,
-            &project_directory,
-            &self.data_directory,
-            project_settings.roles(),
-        )
-        .map_err(DaemonError::from)?;
+        let template = self.workflow_template(&project, &workflow, &project_settings)?;
         if let Some(branch) = &branch {
             self.refuse_the_branch_of_an_open_task(&project, branch)?;
             copies
-                .refuse_a_branch_unfit_for_a_copy(branch)
+                .refuse_a_branch_unfit_for_a_copy(branch, None)
                 .map_err(DaemonError::from)?;
         }
+        let new_task = NewTask {
+            number: self.next_number_in(&project),
+            title: title.to_owned(),
+            existing_branch: branch,
+            continuation: None,
+        };
+        self.begin_task(project, new_task, &template, &project_settings)
+    }
+
+    pub(super) fn workflow_template(
+        &self,
+        project: &str,
+        workflow: &str,
+        project_settings: &ProjectSettings,
+    ) -> Result<WorkflowTemplate, DaemonError> {
+        Ok(WorkflowTemplate::find(
+            workflow,
+            &self.data_directory.project_directory(project)?,
+            &self.data_directory,
+            project_settings.roles(),
+        )?)
+    }
+
+    pub(super) fn next_number_in(&self, project: &str) -> u64 {
         let last_number_in_the_project = self
             .tasks
             .keys()
@@ -57,21 +72,22 @@ impl Daemon {
             .map(|task| task.task)
             .max()
             .unwrap_or(0);
+        last_number_in_the_project + 1
+    }
+
+    pub(super) fn begin_task(
+        &mut self,
+        project: String,
+        new_task: NewTask,
+        template: &WorkflowTemplate,
+        project_settings: &ProjectSettings,
+    ) -> Result<Answer, ResponseError> {
         let task = TaskAddress {
             project,
-            task: last_number_in_the_project + 1,
+            task: new_task.number,
         };
-        let mut creation = TaskState::creation(
-            NewTask {
-                number: task.task,
-                title: title.to_owned(),
-                existing_branch: branch,
-            },
-            &template,
-            &project_settings,
-            Timestamp::now(),
-        )
-        .into_iter();
+        let mut creation =
+            TaskState::creation(new_task, template, project_settings, Timestamp::now()).into_iter();
         let Some(task_created) = creation.next() else {
             return Err(ResponseError::internal_error(
                 "the creation of a task gave no event",
@@ -91,7 +107,7 @@ impl Daemon {
         Answer::of(self.listed_task(&task)?)
     }
 
-    fn refuse_the_branch_of_an_open_task(
+    pub(super) fn refuse_the_branch_of_an_open_task(
         &self,
         project: &str,
         branch: &str,
@@ -161,16 +177,30 @@ impl Daemon {
                 }
             })
             .collect();
+        let next_task = self.task_that_continues(task);
+        let remarks = if next_task.is_none() {
+            run.state
+                .remarks()
+                .iter()
+                .cloned()
+                .map(WrittenRemark::from)
+                .collect()
+        } else {
+            Vec::new()
+        };
         Answer::of(ShownTask {
             project: task.project.clone(),
             task: task.task,
             title: run.state.title().to_owned(),
             workflow: run.history.workflow().to_owned(),
             outcome: run.state.outcome(),
+            continues: run.history.continues(),
+            continued_by: next_task.map(|next_task| next_task.task),
             last_turn: run.state.last_turn(),
             copy: run.history.copy().cloned(),
             branch: run.shown_branch(),
             steps,
+            remarks,
             stalled: run.stalled.clone(),
         })
     }
@@ -223,10 +253,9 @@ impl Daemon {
             (None, Some(line)) => return Err(DaemonError::RemarkLineWithoutFile { line }.into()),
             (None, None) => None,
         };
-        self.command_of_the_human(
-            &TaskAddress { project, task },
-            TaskCommand::AddRemark(Remark { text, place }),
-        )
+        let task = TaskAddress { project, task };
+        self.refuse_a_continued_task(&task)?;
+        self.command_of_the_human(&task, TaskCommand::AddRemark(Remark { text, place }))
     }
 
     pub(super) fn restore_task(
@@ -481,7 +510,7 @@ impl Daemon {
         Ok(outputs.join("\n"))
     }
 
-    fn text_of_body(
+    pub(super) fn text_of_body(
         &self,
         task: &TaskAddress,
         body: Option<BodyReference>,
@@ -535,5 +564,6 @@ fn listed(task: &TaskAddress, run: &TaskRun) -> ListedTask {
         title: run.state.title().to_owned(),
         step: run.state.current_step().map(|step| step.id.clone()),
         outcome: run.state.outcome(),
+        continues: run.history.continues(),
     }
 }

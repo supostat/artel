@@ -1,7 +1,7 @@
 use artel_proto::{
-    Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, CopyScript,
-    Event, EventKind, FinishedSync, Occurrence, ProviderFailure, SignalSource, StepMode,
-    SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
+    Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, ContinuedTask,
+    CopyScript, Event, EventKind, FinishedSync, Occurrence, ProviderFailure, SignalSource,
+    StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -70,6 +70,19 @@ fn task_created_carries_its_steps_whole() {
         finish: Some(TaskFinish::Branch),
         sync: Some(SyncPolicy::Merge),
         branch: Some("feature/login".to_owned()),
+        continues: Some(ContinuedTask { task: 3 }),
+        remarks: vec![
+            WrittenRemark {
+                text: "Курсор теряется.".to_owned(),
+                file: Some("src/journal.rs".to_owned()),
+                line: Some(42),
+            },
+            WrittenRemark {
+                text: "Нет теста на обрыв.".to_owned(),
+                file: None,
+                line: None,
+            },
+        ],
     });
 
     assert_eq!(
@@ -108,6 +121,11 @@ fn task_created_carries_its_steps_whole() {
             "finish": "branch",
             "sync": "merge",
             "branch": "feature/login",
+            "continues": { "task": 3 },
+            "remarks": [
+                { "text": "Курсор теряется.", "file": "src/journal.rs", "line": 42 },
+                { "text": "Нет теста на обрыв." },
+            ],
         })
     );
 }
@@ -129,6 +147,8 @@ fn every_policy_of_the_sync_is_written_by_the_name_it_has_in_the_settings() {
             finish: Some(TaskFinish::Branch),
             sync: Some(policy),
             branch: None,
+            continues: None,
+            remarks: Vec::new(),
         });
 
         assert_eq!(json["sync"], written);
@@ -136,7 +156,7 @@ fn every_policy_of_the_sync_is_written_by_the_name_it_has_in_the_settings() {
 }
 
 #[test]
-fn task_created_without_a_branch_reads_as_a_task_on_a_new_one() {
+fn task_created_by_an_earlier_version_reads_as_a_task_on_a_new_branch_that_continues_nothing() {
     let written_by_an_earlier_version = json!({
         "type": "task_created",
         "title": "Подписка с курсором",
@@ -158,6 +178,8 @@ fn task_created_without_a_branch_reads_as_a_task_on_a_new_one() {
             finish: None,
             sync: None,
             branch: None,
+            continues: None,
+            remarks: Vec::new(),
         }
     );
     assert_eq!(
@@ -683,11 +705,11 @@ fn absent_optional_fields_of_a_kind_are_not_written() {
             json!({ "type": "gate_command_finished", "command": "cargo test" }),
         ),
         (
-            EventKind::RemarkAdded {
+            EventKind::RemarkAdded(WrittenRemark {
                 text: "Нет теста на обрыв.".to_owned(),
                 file: None,
                 line: None,
-            },
+            }),
             json!({ "type": "remark_added", "text": "Нет теста на обрыв." }),
         ),
         (
@@ -709,11 +731,11 @@ fn absent_optional_fields_of_a_kind_are_not_written() {
 
 #[test]
 fn remark_with_a_place_carries_its_file_and_line() {
-    let json = written_and_read_back(EventKind::RemarkAdded {
+    let json = written_and_read_back(EventKind::RemarkAdded(WrittenRemark {
         text: "Курсор теряется.".to_owned(),
         file: Some("src/journal.rs".to_owned()),
         line: Some(42),
-    });
+    }));
 
     assert_eq!(
         kind_fields(&json),

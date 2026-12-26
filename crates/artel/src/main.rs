@@ -152,6 +152,9 @@ async fn run_task_command(
                 .create_task(&project, &workflow, &title, branch.as_deref())
                 .await?
         }
+        TaskCommand::Reopen { task, workflow } => {
+            client.reopen_task(&task, workflow.as_deref()).await?
+        }
         TaskCommand::List { project } => {
             for task in client.list_tasks(project).await? {
                 print_line(&listed_task_line(&task)?)?;

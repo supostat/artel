@@ -1,0 +1,38 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "draft\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Draft the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is drafted." } }
+
+[[turn]]
+expect = ["Name the cursor"]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is named." } }
+
+[[turn]]
+expect = ["Mention the cursor"]
+
+[[turn.action]]
+write_file = { path = "README.md", content = "Cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Mention the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is mentioned." } }

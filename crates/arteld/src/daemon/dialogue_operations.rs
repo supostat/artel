@@ -162,8 +162,7 @@ impl Daemon {
         if run.state.outcome().is_none() {
             return Err(DaemonError::CopyOfOpenTask { task }.into());
         }
-        let teardown_is_not_over = run.work.is_some() || !run.state.pending_effects().is_empty();
-        if teardown_is_not_over {
+        if run.teardown_is_not_over() {
             return Err(DaemonError::TaskIsBusy { task }.into());
         }
         let copies = self.copies_of(&task.project)?;

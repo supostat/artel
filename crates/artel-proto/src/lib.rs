@@ -12,6 +12,7 @@ mod checked_branch;
 mod chosen_answer;
 #[cfg(feature = "client")]
 mod client_error;
+mod continued_task;
 mod copy_script;
 mod daemon_frame;
 mod daemon_greeting;
@@ -68,10 +69,12 @@ mod task_create;
 mod task_finish;
 mod task_list;
 mod task_outcome;
+mod task_reopen;
 mod task_restore;
 mod task_step;
 mod worktree_list;
 mod worktree_remove;
+mod written_remark;
 
 pub use agent_reach::AgentReach;
 pub use agent_variable::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
@@ -87,6 +90,7 @@ pub use checked_branch::CheckedBranch;
 pub use chosen_answer::ChosenAnswer;
 #[cfg(feature = "client")]
 pub use client_error::ClientError;
+pub use continued_task::ContinuedTask;
 pub use copy_script::CopyScript;
 pub use daemon_frame::DaemonFrame;
 pub use daemon_greeting::DaemonGreeting;
@@ -141,7 +145,9 @@ pub use task_create::TaskCreate;
 pub use task_finish::TaskFinish;
 pub use task_list::TaskList;
 pub use task_outcome::TaskOutcome;
+pub use task_reopen::TaskReopen;
 pub use task_restore::TaskRestore;
 pub use task_step::TaskStep;
 pub use worktree_list::WorktreeList;
 pub use worktree_remove::WorktreeRemove;
+pub use written_remark::WrittenRemark;

@@ -4,9 +4,9 @@ mod branch_sync;
 use std::collections::BTreeMap;
 
 use artel_proto::{
-    AttentionReason, BodyReference, CheckKind, CopyScript, Event, EventKind, Occurrence,
-    ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome,
-    TaskStep,
+    AttentionReason, BodyReference, CheckKind, ContinuedTask, CopyScript, Event, EventKind,
+    Occurrence, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish,
+    TaskOutcome, TaskStep, WrittenRemark,
 };
 use jiff::Timestamp;
 
@@ -38,8 +38,8 @@ use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
-    BranchObstacle, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer, QueuedMessage,
-    ReadySignal, Remark, RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal,
+    BranchObstacle, Continuation, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer,
+    QueuedMessage, ReadySignal, Remark, Rework, SessionOpening, TaskCommand, TaskCommandRefusal,
     TestCountFinding, TurnPrompt,
 };
 use crate::attention::{
@@ -101,7 +101,12 @@ impl TaskState {
             number,
             title,
             existing_branch,
+            continuation,
         } = new_task;
+        let (continues, remarks) = match continuation {
+            Some(Continuation { task, remarks }) => (Some(ContinuedTask { task }), remarks),
+            None => (None, Vec::new()),
+        };
         let plan = TaskPlan {
             title,
             steps: template
@@ -131,6 +136,8 @@ impl TaskState {
                 finish: plan.finish,
                 sync: plan.sync,
                 branch: existing_branch,
+                continues,
+                remarks: remarks.into_iter().map(WrittenRemark::from).collect(),
             },
         );
         let mut occurrences = vec![created];
@@ -579,7 +586,7 @@ impl TaskState {
             EventKind::MessageRemoved { message } => self.messages.remove_unsent(*message),
             EventKind::MessageDelivered { message } => self.messages.confirm_delivery(*message),
             EventKind::ModeSwitched { mode } => self.switch_mode(*mode),
-            EventKind::RemarkAdded { text, file, line } => self.add_remark(text, file, *line),
+            EventKind::RemarkAdded(remark) => self.add_remark(Remark::from(remark)),
             EventKind::StepApproved => self.approve_step(),
             EventKind::StepRejected => self.reject_step(),
             EventKind::AttentionRaised { reason } => {
@@ -1495,15 +1502,9 @@ impl TaskState {
         }
     }
 
-    fn add_remark(&mut self, text: &str, file: &Option<String>, line: Option<u32>) {
-        if self.step_is_under_review() {
-            self.remarks.push(Remark {
-                text: text.to_owned(),
-                place: file.as_ref().map(|file| RemarkPlace {
-                    file: file.clone(),
-                    line,
-                }),
-            });
+    fn add_remark(&mut self, remark: Remark) {
+        if self.takes_remarks() {
+            self.remarks.push(remark);
         }
     }
 
@@ -2494,19 +2495,10 @@ impl TaskState {
                 }
             }
             TaskCommand::AddRemark(remark) => {
-                self.refuse_unless_under_review()?;
-                let (file, line) = match remark.place {
-                    Some(place) => (Some(place.file), place.line),
-                    None => (None, None),
-                };
-                self.occurrence_on_current_step(
-                    time,
-                    EventKind::RemarkAdded {
-                        text: remark.text,
-                        file,
-                        line,
-                    },
-                )
+                if !self.takes_remarks() {
+                    return Err(TaskCommandRefusal::NoStepUnderReview { task: self.number });
+                }
+                self.occurrence_on_current_step(time, EventKind::RemarkAdded(remark.into()))
             }
             TaskCommand::ApproveStep => {
                 self.refuse_unless_under_review()?;
@@ -2992,6 +2984,10 @@ impl TaskState {
 
     fn step_is_under_review(&self) -> bool {
         matches!(self.phase(), Some(StepPhase::AwaitingApproval(_)))
+    }
+
+    fn takes_remarks(&self) -> bool {
+        self.step_is_under_review() || matches!(self.activity, Activity::Closed { .. })
     }
 
     fn takes_the_ready_signal_of_the_human(&self) -> bool {

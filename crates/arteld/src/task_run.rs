@@ -149,6 +149,10 @@ impl TaskRun {
         )
     }
 
+    pub fn teardown_is_not_over(&self) -> bool {
+        self.work.is_some() || !self.state.pending_effects().is_empty()
+    }
+
     pub fn has_a_turn_or_work_in_progress(&self) -> bool {
         self.work.is_some()
             || self

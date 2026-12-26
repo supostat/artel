@@ -71,6 +71,7 @@ impl TaskInJournal {
                 number: TASK_NUMBER,
                 title: TASK_TITLE.to_owned(),
                 existing_branch: None,
+                continuation: None,
             },
             &project.feature_template,
             &project.settings,

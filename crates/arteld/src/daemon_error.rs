@@ -96,6 +96,24 @@ pub enum DaemonError {
     CopyHoldsUncommittedChanges { task: TaskAddress },
     #[error("branch {branch} belongs to task {task}, which is not closed")]
     BranchOfOpenTask { branch: String, task: TaskAddress },
+    #[error("task {task} is not closed: only a closed task can be reopened")]
+    ReopeningOfOpenTask { task: TaskAddress },
+    #[error("task {task} is continued by task {next_task}: go on with that one")]
+    TaskAlreadyContinued {
+        task: TaskAddress,
+        next_task: TaskAddress,
+    },
+    #[error("task {task} has no branch to go on with: it was closed before its copy was created")]
+    TaskWithoutBranch { task: TaskAddress },
+    #[error("task {task} was abandoned: only a task that is done can be reopened")]
+    ReopeningOfAbandonedTask { task: TaskAddress },
+    #[error("task {task} has no remarks: add what the next task is to work on and reopen it then")]
+    NoRemarksToWorkOn { task: TaskAddress },
+    #[error(
+        "the working copy of task {task} holds uncommitted changes: \
+         commit them or remove the copy, then reopen the task"
+    )]
+    UncommittedChangesNotCarriedOver { task: TaskAddress },
     #[error("a remark names line {line} without the file the line is in")]
     RemarkLineWithoutFile { line: u32 },
     #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
@@ -149,6 +167,12 @@ impl DaemonError {
                         | CopyError::BranchOpenElsewhere { .. }
                 )
                 | Self::BranchOfOpenTask { .. }
+                | Self::ReopeningOfOpenTask { .. }
+                | Self::TaskAlreadyContinued { .. }
+                | Self::TaskWithoutBranch { .. }
+                | Self::ReopeningOfAbandonedTask { .. }
+                | Self::NoRemarksToWorkOn { .. }
+                | Self::UncommittedChangesNotCarriedOver { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
                 | Self::RemarkLineWithoutFile { .. }

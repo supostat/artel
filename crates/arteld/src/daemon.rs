@@ -5,6 +5,7 @@ mod dialogue_operations;
 mod step_check;
 mod task_execution;
 mod task_operations;
+mod task_reopening;
 
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, Permissions};
@@ -220,6 +221,7 @@ impl Daemon {
                 self.subscribe(connection, events_subscribe)
             }
             Operation::TaskCreate(task_create) => self.create_task(task_create),
+            Operation::TaskReopen(task_reopen) => self.reopen_task(task_reopen),
             Operation::TaskList(task_list) => self.list_tasks(&task_list),
             Operation::TaskShow(task) => self.show_task(&task),
             Operation::TaskStop(task) => self.command_of_the_human(&task, TaskCommand::Stop),

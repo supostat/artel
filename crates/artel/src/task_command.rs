@@ -18,6 +18,22 @@ pub enum TaskCommand {
         )]
         branch: Option<String>,
     },
+    #[command(
+        about = "Go on with a task that is done: a new task works on its remarks on the same branch"
+    )]
+    Reopen {
+        #[arg(
+            value_name = "PROJECT/NUMBER",
+            help = "Address of the closed task; `artel review remark` adds remarks to it"
+        )]
+        task: TaskAddress,
+        #[arg(
+            long,
+            value_name = "NAME",
+            help = "Workflow template of the new task instead of the one of the closed task"
+        )]
+        workflow: Option<String>,
+    },
     #[command(about = "List the tasks")]
     List {
         #[arg(long, value_name = "NAME", help = "Only the tasks of this project")]

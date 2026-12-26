@@ -4,7 +4,7 @@ use artel_core::attention::DecisionOption;
 use artel_core::task::{
     Effect, HarnessNote, Remark, RemarkPlace, Rework, TaskCommand, TaskCommandRefusal, TurnPrompt,
 };
-use artel_proto::{AttentionReason, EventKind, TaskOutcome};
+use artel_proto::{AttentionReason, EventKind, TaskOutcome, WrittenRemark};
 use task_in_journal::{TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds};
 
 const IMPLEMENT_THEN_REVIEW_WITH_ONE_RETURN: &str = r#"
@@ -92,11 +92,11 @@ fn remarks_pile_up_while_the_step_is_under_review() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::RemarkAdded {
+        [EventKind::RemarkAdded(WrittenRemark {
             text: "Курсор теряется при пустом журнале.".to_owned(),
             file: Some("src/journal.rs".to_owned()),
             line: Some(42),
-        }]
+        })]
     );
     assert_eq!(
         task.state().remarks(),

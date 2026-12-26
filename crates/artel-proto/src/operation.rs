@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     AttentionAnswer, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove, ResponseError,
     ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate, TaskList,
-    TaskRestore, WorktreeList, WorktreeRemove,
+    TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -15,6 +15,7 @@ const PROJECT_LIST: &str = "project.list";
 const AGENT_LIST: &str = "agent.list";
 const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 const TASK_CREATE: &str = "task.create";
+const TASK_REOPEN: &str = "task.reopen";
 const TASK_LIST: &str = "task.list";
 const TASK_SHOW: &str = "task.show";
 const TASK_STOP: &str = "task.stop";
@@ -43,6 +44,7 @@ pub enum Operation {
     AgentList,
     EventsSubscribe(EventsSubscribe),
     TaskCreate(TaskCreate),
+    TaskReopen(TaskReopen),
     TaskList(TaskList),
     TaskShow(TaskAddress),
     TaskStop(TaskAddress),
@@ -73,6 +75,7 @@ impl Operation {
             Self::AgentList => AGENT_LIST,
             Self::EventsSubscribe(_) => EVENTS_SUBSCRIBE,
             Self::TaskCreate(_) => TASK_CREATE,
+            Self::TaskReopen(_) => TASK_REOPEN,
             Self::TaskList(_) => TASK_LIST,
             Self::TaskShow(_) => TASK_SHOW,
             Self::TaskStop(_) => TASK_STOP,
@@ -102,6 +105,7 @@ impl Operation {
             Self::ProjectList | Self::AgentList | Self::AttentionList => Ok(Value::Null),
             Self::EventsSubscribe(events_subscribe) => serde_json::to_value(events_subscribe),
             Self::TaskCreate(task_create) => serde_json::to_value(task_create),
+            Self::TaskReopen(task_reopen) => serde_json::to_value(task_reopen),
             Self::TaskList(task_list) => serde_json::to_value(task_list),
             Self::TaskShow(task)
             | Self::TaskStop(task)
@@ -131,6 +135,7 @@ impl Operation {
             AGENT_LIST => without_params(method, &params).map(|()| Self::AgentList),
             EVENTS_SUBSCRIBE => params_of(method, params).map(Self::EventsSubscribe),
             TASK_CREATE => params_of(method, params).map(Self::TaskCreate),
+            TASK_REOPEN => params_of(method, params).map(Self::TaskReopen),
             TASK_LIST => params_of(method, object_of(params)).map(Self::TaskList),
             TASK_SHOW => params_of(method, params).map(Self::TaskShow),
             TASK_STOP => params_of(method, params).map(Self::TaskStop),

@@ -503,6 +503,48 @@ fn copy_with_uncommitted_changes_is_removed_only_on_confirmation() {
 }
 
 #[test]
+fn copy_whose_directory_was_deleted_by_hand_is_removed_and_frees_its_branch() {
+    let repository = DemoRepository::new();
+    let copies = repository.copies("");
+    let copy = copies.create(TASK, TITLE).unwrap();
+    fs::remove_dir_all(copy.directory()).unwrap();
+
+    let has_uncommitted_changes = copy.has_uncommitted_changes().unwrap();
+    copies.remove(TASK, UncommittedChanges::Keep).unwrap();
+    let next_copy = copies.create_on_existing_branch(TASK + 1, BRANCH).unwrap();
+
+    assert!(!has_uncommitted_changes);
+    assert_eq!(copies.list().unwrap(), [next_copy]);
+}
+
+#[test]
+fn removal_of_a_copy_that_may_be_gone_already_is_repeatable_and_keeps_uncommitted_work() {
+    let repository = DemoRepository::new();
+    let copies = repository.copies("");
+    let copy = copies.create(TASK, TITLE).unwrap();
+    let draft = copy.directory().join("draft.txt");
+    write(&draft, "draft\n");
+
+    let refusal = copies
+        .remove_if_present(TASK, UncommittedChanges::Keep)
+        .unwrap_err();
+    let draft_after_the_refusal = read(&draft);
+    fs::remove_file(&draft).unwrap();
+    for _ in 0..2 {
+        copies
+            .remove_if_present(TASK, UncommittedChanges::Keep)
+            .unwrap();
+    }
+
+    assert!(
+        matches!(refusal, CopyError::UncommittedChanges { task: TASK }),
+        "{refusal}"
+    );
+    assert_eq!(draft_after_the_refusal, "draft\n");
+    assert_eq!(copies.list().unwrap(), []);
+}
+
+#[test]
 fn edit_of_a_tracked_file_counts_as_an_uncommitted_change() {
     let repository = DemoRepository::new();
     let copies = repository.copies("");

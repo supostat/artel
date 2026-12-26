@@ -1,6 +1,6 @@
 use artel_proto::{
     BranchCommit, CheckedBranch, ListedTask, Restoration, ShownBranch, ShownStep, ShownTask,
-    TaskOutcome,
+    TaskOutcome, WrittenRemark,
 };
 
 use crate::wire_name::wire_name;
@@ -8,13 +8,17 @@ use crate::wire_name::wire_name;
 const MADE_BEFORE_THE_TASK: &str = "made before the task";
 
 pub fn listed_task_line(task: &ListedTask) -> Result<String, serde_json::Error> {
-    Ok(format!(
+    let mut line = format!(
         "{}/{}\t{}\t{}",
         task.project,
         task.task,
         whereabouts(task.outcome, task.step.as_deref())?,
         task.title
-    ))
+    );
+    if let Some(continued_task) = task.continues {
+        line.push_str(&format!("\tcontinues {}/{continued_task}", task.project));
+    }
+    Ok(line)
 }
 
 pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Error> {
@@ -27,8 +31,14 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
         format!("{}/{}\t{}", task.project, task.task, task.title),
         format!("workflow\t{}", task.workflow),
         format!("state\t{}", whereabouts(task.outcome, current_step)?),
-        format!("turns\t{}", task.last_turn),
     ];
+    if let Some(continued_task) = task.continues {
+        lines.push(format!("continues\t{}/{continued_task}", task.project));
+    }
+    if let Some(next_task) = task.continued_by {
+        lines.push(format!("continued by\t{}/{next_task}", task.project));
+    }
+    lines.push(format!("turns\t{}", task.last_turn));
     if let Some(copy) = &task.copy {
         lines.push(format!(
             "copy\t{}\tbranch {}\tbase {}",
@@ -44,7 +54,22 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     for step in &task.steps {
         lines.push(step_line(step)?);
     }
+    lines.extend(task.remarks.iter().flat_map(remark_lines));
     Ok(lines)
+}
+
+fn remark_lines(remark: &WrittenRemark) -> Vec<String> {
+    let place = match (&remark.file, remark.line) {
+        (Some(file), Some(line)) => format!("{file}:{line}"),
+        (Some(file), None) => file.clone(),
+        (None, _) => "no file".to_owned(),
+    };
+    let mut lines_of_the_text = remark.text.lines();
+    let first_line = lines_of_the_text.next().unwrap_or_default();
+    [format!("remark\t{place}\t{first_line}")]
+        .into_iter()
+        .chain(lines_of_the_text.map(|line| format!("\ttext\t{line}")))
+        .collect()
 }
 
 fn branch_lines(branch: &ShownBranch) -> Vec<String> {

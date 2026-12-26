@@ -392,6 +392,7 @@ async fn tasks_are_numbered_per_project_and_listed_with_their_steps() {
                 title: TASK_TITLE.to_owned(),
                 step: None,
                 outcome: Some(TaskOutcome::Abandoned),
+                continues: None,
             },
             ListedTask {
                 project: PROJECT.to_owned(),
@@ -399,6 +400,7 @@ async fn tasks_are_numbered_per_project_and_listed_with_their_steps() {
                 title: "Second task".to_owned(),
                 step: Some("plan".to_owned()),
                 outcome: None,
+                continues: None,
             },
         ]
     );

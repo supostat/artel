@@ -11,4 +11,6 @@ pub struct ListedTask {
     pub step: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<TaskOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continues: Option<u64>,
 }

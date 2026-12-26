@@ -62,7 +62,7 @@ impl ProjectCopies {
         task: u64,
         branch: &str,
     ) -> Result<TaskCopy, CopyError> {
-        self.refuse_a_branch_unfit_for_a_copy(branch)?;
+        self.refuse_a_branch_unfit_for_a_copy(branch, None)?;
         let directory = self.directory_for_a_copy(task, &LocalBranch::named(branch).reference())?;
         self.git().output_of(&[
             OsStr::new("worktree"),
@@ -75,7 +75,11 @@ impl ProjectCopies {
         self.with_paths_outside_git(TaskCopy::new(task, directory, Some(branch.to_owned())))
     }
 
-    pub fn refuse_a_branch_unfit_for_a_copy(&self, branch: &str) -> Result<(), CopyError> {
+    pub fn refuse_a_branch_unfit_for_a_copy(
+        &self,
+        branch: &str,
+        copy_to_be_replaced: Option<&TaskCopy>,
+    ) -> Result<(), CopyError> {
         let local_branch = LocalBranch::named(branch);
         if !local_branch.exists_in(&self.git())? {
             return Err(CopyError::NoSuchLocalBranch {
@@ -88,11 +92,15 @@ impl ProjectCopies {
             });
         }
         match local_branch.directory_it_is_open_in(&self.git())? {
-            Some(directory) => Err(CopyError::BranchOpenElsewhere {
-                branch: branch.to_owned(),
-                directory,
-            }),
-            None => Ok(()),
+            Some(directory)
+                if copy_to_be_replaced.is_none_or(|copy| copy.directory() != directory) =>
+            {
+                Err(CopyError::BranchOpenElsewhere {
+                    branch: branch.to_owned(),
+                    directory,
+                })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -168,6 +176,17 @@ impl ProjectCopies {
             ])?,
         };
         Ok(())
+    }
+
+    pub fn remove_if_present(
+        &self,
+        task: u64,
+        uncommitted_changes: UncommittedChanges,
+    ) -> Result<(), CopyError> {
+        match self.of_task(task)? {
+            Some(_) => self.remove(task, uncommitted_changes),
+            None => Ok(()),
+        }
     }
 
     fn start_point(&self) -> &str {

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod raw_connection;
+
 use std::fs;
 use std::io::Read;
 use std::os::unix::net::UnixStream;

@@ -3,7 +3,9 @@ use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
 pub enum ReviewCommand {
-    #[command(about = "Add a remark to the step under review")]
+    #[command(
+        about = "Add a remark to the step under review or to a closed task that is to be reopened"
+    )]
     Remark {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
         task: TaskAddress,

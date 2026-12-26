@@ -644,6 +644,98 @@ fn commits_made_before_the_task_are_counted_and_named_apart_from_the_new_ones() 
 }
 
 #[test]
+fn closed_task_with_remarks_is_reopened_and_both_tasks_show_the_link() {
+    let stage = TaskStage::with_one_agent(arteld(), "remarks-worked-off");
+    create_a_task_on(&stage, STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    stage.write_workflow(
+        "fix",
+        &STEP_WITHOUT_A_GATE_FOR_THE_FEATURE.replace("implement", "fix"),
+    );
+    stage.events_with(2, "copy_script_finished");
+
+    let without_remarks = artel(&stage, &["task", "reopen", "web/1"]);
+    let remarked = printed_by(
+        &stage,
+        &[
+            "review",
+            "remark",
+            "web/1",
+            "Name the cursor\nand keep it short",
+            "--file",
+            "feature.txt",
+            "--line",
+            "1",
+        ],
+    );
+    printed_by(&stage, &["review", "remark", "web/1", "Mention it"]);
+    let shown_with_remarks = printed_by(&stage, &["task", "show", "web/1"]);
+    let reopened = printed_by(&stage, &["task", "reopen", "web/1", "--workflow", "fix"]);
+    stage.events_with(4, "copy_script_finished");
+    let shown_first = printed_by(&stage, &["task", "show", "web/1"]);
+    let shown_second = printed_by(&stage, &["task", "show", "web/2"]);
+    let listed = printed_by(&stage, &["task", "list"]);
+    let reopened_again = artel(&stage, &["task", "reopen", "web/1"]);
+
+    assert_eq!(
+        (without_remarks.exit_code, without_remarks.errors.as_str()),
+        (
+            Some(1),
+            "artel: arteld refused: task web/1 has no remarks: \
+             add what the next task is to work on and reopen it then\n"
+        )
+    );
+    assert_eq!(remarked, "web/1\tdone\tAdd the cursor\n");
+    assert!(
+        shown_with_remarks.ends_with(
+            "\nstep\timplement\tpassed\tauto\trole implement\tno gate\n\
+             remark\tfeature.txt:1\tName the cursor\n\
+             \ttext\tand keep it short\n\
+             remark\tno file\tMention it\n"
+        ),
+        "{shown_with_remarks}"
+    );
+    assert_eq!(
+        reopened,
+        "web/2\ton step fix\tAdd the cursor\tcontinues web/1\n"
+    );
+    assert!(
+        shown_first.starts_with(
+            "web/1\tAdd the cursor\n\
+             workflow\tfeature\n\
+             state\tdone\n\
+             continued by\tweb/2\n\
+             turns\t1\n\
+             branch\ttask/1-add-the-cursor\t"
+        ),
+        "{shown_first}"
+    );
+    assert!(!shown_first.contains("\nremark\t"), "{shown_first}");
+    assert!(
+        shown_second.starts_with(
+            "web/2\tAdd the cursor\n\
+             workflow\tfix\n\
+             state\tdone\n\
+             continues\tweb/1\n\
+             turns\t1\n\
+             copy\t"
+        ),
+        "{shown_second}"
+    );
+    assert_eq!(
+        listed,
+        "web/1\tdone\tAdd the cursor\n\
+         web/2\tdone\tAdd the cursor\tcontinues web/1\n"
+    );
+    assert_eq!(
+        (reopened_again.exit_code, reopened_again.errors.as_str()),
+        (
+            Some(1),
+            "artel: arteld refused: task web/1 is continued by task web/2: go on with that one\n"
+        )
+    );
+}
+
+#[test]
 fn address_that_names_no_task_is_refused_before_or_by_the_daemon() {
     let stage = stage_with_a_task("green-gate", PLAN_THEN_IMPLEMENT);
 

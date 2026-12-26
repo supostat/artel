@@ -47,7 +47,11 @@ impl TaskCopy {
     }
 
     pub fn has_uncommitted_changes(&self) -> Result<bool, CopyError> {
-        Ok(!self.uncommitted_files()?.is_empty())
+        let directory_is_left = self
+            .directory
+            .try_exists()
+            .map_err(CopyError::io(&self.directory))?;
+        Ok(directory_is_left && !self.uncommitted_files()?.is_empty())
     }
 
     pub fn uncommitted_files(&self) -> Result<Vec<String>, CopyError> {

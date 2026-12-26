@@ -3,7 +3,7 @@ mod task_client;
 mod task_stage;
 
 use artel_proto::{
-    ChosenAnswer, EventKind, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
+    ChosenAnswer, EventKind, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome, WrittenRemark,
 };
 use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, names_of};
@@ -88,21 +88,21 @@ async fn rejection_with_three_remarks_reaches_the_agent_as_one_turn_on_the_retur
     assert_eq!(
         remarks,
         [
-            &EventKind::RemarkAdded {
+            &EventKind::RemarkAdded(WrittenRemark {
                 text: "Name the cursor".to_owned(),
                 file: Some("feature.txt".to_owned()),
                 line: Some(1),
-            },
-            &EventKind::RemarkAdded {
+            }),
+            &EventKind::RemarkAdded(WrittenRemark {
                 text: "Mention the cursor".to_owned(),
                 file: Some("README.md".to_owned()),
                 line: None,
-            },
-            &EventKind::RemarkAdded {
+            }),
+            &EventKind::RemarkAdded(WrittenRemark {
                 text: "Keep it short".to_owned(),
                 file: None,
                 line: None,
-            },
+            }),
         ]
     );
     let [step_returned] = events_named(&events, "step_returned")[..] else {

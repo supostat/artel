@@ -3,9 +3,7 @@ mod daemon_stage;
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use artel_core::data_directory::DataDirectory;
@@ -14,34 +12,10 @@ use artel_proto::{
     AgentReach, ClientError, Event, EventFeed, EventKind, KnownCapabilities, ListedProject,
     Occurrence, OperatorClient, PROTOCOL_VERSION,
 };
+use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
 use jiff::Timestamp;
 use serde_json::{Value, json};
-
-const REFUSED: i64 = -32000;
-
-struct RawConnection {
-    lines_of_the_daemon: BufReader<UnixStream>,
-    to_the_daemon: UnixStream,
-}
-
-impl RawConnection {
-    fn open(stage: &DaemonStage) -> Self {
-        let stream = UnixStream::connect(stage.operator_socket()).unwrap();
-        stream.set_read_timeout(Some(LONGEST_WAIT)).unwrap();
-        Self {
-            lines_of_the_daemon: BufReader::new(stream.try_clone().unwrap()),
-            to_the_daemon: stream,
-        }
-    }
-
-    fn answer_to(&mut self, request: Value) -> Value {
-        writeln!(self.to_the_daemon, "{request}").unwrap();
-        let mut line = String::new();
-        self.lines_of_the_daemon.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-}
 
 fn stage() -> DaemonStage {
     DaemonStage::new(env!("CARGO_BIN_EXE_arteld"))
@@ -205,13 +179,7 @@ async fn a_branch_that_cannot_be_taken_is_a_refusal_and_not_a_failure_of_the_dae
             "open-elsewhere",
         ],
     );
-    let mut connection = RawConnection::open(&stage);
-    connection.answer_to(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "hello",
-        "params": {"protocol_version": PROTOCOL_VERSION},
-    }));
+    let mut connection = RawConnection::greeted(&stage);
     let mut code_of_the_answer_about = |branch: &str| {
         connection.answer_to(json!({
             "jsonrpc": "2.0",

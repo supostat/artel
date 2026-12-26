@@ -3,7 +3,7 @@ use artel_proto::BodyReference;
 use super::words_of_the_human::words_of_the_human;
 use super::{
     BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, QuestionAnswer, ReadyBranchPurpose,
-    Remark, Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines,
+    Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines, remark_list,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,21 +276,7 @@ fn rework_text(step: &str, rework: &Rework) -> String {
         )
     };
     if !rework.remarks.is_empty() {
-        text.push_str("\n\nRemarks:");
-        for (remark, ordinal) in rework.remarks.iter().zip(1..) {
-            let ordinal: usize = ordinal;
-            text.push_str(&format!("\n{ordinal}. {}", remark_text(remark)));
-        }
+        text.push_str(&format!("\n\n{}", remark_list(&rework.remarks)));
     }
     text
-}
-
-fn remark_text(remark: &Remark) -> String {
-    match &remark.place {
-        Some(place) => match place.line {
-            Some(line) => format!("{}:{line}: {}", place.file, remark.text),
-            None => format!("{}: {}", place.file, remark.text),
-        },
-        None => remark.text.clone(),
-    }
 }
