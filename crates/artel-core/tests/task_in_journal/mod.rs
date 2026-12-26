@@ -4,8 +4,8 @@ mod demo_project;
 
 use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::task::{
-    Effect, HarnessNote, ReadySignal, SessionOpening, TaskCommand, TaskCommandRefusal, TaskState,
-    TurnPrompt,
+    Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, TaskCommand, TaskCommandRefusal,
+    TaskState, TurnPrompt,
 };
 use artel_proto::{
     BodyReference, CheckedBranch, CopyScript, Event, EventKind, FinishedSync, MessageDelivery,
@@ -67,8 +67,11 @@ impl TaskInJournal {
 
     fn creation_in(project: &DemoProject) -> Vec<Occurrence> {
         TaskState::creation(
-            TASK_NUMBER,
-            TASK_TITLE,
+            NewTask {
+                number: TASK_NUMBER,
+                title: TASK_TITLE.to_owned(),
+                existing_branch: None,
+            },
             &project.feature_template,
             &project.settings,
             project.opened_at,

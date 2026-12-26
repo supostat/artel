@@ -14,7 +14,7 @@ use artel_proto::{
     AgentReach, ClientError, Event, EventFeed, EventKind, KnownCapabilities, ListedProject,
     Occurrence, OperatorClient, PROTOCOL_VERSION,
 };
-use daemon_stage::{DaemonStage, LONGEST_WAIT};
+use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -176,6 +176,70 @@ fn an_operation_before_hello_is_refused_and_names_the_missing_greeting() {
         message.contains("`agent.list` came before `hello`"),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn a_branch_that_cannot_be_taken_is_a_refusal_and_not_a_failure_of_the_daemon() {
+    let stage = stage();
+    stage.write_shared_config(
+        "[agents.silent]\nkind = \"acp\"\ncommand = [\"false\"]\n[roles]\nimplement = [\"silent\"]\n",
+    );
+    stage.write_into_data_directory(
+        "workflows/feature.toml",
+        "name = \"feature\"\n[[step]]\nid = \"implement\"\ninstruction = \"Implement it.\"\n",
+    );
+    let _daemon = stage.start_daemon();
+    register(&stage, "web").await;
+    let repository = stage.root().join("web-repository");
+    for branch in ["taken-by-a-task", "open-elsewhere"] {
+        git(&repository, &["branch", "--quiet", branch]);
+    }
+    let own_directory = stage.root().join("own-copy");
+    git(
+        &repository,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            own_directory.to_str().unwrap(),
+            "open-elsewhere",
+        ],
+    );
+    let mut connection = RawConnection::open(&stage);
+    connection.answer_to(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "hello",
+        "params": {"protocol_version": PROTOCOL_VERSION},
+    }));
+    let mut code_of_the_answer_about = |branch: &str| {
+        connection.answer_to(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "task.create",
+            "params": {
+                "project": "web",
+                "workflow": "feature",
+                "title": "Add the cursor",
+                "branch": branch,
+            },
+        }))["error"]["code"]
+            .clone()
+    };
+
+    let code_of_the_first_task = code_of_the_answer_about("taken-by-a-task");
+    let codes_of_refusals = [
+        "taken-by-a-task",
+        "no-such-branch",
+        "main",
+        "open-elsewhere",
+    ]
+    .map(|branch| (branch, code_of_the_answer_about(branch)));
+
+    assert_eq!(code_of_the_first_task, Value::Null);
+    for (branch, code) in codes_of_refusals {
+        assert_eq!(code, REFUSED, "{branch}");
+    }
 }
 
 #[test]

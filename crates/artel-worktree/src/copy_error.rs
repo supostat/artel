@@ -42,6 +42,13 @@ pub enum CopyError {
         "branch {branch} is open in {directory}: switch that directory to another branch first"
     )]
     BranchOpenElsewhere { branch: String, directory: PathBuf },
+    #[error("there is no local branch {branch} in the repository")]
+    NoSuchLocalBranch { branch: String },
+    #[error(
+        "branch {branch} is the main branch of the project, a task does not work on it: \
+         the main branch is `worktree.base` or, without it, the branch the repository stands on"
+    )]
+    MainBranchNotForTasks { branch: String },
     #[error("main branch {reference} does not exist")]
     MainBranchNotFound { reference: String },
     #[error("the working copy does not stand on branch {branch} of the task")]

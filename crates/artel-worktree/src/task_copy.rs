@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::ended_command::EndedCommand;
 use super::git::Git;
+use super::local_branch::LocalBranch;
 use super::{
     BranchCommit, BranchLag, BranchState, Checkpoint, CopyError, ScriptOutcome, ScriptWatch,
     UnfinishedOperation,
@@ -207,7 +208,7 @@ impl TaskCopy {
             return Err(CopyError::CheckpointNotFound { reference });
         }
         self.refuse_a_branch_open_elsewhere(branch_of_the_task)?;
-        let branch_reference = reference_of_branch(branch_of_the_task);
+        let branch_reference = LocalBranch::named(branch_of_the_task).reference();
         let commit_before_the_restore =
             self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
         if let Some(unfinished_operation) = UnfinishedOperation::found_in(&self.git())? {
@@ -258,25 +259,18 @@ impl TaskCopy {
     }
 
     fn refuse_a_branch_open_elsewhere(&self, branch: &str) -> Result<(), CopyError> {
-        let directory_with_the_branch = PathBuf::from(self.git().output_of(&[
-            "for-each-ref",
-            "--format=%(worktreepath)",
-            &reference_of_branch(branch),
-        ])?);
-        let is_open_elsewhere = !directory_with_the_branch.as_os_str().is_empty()
-            && directory_with_the_branch != self.directory;
-        if is_open_elsewhere {
-            return Err(CopyError::BranchOpenElsewhere {
+        match LocalBranch::named(branch).directory_it_is_open_in(&self.git())? {
+            Some(directory) if directory != self.directory => Err(CopyError::BranchOpenElsewhere {
                 branch: branch.to_owned(),
-                directory: directory_with_the_branch,
-            });
+                directory,
+            }),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn commits_of_branch(&self, branch: &str, base: &str) -> Result<Vec<BranchCommit>, CopyError> {
-        let branch_reference = reference_of_branch(branch);
-        if !self.reference_exists(&branch_reference)? {
+        let local_branch = LocalBranch::named(branch);
+        if !local_branch.exists_in(&self.git())? {
             return Ok(Vec::new());
         }
         let commits = self.git().output_of(&[
@@ -284,7 +278,7 @@ impl TaskCopy {
             "--no-show-signature",
             "--reverse",
             BranchCommit::LOG_FORMAT,
-            &format!("{base}..{branch_reference}"),
+            &format!("{base}..{}", local_branch.reference()),
             "--",
         ])?;
         Ok(commits
@@ -361,8 +355,4 @@ fn copy_with_its_modification_time(source: &Path, destination: &Path) -> io::Res
         .write(true)
         .open(destination)?
         .set_modified(fs::metadata(source)?.modified()?)
-}
-
-fn reference_of_branch(branch: &str) -> String {
-    format!("refs/heads/{branch}")
 }

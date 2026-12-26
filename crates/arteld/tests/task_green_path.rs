@@ -374,7 +374,7 @@ async fn tasks_are_numbered_per_project_and_listed_with_their_steps() {
     let first = created_task(&mut client, "feature").await;
     stage.events_with(1, "turn_ended");
     soon(client.abandon_task(&first)).await.unwrap();
-    let second = soon(client.create_task(PROJECT, "feature", "  Second task  "))
+    let second = soon(client.create_task(PROJECT, "feature", "  Second task  ", None))
         .await
         .unwrap();
     stage.events_with(2, "step_entered");
@@ -420,15 +420,15 @@ async fn requests_about_what_does_not_exist_are_refused() {
     };
 
     assert_eq!(
-        refusal_of(soon(client.create_task("ghost", "feature", TASK_TITLE)).await),
+        refusal_of(soon(client.create_task("ghost", "feature", TASK_TITLE, None)).await),
         "project `ghost` is not registered"
     );
     assert_eq!(
-        refusal_of(soon(client.create_task(PROJECT, "feature", "  ")).await),
+        refusal_of(soon(client.create_task(PROJECT, "feature", "  ", None)).await),
         "the title of a task is empty"
     );
     assert!(
-        refusal_of(soon(client.create_task(PROJECT, "hotfix", TASK_TITLE)).await)
+        refusal_of(soon(client.create_task(PROJECT, "hotfix", TASK_TITLE, None)).await)
             .contains("hotfix")
     );
     assert_eq!(

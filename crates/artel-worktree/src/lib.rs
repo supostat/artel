@@ -11,6 +11,7 @@ mod copy_settings;
 mod copy_settings_error;
 mod ended_command;
 mod git;
+mod local_branch;
 mod project_copies;
 mod script_outcome;
 mod script_watch;

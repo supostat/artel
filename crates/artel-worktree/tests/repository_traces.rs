@@ -162,6 +162,45 @@ fn main_copy_stays_clean_and_keeps_its_files_config_and_hooks() {
 }
 
 #[test]
+fn copy_on_an_existing_branch_leaves_the_main_copy_its_config_and_the_references_alone() {
+    let repository = repository_with_a_remote_and_a_hook();
+    let main_copy = repository.main_copy();
+    git(
+        &main_copy,
+        &[
+            "branch",
+            "--quiet",
+            "--no-track",
+            "feature/login",
+            "origin/main",
+        ],
+    );
+    let files_before = contents_of_files_under(&main_copy);
+    let config_before = fs::read(main_copy.join(".git/config")).unwrap();
+    let hooks_before = contents_of_files_under(&main_copy.join(".git/hooks"));
+    let references_before = git(&main_copy, &["for-each-ref"]);
+    let branch_before = git(&main_copy, &["symbolic-ref", "HEAD"]);
+    let copies = repository.copies(WHOLE_SECTION);
+
+    copies
+        .create_on_existing_branch(TASK, "feature/login")
+        .unwrap();
+    copies.remove(TASK, UncommittedChanges::Discard).unwrap();
+
+    assert_eq!(contents_of_files_under(&main_copy), files_before);
+    assert_eq!(
+        fs::read(main_copy.join(".git/config")).unwrap(),
+        config_before
+    );
+    assert_eq!(
+        contents_of_files_under(&main_copy.join(".git/hooks")),
+        hooks_before
+    );
+    assert_eq!(git(&main_copy, &["for-each-ref"]), references_before);
+    assert_eq!(git(&main_copy, &["symbolic-ref", "HEAD"]), branch_before);
+}
+
+#[test]
 fn branches_references_and_checkpoints_do_not_carry_the_product_name() {
     let repository = repository_with_a_remote_and_a_hook();
     let main_copy = repository.main_copy();

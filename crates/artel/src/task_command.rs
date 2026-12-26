@@ -11,6 +11,12 @@ pub enum TaskCommand {
         workflow: String,
         #[arg(help = "Title of the task")]
         title: String,
+        #[arg(
+            long,
+            value_name = "NAME",
+            help = "Work on this existing local branch instead of a new one"
+        )]
+        branch: Option<String>,
     },
     #[command(about = "List the tasks")]
     List {

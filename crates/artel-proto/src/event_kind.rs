@@ -38,6 +38,8 @@ pub enum EventKind {
         finish: Option<TaskFinish>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sync: Option<SyncPolicy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
     },
     StepEntered,
     StepPassed,

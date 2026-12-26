@@ -28,9 +28,25 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
                 project: "demo".to_owned(),
                 workflow: "feature".to_owned(),
                 title: "Add the cursor".to_owned(),
+                branch: None,
             }),
             "task.create",
             json!({"project": "demo", "workflow": "feature", "title": "Add the cursor"}),
+        ),
+        (
+            Operation::TaskCreate(TaskCreate {
+                project: "demo".to_owned(),
+                workflow: "feature".to_owned(),
+                title: "Finish the login".to_owned(),
+                branch: Some("feature/login".to_owned()),
+            }),
+            "task.create",
+            json!({
+                "project": "demo",
+                "workflow": "feature",
+                "title": "Finish the login",
+                "branch": "feature/login",
+            }),
         ),
         (
             Operation::TaskList(TaskList {

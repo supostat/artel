@@ -2,7 +2,8 @@ use artel_core::attention::{
     AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
 };
 use artel_core::task::{
-    FailedCommand, Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState, last_lines,
+    FailedCommand, NewTask, Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState,
+    last_lines,
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
@@ -23,13 +24,14 @@ impl Daemon {
             project,
             workflow,
             title,
+            branch,
         } = task_create;
         self.journal(&project)?;
         let title = title.trim();
         if title.is_empty() {
             return Err(DaemonError::EmptyTitle.into());
         }
-        self.copies_of(&project)?;
+        let copies = self.copies_of(&project)?;
         let project_directory = self
             .data_directory
             .project_directory(&project)
@@ -42,6 +44,12 @@ impl Daemon {
             project_settings.roles(),
         )
         .map_err(DaemonError::from)?;
+        if let Some(branch) = &branch {
+            self.refuse_the_branch_of_an_open_task(&project, branch)?;
+            copies
+                .refuse_a_branch_unfit_for_a_copy(branch)
+                .map_err(DaemonError::from)?;
+        }
         let last_number_in_the_project = self
             .tasks
             .keys()
@@ -54,8 +62,11 @@ impl Daemon {
             task: last_number_in_the_project + 1,
         };
         let mut creation = TaskState::creation(
-            task.task,
-            title,
+            NewTask {
+                number: task.task,
+                title: title.to_owned(),
+                existing_branch: branch,
+            },
             &template,
             &project_settings,
             Timestamp::now(),
@@ -78,6 +89,25 @@ impl Daemon {
         }
         self.let_the_task_move_again(&task);
         Answer::of(self.listed_task(&task)?)
+    }
+
+    fn refuse_the_branch_of_an_open_task(
+        &self,
+        project: &str,
+        branch: &str,
+    ) -> Result<(), DaemonError> {
+        let open_task_on_the_branch = self.tasks.iter().find(|(task, run)| {
+            task.project == project
+                && run.state.outcome().is_none()
+                && run.history.branch() == Some(branch)
+        });
+        match open_task_on_the_branch {
+            Some((task, _)) => Err(DaemonError::BranchOfOpenTask {
+                branch: branch.to_owned(),
+                task: task.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn list_tasks(&self, task_list: &TaskList) -> Result<Answer, ResponseError> {

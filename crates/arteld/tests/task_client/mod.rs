@@ -31,7 +31,15 @@ pub async fn client_after_a_restart(task_stage: &TaskStage) -> OperatorClient {
 }
 
 pub async fn created_task(client: &mut OperatorClient, workflow: &str) -> TaskAddress {
-    let created = soon(client.create_task(PROJECT, workflow, TASK_TITLE))
+    created_task_on(client, workflow, None).await
+}
+
+pub async fn created_task_on(
+    client: &mut OperatorClient,
+    workflow: &str,
+    existing_branch: Option<&str>,
+) -> TaskAddress {
+    let created = soon(client.create_task(PROJECT, workflow, TASK_TITLE, existing_branch))
         .await
         .unwrap();
     TaskAddress {

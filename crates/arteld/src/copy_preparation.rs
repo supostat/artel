@@ -1,6 +1,8 @@
 use artel_proto::ShownCopy;
 use artel_worktree::{CopyError, ProjectCopies, ScriptOutcome, ScriptWatch, TaskCopy};
 
+use crate::branch_for_the_copy::BranchForTheCopy;
+
 pub struct CopyPreparation {
     pub copy_new_to_the_journal: Option<ShownCopy>,
     pub setup: Result<ScriptOutcome, String>,
@@ -16,12 +18,12 @@ impl CopyPreparation {
     pub fn of(
         copies: &ProjectCopies,
         task: u64,
-        title: &str,
+        branch: &BranchForTheCopy,
         copy_in_the_journal: CopyInTheJournal,
         watch: &impl ScriptWatch,
     ) -> Self {
         let (copy, copy_new_to_the_journal) =
-            match copy_of(copies, task, title, copy_in_the_journal) {
+            match copy_of(copies, task, branch, copy_in_the_journal) {
                 Ok(found_or_created) => found_or_created,
                 Err(failure) => {
                     return Self {
@@ -42,12 +44,15 @@ impl CopyPreparation {
 fn copy_of(
     copies: &ProjectCopies,
     task: u64,
-    title: &str,
+    branch: &BranchForTheCopy,
     copy_in_the_journal: CopyInTheJournal,
 ) -> Result<(TaskCopy, Option<ShownCopy>), CopyError> {
     let copy = match copies.of_task(task)? {
         Some(copy_left_by_an_earlier_preparation) => copy_left_by_an_earlier_preparation,
-        None => copies.create(task, title)?,
+        None => match branch {
+            BranchForTheCopy::New { title } => copies.create(task, title)?,
+            BranchForTheCopy::Existing { name } => copies.create_on_existing_branch(task, name)?,
+        },
     };
     if copy_in_the_journal == CopyInTheJournal::Recorded {
         return Ok((copy, None));

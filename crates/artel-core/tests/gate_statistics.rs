@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use artel_core::attention::{AttentionAnswer, DecisionOption};
 use artel_core::gate_statistics::{AgentInRole, GateStatistics, GateTally};
-use artel_core::task::{Effect, ReadySignal, TaskCommand, TaskState};
+use artel_core::task::{Effect, NewTask, ReadySignal, TaskCommand, TaskState};
 use artel_proto::{CopyScript, Event};
 use jiff::{SignedDuration, Timestamp};
 use task_in_journal::{DemoProject, SECONDS_BETWEEN_EVENTS, TaskInJournal};
@@ -64,8 +64,11 @@ impl TasksInJournal {
 
     fn create(&mut self, task_number: u64) {
         let creation = TaskState::creation(
-            task_number,
-            &format!("Задача {task_number}"),
+            NewTask {
+                number: task_number,
+                title: format!("Задача {task_number}"),
+                existing_branch: None,
+            },
             &self.project.feature_template,
             &self.project.settings,
             self.now,

@@ -553,6 +553,49 @@ fn lag_is_asked_about_and_the_refusal_is_shown_with_the_task() {
 }
 
 #[test]
+fn task_is_created_on_an_existing_branch_and_a_wrong_name_is_refused_with_the_reason() {
+    let stage = TaskStage::with_one_agent(arteld(), "work-committed-at-once");
+    git(&stage.repository(), &["branch", "--quiet", "feature/login"]);
+    stage.write_workflow("feature", STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    let create_on = |branch: &str| {
+        artel(
+            &stage,
+            &[
+                "task",
+                "create",
+                "web",
+                "feature",
+                "Add the cursor",
+                "--branch",
+                branch,
+            ],
+        )
+    };
+
+    let refused = create_on("no-such-branch");
+    let created = create_on("feature/login");
+    stage.events_with(1, "task_closed");
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
+
+    assert_eq!(
+        (refused.exit_code, refused.errors.as_str()),
+        (
+            Some(1),
+            "artel: arteld refused: there is no local branch no-such-branch in the repository\n"
+        )
+    );
+    assert_eq!(
+        (created.exit_code, created.output.as_str()),
+        (Some(0), "web/1\ton step implement\tAdd the cursor\n")
+    );
+    assert!(
+        shown.contains("\nbranch\tfeature/login\tcommits 1\n"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn address_that_names_no_task_is_refused_before_or_by_the_daemon() {
     let stage = stage_with_a_task("green-gate", PLAN_THEN_IMPLEMENT);
 

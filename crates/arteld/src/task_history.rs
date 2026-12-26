@@ -9,6 +9,7 @@ pub struct TaskHistory {
     task: u64,
     workflow: String,
     copy: Option<ShownCopy>,
+    existing_branch: Option<String>,
     branch: Option<String>,
     last_branch_check: Option<CheckedBranch>,
     unfinished_sync: Option<u64>,
@@ -38,6 +39,7 @@ impl TaskHistory {
             task,
             workflow: String::new(),
             copy: None,
+            existing_branch: None,
             branch: None,
             last_branch_check: None,
             unfinished_sync: None,
@@ -60,6 +62,10 @@ impl TaskHistory {
 
     pub fn copy(&self) -> Option<&ShownCopy> {
         self.copy.as_ref()
+    }
+
+    pub fn existing_branch(&self) -> Option<&str> {
+        self.existing_branch.as_deref()
     }
 
     pub fn branch(&self) -> Option<&str> {
@@ -108,7 +114,16 @@ impl TaskHistory {
             return;
         }
         match (&occurrence.kind, &occurrence.step) {
-            (EventKind::TaskCreated { workflow, .. }, _) => self.workflow = workflow.clone(),
+            (
+                EventKind::TaskCreated {
+                    workflow, branch, ..
+                },
+                _,
+            ) => {
+                self.workflow = workflow.clone();
+                self.existing_branch.clone_from(branch);
+                self.branch.clone_from(branch);
+            }
             (
                 EventKind::CopyCreated {
                     directory,

@@ -73,11 +73,13 @@ impl OperatorClient {
         project: &str,
         workflow: &str,
         title: &str,
+        existing_branch: Option<&str>,
     ) -> Result<ListedTask, ClientError> {
         self.call(Operation::TaskCreate(TaskCreate {
             project: project.to_owned(),
             workflow: workflow.to_owned(),
             title: title.to_owned(),
+            branch: existing_branch.map(str::to_owned),
         }))
         .await
     }

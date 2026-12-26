@@ -38,9 +38,9 @@ use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
-    BranchObstacle, Effect, FailedCommand, HarnessNote, QuestionAnswer, QueuedMessage, ReadySignal,
-    Remark, RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal, TestCountFinding,
-    TurnPrompt,
+    BranchObstacle, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer, QueuedMessage,
+    ReadySignal, Remark, RemarkPlace, Rework, SessionOpening, TaskCommand, TaskCommandRefusal,
+    TestCountFinding, TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
@@ -92,14 +92,18 @@ pub struct TaskState {
 
 impl TaskState {
     pub fn creation(
-        number: u64,
-        title: &str,
+        new_task: NewTask,
         template: &WorkflowTemplate,
         project_settings: &ProjectSettings,
         time: Timestamp,
     ) -> Vec<Occurrence> {
+        let NewTask {
+            number,
+            title,
+            existing_branch,
+        } = new_task;
         let plan = TaskPlan {
-            title: title.to_owned(),
+            title,
             steps: template
                 .steps()
                 .iter()
@@ -126,6 +130,7 @@ impl TaskState {
                 count: plan.test_count_command,
                 finish: plan.finish,
                 sync: plan.sync,
+                branch: existing_branch,
             },
         );
         let mut occurrences = vec![created];

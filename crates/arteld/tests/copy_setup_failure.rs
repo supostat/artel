@@ -140,7 +140,7 @@ async fn task_is_refused_while_the_settings_of_its_copy_are_wrong() {
     stage.write_project_config("[worktree]\nbranch = \"task/{slug}\"\n");
     let mut client = client_with_the_project(&stage).await;
 
-    let refusal = refusal_of(soon(client.create_task(PROJECT, "feature", TASK_TITLE)).await);
+    let refusal = refusal_of(soon(client.create_task(PROJECT, "feature", TASK_TITLE, None)).await);
 
     assert!(
         refusal.contains("field `worktree.branch` must be a branch name with {number} in it"),

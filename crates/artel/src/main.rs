@@ -146,7 +146,12 @@ async fn run_task_command(
             project,
             workflow,
             title,
-        } => client.create_task(&project, &workflow, &title).await?,
+            branch,
+        } => {
+            client
+                .create_task(&project, &workflow, &title, branch.as_deref())
+                .await?
+        }
         TaskCommand::List { project } => {
             for task in client.list_tasks(project).await? {
                 print_line(&listed_task_line(&task)?)?;

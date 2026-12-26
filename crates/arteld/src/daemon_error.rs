@@ -94,6 +94,8 @@ pub enum DaemonError {
          confirm that they may be discarded with the copy"
     )]
     CopyHoldsUncommittedChanges { task: TaskAddress },
+    #[error("branch {branch} belongs to task {task}, which is not closed")]
+    BranchOfOpenTask { branch: String, task: TaskAddress },
     #[error("a remark names line {line} without the file the line is in")]
     RemarkLineWithoutFile { line: u32 },
     #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
@@ -140,7 +142,13 @@ impl DaemonError {
                 | Self::EmptyTitle
                 | Self::TaskCommand(_)
                 | Self::CopySettings(_)
-                | Self::Copy(CopyError::CheckpointNotFound { .. })
+                | Self::Copy(
+                    CopyError::CheckpointNotFound { .. }
+                        | CopyError::NoSuchLocalBranch { .. }
+                        | CopyError::MainBranchNotForTasks { .. }
+                        | CopyError::BranchOpenElsewhere { .. }
+                )
+                | Self::BranchOfOpenTask { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
                 | Self::RemarkLineWithoutFile { .. }

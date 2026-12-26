@@ -5,10 +5,12 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use super::git::Git;
+use super::local_branch::LocalBranch;
 use super::{CopyError, CopySettings, TaskCopy, UncommittedChanges};
 
 const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
-const PLACES_OF_BRANCHES: [&str; 2] = ["refs/heads/", "refs/remotes/"];
+const PLACE_OF_LOCAL_BRANCHES: &str = "refs/heads/";
+const PLACE_OF_REMOTE_BRANCHES: &str = "refs/remotes/";
 
 #[derive(Debug, Clone)]
 pub struct ProjectCopies {
@@ -38,20 +40,9 @@ impl ProjectCopies {
     }
 
     pub fn create(&self, task: u64, title: &str) -> Result<TaskCopy, CopyError> {
-        let repository = self
-            .repository
-            .canonicalize()
-            .map_err(CopyError::io(&self.repository))?;
-        let root = resolved(&self.root)?;
-        if root.starts_with(&repository) {
-            return Err(CopyError::CopiesInsideRepository { root, repository });
-        }
-        let start_point = self.start_point();
-        self.refuse_unusable("share", self.settings.share(), &repository, start_point)?;
-        self.refuse_unusable("copy", self.settings.copy(), &repository, start_point)?;
-        fs::create_dir_all(&root).map_err(CopyError::io(&root))?;
-        let directory = root.join(format!("{}-{task}", self.project));
         let branch = self.settings.branch().branch_of(task, title);
+        let start_point = self.start_point();
+        let directory = self.directory_for_a_copy(task, start_point)?;
         self.git().output_of(&[
             OsStr::new("worktree"),
             OsStr::new("add"),
@@ -63,19 +54,46 @@ impl ProjectCopies {
             directory.as_os_str(),
             OsStr::new(start_point),
         ])?;
-        let copy = TaskCopy::new(task, directory, Some(branch));
-        for path in self.settings.share() {
-            let link = copy.directory().join(path);
-            create_parent_of(&link)?;
-            symlink(repository.join(path), &link).map_err(CopyError::io(&link))?;
+        self.with_paths_outside_git(TaskCopy::new(task, directory, Some(branch)))
+    }
+
+    pub fn create_on_existing_branch(
+        &self,
+        task: u64,
+        branch: &str,
+    ) -> Result<TaskCopy, CopyError> {
+        self.refuse_a_branch_unfit_for_a_copy(branch)?;
+        let directory = self.directory_for_a_copy(task, &LocalBranch::named(branch).reference())?;
+        self.git().output_of(&[
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("--quiet"),
+            OsStr::new("--"),
+            directory.as_os_str(),
+            OsStr::new(branch),
+        ])?;
+        self.with_paths_outside_git(TaskCopy::new(task, directory, Some(branch.to_owned())))
+    }
+
+    pub fn refuse_a_branch_unfit_for_a_copy(&self, branch: &str) -> Result<(), CopyError> {
+        let local_branch = LocalBranch::named(branch);
+        if !local_branch.exists_in(&self.git())? {
+            return Err(CopyError::NoSuchLocalBranch {
+                branch: branch.to_owned(),
+            });
         }
-        for path in self.settings.copy() {
-            let destination = copy.directory().join(path);
-            create_parent_of(&destination)?;
-            copy_recursively(&repository.join(path), &destination)?;
+        if self.is_the_main_branch(branch)? {
+            return Err(CopyError::MainBranchNotForTasks {
+                branch: branch.to_owned(),
+            });
         }
-        self.exclude_paths_git_does_not_ignore(&copy)?;
-        Ok(copy)
+        match local_branch.directory_it_is_open_in(&self.git())? {
+            Some(directory) => Err(CopyError::BranchOpenElsewhere {
+                branch: branch.to_owned(),
+                directory,
+            }),
+            None => Ok(()),
+        }
     }
 
     pub fn main_branch(&self) -> Result<Option<String>, CopyError> {
@@ -85,7 +103,7 @@ impl ProjectCopies {
             "--symbolic-full-name",
             self.start_point(),
         ])?;
-        let is_a_branch = PLACES_OF_BRANCHES
+        let is_a_branch = [PLACE_OF_LOCAL_BRANCHES, PLACE_OF_REMOTE_BRANCHES]
             .iter()
             .any(|place| reference.starts_with(place));
         Ok(is_a_branch.then_some(reference))
@@ -160,12 +178,59 @@ impl ProjectCopies {
         Git::in_directory(&self.repository)
     }
 
+    fn is_the_main_branch(&self, branch: &str) -> Result<bool, CopyError> {
+        let main_branch = self.main_branch()?;
+        Ok(main_branch.as_deref().and_then(name_without_its_place) == Some(branch))
+    }
+
+    fn resolved_repository(&self) -> Result<PathBuf, CopyError> {
+        self.repository
+            .canonicalize()
+            .map_err(CopyError::io(&self.repository))
+    }
+
+    fn directory_for_a_copy(
+        &self,
+        task: u64,
+        commit_of_the_copy: &str,
+    ) -> Result<PathBuf, CopyError> {
+        let repository = self.resolved_repository()?;
+        let root = resolved(&self.root)?;
+        if root.starts_with(&repository) {
+            return Err(CopyError::CopiesInsideRepository { root, repository });
+        }
+        for (key, paths) in [
+            ("share", self.settings.share()),
+            ("copy", self.settings.copy()),
+        ] {
+            self.refuse_unusable(key, paths, &repository, commit_of_the_copy)?;
+        }
+        fs::create_dir_all(&root).map_err(CopyError::io(&root))?;
+        Ok(root.join(format!("{}-{task}", self.project)))
+    }
+
+    fn with_paths_outside_git(&self, copy: TaskCopy) -> Result<TaskCopy, CopyError> {
+        let repository = self.resolved_repository()?;
+        for path in self.settings.share() {
+            let link = copy.directory().join(path);
+            create_parent_of(&link)?;
+            symlink(repository.join(path), &link).map_err(CopyError::io(&link))?;
+        }
+        for path in self.settings.copy() {
+            let destination = copy.directory().join(path);
+            create_parent_of(&destination)?;
+            copy_recursively(&repository.join(path), &destination)?;
+        }
+        self.exclude_paths_git_does_not_ignore(&copy)?;
+        Ok(copy)
+    }
+
     fn refuse_unusable(
         &self,
         key: &'static str,
         paths: &[String],
         repository: &Path,
-        start_point: &str,
+        commit_of_the_copy: &str,
     ) -> Result<(), CopyError> {
         for path in paths {
             let source = repository.join(path);
@@ -176,9 +241,13 @@ impl ProjectCopies {
                     repository: repository.to_owned(),
                 });
             }
-            let tracked_entry =
-                self.git()
-                    .output_of(&["ls-tree", "--name-only", start_point, "--", path])?;
+            let tracked_entry = self.git().output_of(&[
+                "ls-tree",
+                "--name-only",
+                commit_of_the_copy,
+                "--",
+                path,
+            ])?;
             if !tracked_entry.is_empty() {
                 return Err(CopyError::PathTrackedByRepository {
                     key,
@@ -228,6 +297,19 @@ impl ProjectCopies {
             .map(str::to_owned);
         Some(TaskCopy::new(task, directory.to_owned(), branch))
     }
+}
+
+fn name_without_its_place(reference: &str) -> Option<&str> {
+    reference
+        .strip_prefix(PLACE_OF_LOCAL_BRANCHES)
+        .or_else(|| name_on_the_remote(reference))
+}
+
+fn name_on_the_remote(reference: &str) -> Option<&str> {
+    let (_remote, name) = reference
+        .strip_prefix(PLACE_OF_REMOTE_BRANCHES)?
+        .split_once('/')?;
+    Some(name)
 }
 
 fn resolved(path: &Path) -> Result<PathBuf, CopyError> {

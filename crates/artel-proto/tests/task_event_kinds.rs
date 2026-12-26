@@ -69,6 +69,7 @@ fn task_created_carries_its_steps_whole() {
         count: Some("make count".to_owned()),
         finish: Some(TaskFinish::Branch),
         sync: Some(SyncPolicy::Merge),
+        branch: Some("feature/login".to_owned()),
     });
 
     assert_eq!(
@@ -106,6 +107,7 @@ fn task_created_carries_its_steps_whole() {
             "count": "make count",
             "finish": "branch",
             "sync": "merge",
+            "branch": "feature/login",
         })
     );
 }
@@ -126,10 +128,42 @@ fn every_policy_of_the_sync_is_written_by_the_name_it_has_in_the_settings() {
             count: None,
             finish: Some(TaskFinish::Branch),
             sync: Some(policy),
+            branch: None,
         });
 
         assert_eq!(json["sync"], written);
     }
+}
+
+#[test]
+fn task_created_without_a_branch_reads_as_a_task_on_a_new_one() {
+    let written_by_an_earlier_version = json!({
+        "type": "task_created",
+        "title": "Подписка с курсором",
+        "workflow": "feature",
+        "steps": [],
+    });
+
+    let read: EventKind = serde_json::from_value(written_by_an_earlier_version.clone()).unwrap();
+
+    assert_eq!(
+        read,
+        EventKind::TaskCreated {
+            title: "Подписка с курсором".to_owned(),
+            workflow: "feature".to_owned(),
+            steps: Vec::new(),
+            protect: Vec::new(),
+            base_gate: Vec::new(),
+            count: None,
+            finish: None,
+            sync: None,
+            branch: None,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(read).unwrap(),
+        written_by_an_earlier_version
+    );
 }
 
 #[test]

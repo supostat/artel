@@ -16,7 +16,9 @@ use tokio::sync::mpsc;
 
 use super::Daemon;
 use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
+use crate::branch_for_the_copy::BranchForTheCopy;
 use crate::branch_point::BranchPoint;
+use crate::changes_of_the_copy::ChangesOfTheCopy;
 use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
@@ -225,7 +227,14 @@ impl Daemon {
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
-        let title = run.state.title().to_owned();
+        let branch = match run.history.existing_branch() {
+            Some(name) => BranchForTheCopy::Existing {
+                name: name.to_owned(),
+            },
+            None => BranchForTheCopy::New {
+                title: run.state.title().to_owned(),
+            },
+        };
         let copy_in_the_journal = match run.history.copy() {
             Some(_) => CopyInTheJournal::Recorded,
             None => CopyInTheJournal::Missing,
@@ -235,7 +244,7 @@ impl Daemon {
         let task = task.clone();
         thread::spawn(move || {
             let preparation =
-                CopyPreparation::of(&copies, task.task, &title, copy_in_the_journal, &watch);
+                CopyPreparation::of(&copies, task.task, &branch, copy_in_the_journal, &watch);
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyPrepared(preparation),
@@ -338,7 +347,10 @@ impl Daemon {
                         changes_of_the_copy: copy_to_brief_on
                             .map(|copy_in_the_journal| {
                                 let branch_point = BranchPoint::of(&copy, &copy_in_the_journal)?;
-                                copy.changes_since(&branch_point.base)
+                                Ok::<_, CopyError>(ChangesOfTheCopy {
+                                    diff: copy.changes_since(&branch_point.base)?,
+                                    since_commit: branch_point.base,
+                                })
                             })
                             .transpose()?,
                     })
@@ -671,8 +683,10 @@ impl Daemon {
                 summaries_of_passed_steps.push((passed_step.step.clone(), summary));
             }
             let briefing = SessionBriefing {
+                another_session_worked_on_the_task: turn > 1,
+                branch_older_than_the_task: run.history.existing_branch().map(str::to_owned),
                 summaries_of_passed_steps,
-                changes_of_the_copy: changes_of_the_copy.unwrap_or_default(),
+                changes_of_the_copy,
             };
             if let Some(briefing_text) = briefing.text() {
                 text = format!("{briefing_text}\n\n{text}");

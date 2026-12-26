@@ -1,7 +1,9 @@
 mod agent_session;
+mod branch_for_the_copy;
 mod branch_point;
 mod branch_sync_watch;
 mod capabilities_of_agents;
+mod changes_of_the_copy;
 mod checked_step;
 mod command_line;
 mod command_list_run;
