@@ -17,7 +17,8 @@ use super::{
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
 const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@localhost";
 const LENGTH_OF_THE_STATUS_BEFORE_A_FILE: usize = 3;
-const MODE_OF_A_REPOSITORY_IN_A_TREE: &str = "160000 ";
+const MODE_OF_A_REPOSITORY_IN_A_TREE: &str = "160000";
+const EMPTY_FILE: &str = "/dev/null";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCopy {
@@ -409,8 +410,43 @@ impl TaskCopy {
     fn tree_of_the_files_as_they_are(&self) -> Result<String, CopyError> {
         let scratch_directory = scratch_directory()?;
         let git_on_scratch_index = self.git_on_a_copy_of_the_index_in(&scratch_directory)?;
+        self.link_repositories_without_commits(&git_on_scratch_index)?;
         git_on_scratch_index.output_of(&["add", "--all"])?;
         git_on_scratch_index.output_of(&["write-tree"])
+    }
+
+    fn link_repositories_without_commits(
+        &self,
+        git_on_scratch_index: &Git<'_>,
+    ) -> Result<(), CopyError> {
+        let untracked_paths = git_on_scratch_index.output_of(&[
+            "ls-files",
+            "--others",
+            "--killed",
+            "--exclude-standard",
+            "-z",
+        ])?;
+        let untracked_repositories = untracked_paths
+            .split_terminator('\0')
+            .filter_map(|path| path.strip_suffix('/'));
+        for repository in untracked_repositories {
+            let has_a_commit = Git::only_in_directory(&self.directory.join(repository))
+                .answers_yes(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
+            if has_a_commit {
+                continue;
+            }
+            let empty_tree = self
+                .git()
+                .output_of(&["hash-object", "-t", "tree", EMPTY_FILE])?;
+            git_on_scratch_index.output_of(&[
+                "update-index",
+                "--add",
+                "--replace",
+                "--cacheinfo",
+                &format!("{MODE_OF_A_REPOSITORY_IN_A_TREE},{empty_tree},{repository}"),
+            ])?;
+        }
+        Ok(())
     }
 
     fn git_on_a_copy_of_the_index_in(

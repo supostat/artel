@@ -189,7 +189,7 @@ fn layout_leaves_the_paths_outside_git_in_place() {
 
 #[test]
 fn copy_that_changed_after_it_was_saved_is_not_removed() {
-    let changes: [(&str, ChangeOfTheCopy); 5] = [
+    let changes: [(&str, ChangeOfTheCopy); 6] = [
         ("an edit", |directory| {
             write(&directory.join("src/app.txt"), "later edit\n");
         }),
@@ -205,6 +205,9 @@ fn copy_that_changed_after_it_was_saved_is_not_removed() {
                 &["update-index", "--assume-unchanged", "src/login.txt"],
             );
             write(&directory.join("src/login.txt"), "hidden edit\n");
+        }),
+        ("a repository without commits", |directory| {
+            start_a_repository_without_commits_in(&directory.join("tools/library"));
         }),
         ("a commit of the same files", |directory| {
             commit_everything(directory, "Commit after all");
@@ -339,22 +342,28 @@ fn copy_in_the_middle_of_an_operation_is_refused_with_its_name() {
     }
 }
 
-fn start_a_repository_in(directory: &Path) {
+fn start_a_repository_without_commits_in(directory: &Path) {
     fs::create_dir_all(directory).unwrap();
     git(directory, &["init", "--quiet"]);
     write(&directory.join("library.txt"), "library\n");
+}
+
+fn start_a_repository_in(directory: &Path) {
+    start_a_repository_without_commits_in(directory);
     commit_everything(directory, "Start the library");
 }
 
 #[test]
 fn repository_inside_the_copy_is_refused_by_its_path() {
+    let without_commits = ClosedTask::with_everything_committed();
+    start_a_repository_without_commits_in(&without_commits.directory().join("tools/library"));
     let never_committed = ClosedTask::with_everything_committed();
     start_a_repository_in(&never_committed.directory().join("tools/library"));
     let committed_as_a_link = ClosedTask::with_everything_committed();
     start_a_repository_in(&committed_as_a_link.directory().join("tools/library"));
     commit_everything(committed_as_a_link.directory(), "Add the library");
 
-    for closed_task in [never_committed, committed_as_a_link] {
+    for closed_task in [without_commits, never_committed, committed_as_a_link] {
         assert_eq!(
             closed_task.obstacle(),
             "tools/library in the working copy is a git repository of its own, \

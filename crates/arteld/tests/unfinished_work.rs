@@ -4,7 +4,7 @@ mod task_stage;
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use artel_proto::{
     AcceptedWork, CheckKind, ChosenAnswer, ContinuedTask, Event, EventKind, Occurrence,
@@ -684,4 +684,95 @@ async fn files_that_would_undo_a_later_commit_of_the_branch_are_left_in_a_checkp
         "cursor of the human\n"
     );
     assert!(!next_copy.join("notes.txt").exists());
+}
+
+async fn assert_the_human_can_leave_behind_a_copy(
+    spoil_the_copy: impl Fn(&StageWithUnfinishedWork, &Path),
+    obstacle: &str,
+) {
+    let stage = StageWithUnfinishedWork::new();
+    let mut client = client_with_the_project(&stage.stage).await;
+    let abandoned = stage.task_abandoned_half_way(&mut client).await;
+    let old_copy = stage.directory_of_the_copy_of(1);
+    spoil_the_copy(&stage, &old_copy);
+
+    let refusal = stage.refusal_to_reopen(&abandoned);
+    let next_task = reopened_with(&mut client, &abandoned, true).await;
+    let events = stage.stage.events_with(2, "copy_created");
+
+    assert!(refusal.contains(obstacle), "{refusal}");
+    assert!(
+        refusal.ends_with("confirm that its changes may be left behind"),
+        "{refusal}"
+    );
+    let (_, continued_task) = continued_by(&events, next_task.task);
+    let saved_work = continued_task.saved_work.unwrap();
+    assert_eq!(saved_work.uncommitted, UncommittedWork::LeftInTheCheckpoint);
+    for (file, contents) in UNFINISHED_FILES {
+        assert_eq!(
+            stage.file_in(&saved_work.checkpoint, file),
+            contents.trim_end()
+        );
+    }
+    let next_copy = stage.directory_of_the_copy_of(next_task.task);
+    assert_eq!(
+        git(&next_copy, &["symbolic-ref", "--short", "HEAD"]),
+        BRANCH
+    );
+    assert!(!next_copy.join("notes.txt").exists());
+    assert!(!old_copy.exists());
+}
+
+#[tokio::test]
+async fn copy_with_a_repository_inside_can_be_left_behind() {
+    assert_the_human_can_leave_behind_a_copy(
+        |_, copy| {
+            let library = copy.join("library");
+            write(&library.join("main.c"), "library\n");
+            git(&library, &["init", "--quiet"]);
+            git(&library, &["add", "--all"]);
+            git(&library, &["commit", "--quiet", "--message", "Start"]);
+        },
+        "library in the working copy is a git repository of its own",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn copy_with_a_repository_without_commits_inside_can_be_left_behind() {
+    assert_the_human_can_leave_behind_a_copy(
+        |_, copy| {
+            let library = copy.join("library");
+            write(&library.join("main.c"), "library\n");
+            git(&library, &["init", "--quiet"]);
+        },
+        "library in the working copy is a git repository of its own",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn copy_on_no_branch_can_be_left_behind() {
+    assert_the_human_can_leave_behind_a_copy(
+        |_, copy| {
+            git(copy, &["switch", "--quiet", "--detach"]);
+        },
+        "the working copy stands on no branch",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn copy_in_the_middle_of_a_merge_can_be_left_behind() {
+    assert_the_human_can_leave_behind_a_copy(
+        |stage, copy| {
+            stage.stage.commit_into_repository("feed.txt", "feed\n");
+            git(
+                copy,
+                &["merge", "--quiet", "--no-commit", "--no-ff", "main"],
+            );
+        },
+        "the working copy is in the middle of `git merge`",
+    )
+    .await;
 }

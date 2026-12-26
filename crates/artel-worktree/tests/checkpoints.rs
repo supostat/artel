@@ -190,6 +190,69 @@ fn restore_returns_the_files_and_the_branch_to_the_checkpoint() {
 }
 
 #[test]
+fn repository_without_commits_is_kept_as_a_link_next_to_the_other_files() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let copy = copy_in(&repository);
+    let directory = copy.directory();
+    write(&directory.join("notes/draft.txt"), "draft\n");
+    let in_place_of_a_file = "README.md";
+    let under_the_name_of_a_file = "src/app.txt/library";
+    let next_to_the_files = "tools/new, library";
+    let repositories = [
+        in_place_of_a_file,
+        under_the_name_of_a_file,
+        next_to_the_files,
+    ];
+    for file in ["README.md", "src/app.txt"] {
+        fs::remove_file(directory.join(file)).unwrap();
+    }
+    for path in repositories {
+        write(&directory.join(path).join("main.txt"), "library\n");
+        git(&directory.join(path), &["init", "--quiet"]);
+    }
+
+    copy.save_checkpoint(BEFORE_FIRST_TURN).unwrap();
+
+    assert_eq!(
+        files_of(&copy, REFERENCE_BEFORE_FIRST_TURN),
+        [
+            ".gitignore",
+            in_place_of_a_file,
+            "notes/draft.txt",
+            under_the_name_of_a_file,
+            next_to_the_files,
+        ]
+    );
+    for path in repositories {
+        let link = git(
+            directory,
+            &["ls-tree", REFERENCE_BEFORE_FIRST_TURN, "--", path],
+        );
+        assert!(link.starts_with("160000 commit "), "{link}");
+    }
+}
+
+#[test]
+fn restore_goes_past_a_repository_without_commits_and_leaves_it_in_place() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    let library = directory.join("tools/library");
+    write(&library.join("main.txt"), "library\n");
+    git(&library, &["init", "--quiet"]);
+
+    work.copy.restore(BEFORE_FIRST_TURN, 41, BRANCH).unwrap();
+
+    assert_eq!(read(&directory.join("src/app.txt")), "plan of the human\n");
+    assert!(!directory.join("scratch.txt").exists());
+    assert_eq!(read(&library.join("main.txt")), "library\n");
+    assert!(
+        files_of(&work.copy, "refs/checkpoints/7/before-restore-41")
+            .contains(&"tools/library".to_owned())
+    );
+}
+
+#[test]
 fn restore_leaves_ignored_files_and_paths_outside_git_in_place() {
     let repository = DemoRepository::with_paths_outside_git();
     let work = work_of_the_agent_after_the_first_checkpoint(&repository);
