@@ -62,7 +62,9 @@ impl CopyOfTheTask {
     }
 
     fn state(&self) -> BranchState {
-        self.copy.branch_state(BRANCH, &self.base).unwrap()
+        self.copy
+            .branch_state(BRANCH, &self.base, &self.base)
+            .unwrap()
     }
 
     fn unfinished_operation(&self) -> Option<UnfinishedOperation> {
@@ -102,11 +104,13 @@ fn commits_of_the_branch_are_named_with_author_and_subject_from_the_first_one() 
                 commit: first,
                 author: "Demo Author".to_owned(),
                 subject: "Rewrite the app".to_owned(),
+                earlier: false,
             },
             BranchCommit {
                 commit: second,
                 author: "Demo Author".to_owned(),
                 subject: "Add the notes".to_owned(),
+                earlier: false,
             },
         ]
     );

@@ -596,6 +596,54 @@ fn task_is_created_on_an_existing_branch_and_a_wrong_name_is_refused_with_the_re
 }
 
 #[test]
+fn commits_made_before_the_task_are_counted_and_named_apart_from_the_new_ones() {
+    let stage = TaskStage::with_one_agent(arteld(), "work-committed-at-once");
+    let repository = stage.repository();
+    git(
+        &repository,
+        &["switch", "--quiet", "--create", "feature/login"],
+    );
+    stage.commit_into_repository("login.txt", "login form");
+    stage.commit_into_repository("logout.txt", "logout button");
+    git(&repository, &["switch", "--quiet", "main"]);
+    let author = git(&repository, &["log", "-1", "--format=%an", "feature/login"]);
+    stage.write_workflow("feature", STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
+    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+
+    printed_by(
+        &stage,
+        &[
+            "task",
+            "create",
+            "web",
+            "feature",
+            "Add the cursor",
+            "--branch",
+            "feature/login",
+        ],
+    );
+    stage.events_with(1, "task_closed");
+    let shown = printed_by(&stage, &["task", "show", "web/1"]);
+
+    let commits = git(
+        &repository,
+        &["rev-list", "--reverse", "main..feature/login"],
+    );
+    let [login, logout, cursor] = commits.lines().collect::<Vec<_>>()[..] else {
+        panic!("three commits are on the branch: {commits}");
+    };
+    assert!(
+        shown.contains(&format!(
+            "\nbranch\tfeature/login\tcommits 3\t2 made before the task\n\
+             commit\t{login}\t{author}\tAdd login.txt\tmade before the task\n\
+             commit\t{logout}\t{author}\tAdd logout.txt\tmade before the task\n\
+             commit\t{cursor}\tAgent\tAdd the cursor\n"
+        )),
+        "{shown}"
+    );
+}
+
+#[test]
 fn address_that_names_no_task_is_refused_before_or_by_the_daemon() {
     let stage = stage_with_a_task("green-gate", PLAN_THEN_IMPLEMENT);
 

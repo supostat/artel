@@ -513,11 +513,20 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                 current_branch: Some("task/7-cursor".to_owned()),
                 unfinished_operation: Some("rebase".to_owned()),
                 uncommitted: vec!["src/app.rs".to_owned(), "notes/".to_owned()],
-                commits: vec![BranchCommit {
-                    commit: "0a1b2c".to_owned(),
-                    author: "Agent".to_owned(),
-                    subject: "Add the cursor".to_owned(),
-                }],
+                commits: vec![
+                    BranchCommit {
+                        commit: "3d4e5f".to_owned(),
+                        author: "Human".to_owned(),
+                        subject: "Start the cursor".to_owned(),
+                        earlier: true,
+                    },
+                    BranchCommit {
+                        commit: "0a1b2c".to_owned(),
+                        author: "Agent".to_owned(),
+                        subject: "Add the cursor".to_owned(),
+                        earlier: false,
+                    },
+                ],
                 lag: Some(BranchLag {
                     main_commit: "9f8e7d".to_owned(),
                     commits_behind: 2,
@@ -529,6 +538,12 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                 "unfinished_operation": "rebase",
                 "uncommitted": ["src/app.rs", "notes/"],
                 "commits": [
+                    {
+                        "commit": "3d4e5f",
+                        "author": "Human",
+                        "subject": "Start the cursor",
+                        "earlier": true,
+                    },
                     { "commit": "0a1b2c", "author": "Agent", "subject": "Add the cursor" },
                 ],
                 "lag": { "main_commit": "9f8e7d", "commits_behind": 2 },

@@ -152,6 +152,7 @@ fn ready_branch() -> CheckedBranch {
             commit: "c0ffee".to_owned(),
             author: "Agent".to_owned(),
             subject: "Add the cursor".to_owned(),
+            earlier: false,
         }],
         ..CheckedBranch::default()
     }

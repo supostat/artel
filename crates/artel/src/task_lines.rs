@@ -1,8 +1,11 @@
 use artel_proto::{
-    CheckedBranch, ListedTask, Restoration, ShownBranch, ShownStep, ShownTask, TaskOutcome,
+    BranchCommit, CheckedBranch, ListedTask, Restoration, ShownBranch, ShownStep, ShownTask,
+    TaskOutcome,
 };
 
 use crate::wire_name::wire_name;
+
+const MADE_BEFORE_THE_TASK: &str = "made before the task";
 
 pub fn listed_task_line(task: &ListedTask) -> Result<String, serde_json::Error> {
     Ok(format!(
@@ -53,6 +56,14 @@ fn branch_lines(branch: &ShownBranch) -> Vec<String> {
         branch.name,
         last_check.commits.len()
     );
+    let earlier_commits = last_check
+        .commits
+        .iter()
+        .filter(|commit| commit.earlier)
+        .count();
+    if earlier_commits > 0 {
+        branch_line.push_str(&format!("\t{earlier_commits} {MADE_BEFORE_THE_TASK}"));
+    }
     if let Some(lag) = &last_check.lag {
         branch_line.push_str(&format!(
             "\tbehind the main branch by {}",
@@ -68,12 +79,7 @@ fn branch_lines(branch: &ShownBranch) -> Vec<String> {
     if let Some(operation) = &last_check.unfinished_operation {
         branch_line.push_str(&format!("\tgit {operation} not finished"));
     }
-    let commits = last_check.commits.iter().map(|commit| {
-        format!(
-            "commit\t{}\t{}\t{}",
-            commit.commit, commit.author, commit.subject
-        )
-    });
+    let commits = last_check.commits.iter().map(commit_line);
     let uncommitted = last_check
         .uncommitted
         .iter()
@@ -83,6 +89,17 @@ fn branch_lines(branch: &ShownBranch) -> Vec<String> {
         .chain(commits)
         .chain(uncommitted)
         .collect()
+}
+
+fn commit_line(commit: &BranchCommit) -> String {
+    let mut line = format!(
+        "commit\t{}\t{}\t{}",
+        commit.commit, commit.author, commit.subject
+    );
+    if commit.earlier {
+        line.push_str(&format!("\t{MADE_BEFORE_THE_TASK}"));
+    }
+    line
 }
 
 fn place_of_a_misplaced_copy(

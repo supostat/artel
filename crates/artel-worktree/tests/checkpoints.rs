@@ -373,7 +373,7 @@ fn restore_in_the_middle_of_an_operation(start_the_operation: impl Fn(&Path)) {
     write(&directory.join("other.patch"), &format!("{patch}\n"));
     let unfinished_operation = || {
         work.copy
-            .branch_state(BRANCH, "main")
+            .branch_state(BRANCH, "main", "main")
             .unwrap()
             .unfinished_operation
     };

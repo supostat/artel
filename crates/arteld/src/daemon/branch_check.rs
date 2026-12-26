@@ -75,7 +75,11 @@ fn checked_branch_in(
     copy_in_the_journal: &ShownCopy,
 ) -> Result<CheckedBranch, CopyError> {
     let BranchPoint { base, lag } = BranchPoint::of(copy, copy_in_the_journal)?;
-    let branch_state = copy.branch_state(&copy_in_the_journal.branch, &base)?;
+    let branch_state = copy.branch_state(
+        &copy_in_the_journal.branch,
+        &base,
+        &copy_in_the_journal.base,
+    )?;
     Ok(CheckedBranch {
         current_branch: branch_state.current_branch,
         unfinished_operation: branch_state
@@ -90,6 +94,7 @@ fn checked_branch_in(
                 commit: commit.commit,
                 author: commit.author,
                 subject: commit.subject,
+                earlier: commit.earlier,
             })
             .collect(),
         lag: lag

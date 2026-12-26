@@ -144,7 +144,10 @@ impl BranchBehindMain {
     }
 
     fn standing(&self) -> Standing {
-        let state = self.copy.branch_state(BRANCH, &self.base).unwrap();
+        let state = self
+            .copy
+            .branch_state(BRANCH, &self.base, &self.base)
+            .unwrap();
         Standing {
             branch: state.current_branch,
             commit: self.git(&["rev-parse", BRANCH]),

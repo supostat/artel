@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -71,12 +72,13 @@ impl TaskCopy {
         &self,
         branch_of_the_task: &str,
         base: &str,
+        start_of_the_task: &str,
     ) -> Result<BranchState, CopyError> {
         Ok(BranchState {
             current_branch: self.current_branch()?,
             unfinished_operation: UnfinishedOperation::found_in(&self.git())?,
             uncommitted_files: self.uncommitted_files()?,
-            commits: self.commits_of_branch(branch_of_the_task, base)?,
+            commits: self.commits_of_branch(branch_of_the_task, base, start_of_the_task)?,
         })
     }
 
@@ -268,23 +270,48 @@ impl TaskCopy {
         }
     }
 
-    fn commits_of_branch(&self, branch: &str, base: &str) -> Result<Vec<BranchCommit>, CopyError> {
+    fn commits_of_branch(
+        &self,
+        branch: &str,
+        base: &str,
+        start_of_the_task: &str,
+    ) -> Result<Vec<BranchCommit>, CopyError> {
         let local_branch = LocalBranch::named(branch);
         if !local_branch.exists_in(&self.git())? {
             return Ok(Vec::new());
         }
+        let branch_reference = local_branch.reference();
         let commits = self.git().output_of(&[
             "log",
             "--no-show-signature",
             "--reverse",
             BranchCommit::LOG_FORMAT,
-            &format!("{base}..{}", local_branch.reference()),
+            &format!("{base}..{branch_reference}"),
             "--",
         ])?;
+        let made_by_the_task =
+            self.commits_made_by_the_task(&branch_reference, base, start_of_the_task)?;
         Ok(commits
             .lines()
-            .filter_map(BranchCommit::from_log_line)
+            .filter_map(|line| BranchCommit::from_log_line(line, &made_by_the_task))
             .collect())
+    }
+
+    fn commits_made_by_the_task(
+        &self,
+        branch_reference: &str,
+        base: &str,
+        start_of_the_task: &str,
+    ) -> Result<HashSet<String>, CopyError> {
+        let commits = self.git().output_of(&[
+            "rev-list",
+            "--cherry-pick",
+            "--right-only",
+            &format!("{start_of_the_task}...{branch_reference}"),
+            &format!("^{base}"),
+            "--",
+        ])?;
+        Ok(commits.lines().map(str::to_owned).collect())
     }
 
     fn tree_of_the_files_as_they_are(&self) -> Result<String, CopyError> {

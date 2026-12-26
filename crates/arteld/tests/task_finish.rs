@@ -151,6 +151,7 @@ async fn forgotten_commit_comes_back_to_the_agent_and_the_task_closes_with_its_w
                 commit: git(&stage.repository(), &["rev-parse", BRANCH_OF_THE_TASK]),
                 author: "Agent".to_owned(),
                 subject: "Add the cursor".to_owned(),
+                earlier: false,
             }],
             ..CheckedBranch::default()
         })

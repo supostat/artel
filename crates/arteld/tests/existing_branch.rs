@@ -5,7 +5,9 @@ mod task_stage;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use artel_proto::{AttentionReason, ChosenAnswer, Event, EventKind, OperatorClient, TaskOutcome};
+use artel_proto::{
+    AttentionReason, CheckedBranch, ChosenAnswer, Event, EventKind, OperatorClient, TaskOutcome,
+};
 use daemon_stage::{git, write};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task_on, only_attention_item,
@@ -33,6 +35,12 @@ const ONE_STEP: &str = r#"
 id = "implement"
 instruction = "Implement the feature."
 "#;
+
+const EARLIER_COMMITS: [(&str, bool); 3] = [
+    ("Add login.txt", true),
+    ("Add tests/login.txt", true),
+    ("Add tests/logout.txt", true),
+];
 
 const PROTECTED_AND_COUNTED_TESTS: &str =
     "[gate]\nprotect = [\"tests/**\"]\ncount = \"ls tests | wc -l\"\n";
@@ -111,6 +119,24 @@ fn branch_and_base_of_the_copy(events: &[Event]) -> (String, String) {
         panic!("not a creation of a copy");
     };
     (branch.clone(), base.clone())
+}
+
+fn branch_checks(events: &[Event]) -> Vec<CheckedBranch> {
+    events
+        .iter()
+        .filter_map(|event| match &event.occurrence.kind {
+            EventKind::BranchChecked(checked_branch) => Some(checked_branch.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn commits_and_marks(checked_branch: &CheckedBranch) -> Vec<(&str, bool)> {
+    checked_branch
+        .commits
+        .iter()
+        .map(|commit| (commit.subject.as_str(), commit.earlier))
+        .collect()
 }
 
 fn numbers_of_tests(events: &[Event]) -> Vec<Option<u64>> {
@@ -223,6 +249,36 @@ async fn task_goes_through_on_the_branch_and_the_work_before_it_is_not_taken_for
         first_prompt_of_the_second_role.contains("+cursor"),
         "prompt: {first_prompt_of_the_second_role}"
     );
+}
+
+#[tokio::test]
+async fn branch_behind_main_catches_up_and_its_earlier_commits_stay_told_from_the_new_ones() {
+    for (scenario, commits_of_the_task) in [
+        ("work-committed-at-once", &[("Add the cursor", false)][..]),
+        ("step-done", &[]),
+    ] {
+        let stage = StageWithAFinishedBranch::with_one_agent(scenario);
+        let tip_before_the_task = stage.tip_of_the_branch();
+        stage.stage.commit_into_repository("main.txt", "from main");
+        let mut client = client_with_the_project(&stage.stage).await;
+
+        let task = created_task_on(&mut client, "feature", Some(BRANCH)).await;
+        let events = stage.stage.events_with(1, "task_closed");
+        let shown = soon(client.show_task(&task)).await.unwrap();
+
+        assert_eq!(outcome_of_the_task(&events), Some(TaskOutcome::Done));
+        let [behind_main, caught_up] = &branch_checks(&events)[..] else {
+            panic!("the branch is checked before and after the sync: {events:#?}");
+        };
+        let expected = [&EARLIER_COMMITS, commits_of_the_task].concat();
+        assert_eq!(behind_main.lag.as_ref().unwrap().commits_behind, 1);
+        assert_eq!(commits_and_marks(behind_main), expected);
+        assert_eq!(behind_main.commits[2].commit, tip_before_the_task);
+        assert_eq!(caught_up.lag, None);
+        assert_eq!(commits_and_marks(caught_up), expected);
+        assert_ne!(caught_up.commits[2].commit, tip_before_the_task);
+        assert_eq!(shown.branch.unwrap().last_check.as_ref(), Some(caught_up));
+    }
 }
 
 #[tokio::test]

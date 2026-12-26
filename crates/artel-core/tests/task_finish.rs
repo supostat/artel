@@ -104,6 +104,7 @@ fn branch_with(uncommitted: &[&str]) -> CheckedBranch {
             commit: "c0ffee".to_owned(),
             author: "Agent".to_owned(),
             subject: "Add the cursor".to_owned(),
+            earlier: false,
         }],
         lag: None,
     }
