@@ -14,6 +14,7 @@ mod ended_command;
 mod files_outside_git;
 mod git;
 mod local_branch;
+mod mentions;
 mod need_of_a_file;
 mod needed_file;
 mod project_copies;

@@ -108,6 +108,77 @@ fn file_named_in_the_commit_is_needed_and_lists_of_ignored_files_do_not_name_it(
 }
 
 #[test]
+fn file_in_a_directory_outside_git_is_needed_only_when_its_path_is_named() {
+    let repository = DemoRepository::new();
+    let main_copy = repository.main_copy();
+    write(
+        &main_copy.join("src/app.txt"),
+        "The App writes notes.txt and reads $ROOT/config/settings.toml.\n",
+    );
+    commit_everything(&main_copy, "Read the settings");
+    write(&main_copy.join("config/settings.toml"), "port = 1\n");
+    write(&main_copy.join("cache/5bdf68dd/App"), "built\n");
+    write(&main_copy.join("cache/config/settings.toml"), "port = 2\n");
+    write(&main_copy.join("results/notes.txt"), "of the last run\n");
+
+    let files = files_outside_git(&repository);
+
+    assert_eq!(
+        files.needed(),
+        [needed_because_of_a_mention(
+            "config/settings.toml",
+            "src/app.txt"
+        )]
+    );
+    assert_eq!(files.places_of_the_others(), ["cache/", "results/"]);
+}
+
+#[test]
+fn named_path_starts_at_the_directory_of_the_file_that_names_it_or_above() {
+    let repository = DemoRepository::new();
+    let main_copy = repository.main_copy();
+    write(
+        &main_copy.join("packages/api/src/start.txt"),
+        "opens '../keys/server.pem'\n",
+    );
+    commit_everything(&main_copy, "Open the key");
+    write(&main_copy.join("packages/api/keys/server.pem"), "key\n");
+    write(&main_copy.join("packages/web/keys/server.pem"), "key\n");
+
+    let files = files_outside_git(&repository);
+
+    assert_eq!(
+        files.needed(),
+        [needed_because_of_a_mention(
+            "packages/api/keys/server.pem",
+            "packages/api/src/start.txt"
+        )]
+    );
+    assert_eq!(files.others(), ["packages/web/keys/server.pem"]);
+}
+
+#[test]
+fn name_that_reads_like_a_word_is_not_a_mention_without_its_path() {
+    let repository = DemoRepository::new();
+    let main_copy = repository.main_copy();
+    write(
+        &main_copy.join("src/app.txt"),
+        "prints its version and runs src/launcher\n",
+    );
+    commit_everything(&main_copy, "Run the launcher");
+    write(&main_copy.join("src/launcher"), "local\n");
+    write(&main_copy.join("src/version"), "7\n");
+
+    let files = files_outside_git(&repository);
+
+    assert_eq!(
+        files.needed(),
+        [needed_because_of_a_mention("src/launcher", "src/app.txt")]
+    );
+    assert_eq!(files.others(), ["src/version"]);
+}
+
+#[test]
 fn part_of_a_longer_name_is_not_a_mention() {
     let repository = DemoRepository::new();
     let main_copy = repository.main_copy();
@@ -130,12 +201,12 @@ fn name_shared_with_a_file_in_git_is_not_a_mention() {
     let main_copy = repository.main_copy();
     write(&main_copy.join("guide/index.txt"), "see app.txt\n");
     commit_everything(&main_copy, "Describe the application");
-    write(&main_copy.join("sandbox/app.txt"), "experiment\n");
+    write(&main_copy.join("guide/app.txt"), "experiment\n");
 
     let files = files_outside_git(&repository);
 
     assert!(files.needed().is_empty(), "{:?}", files.needed());
-    assert_eq!(files.places_of_the_others(), ["sandbox/"]);
+    assert_eq!(files.others(), ["guide/app.txt"]);
 }
 
 #[test]
@@ -175,7 +246,7 @@ fn directory_is_a_place_of_the_others_only_when_it_holds_a_file_that_is_not_need
     let main_copy = repository.main_copy();
     write(
         &main_copy.join("src/app.txt"),
-        "reads token.txt and licence.txt\n",
+        "reads only-needed/token.txt and mixed/licence.txt\n",
     );
     commit_everything(&main_copy, "Read the tokens");
     write(&main_copy.join("only-needed/token.txt"), "one\n");

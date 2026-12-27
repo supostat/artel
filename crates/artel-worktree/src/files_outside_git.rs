@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::mentions::Mentions;
 use super::tool_leftovers::{is_a_directory_of_a_tool, is_a_file_of_a_tool};
 use super::{CheckedCommit, CopyError, NeedOfAFile, NeededFile};
 
@@ -30,21 +31,27 @@ impl FilesOutsideGit {
 
         let names_in_git: BTreeSet<&str> =
             commit.files().iter().map(|path| name_of(path)).collect();
-        let names_only_outside_git: BTreeSet<&str> = paths
+        let lies_beside_files_in_git = |path: &str| places.iter().any(|place| place == path);
+        let paths_without_a_sample = paths
             .iter()
             .filter(|path| !path.ends_with('/') && sample_of(path, commit).is_none())
-            .map(|path| name_of(path))
-            .filter(|name| !names_in_git.contains(name))
+            .map(String::as_str)
             .collect();
-        let mentions = commit.first_mentions_of(&names_only_outside_git)?;
+        let mut mentions = Mentions::of(paths_without_a_sample, |path| {
+            let name = name_of(path);
+            lies_beside_files_in_git(path)
+                && !reads_like_a_word(name)
+                && !names_in_git.contains(name)
+        });
+        commit.find(&mut mentions)?;
 
         let mut needed = Vec::new();
         let mut others = Vec::new();
         for path in &paths {
             let sample = sample_of(path, commit).map(|sample| NeedOfAFile::SampleInGit { sample });
             let need = sample.or_else(|| {
-                let file = mentions.get(name_of(path))?;
-                (!path.ends_with('/')).then(|| NeedOfAFile::MentionedIn { file: file.clone() })
+                let file = mentions.first_file_with(path)?;
+                Some(NeedOfAFile::MentionedIn { file: file.clone() })
             });
             match need {
                 Some(need) => needed.push(NeededFile {
@@ -186,7 +193,11 @@ fn lies_in(path: &str, place: &str) -> bool {
     path == place || (place.ends_with('/') && path.starts_with(place))
 }
 
-fn name_of(path: &str) -> &str {
+pub(crate) fn name_of(path: &str) -> &str {
     let path = path.trim_end_matches('/');
     path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+fn reads_like_a_word(name: &str) -> bool {
+    !name.contains('.')
 }

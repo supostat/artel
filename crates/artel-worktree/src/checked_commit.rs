@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use super::git::Git;
+use super::mentions::Mentions;
 use super::{CopyError, FilesOutsideGit};
 
 const MODE_OF_A_LINK: &str = "120000";
@@ -73,13 +74,9 @@ impl CheckedCommit {
         Git::in_directory(&self.repository)
     }
 
-    pub(crate) fn first_mentions_of(
-        &self,
-        names: &BTreeSet<&str>,
-    ) -> Result<BTreeMap<String, String>, CopyError> {
-        let mut mentions = BTreeMap::new();
-        if names.is_empty() {
-            return Ok(mentions);
+    pub(crate) fn find(&self, mentions: &mut Mentions) -> Result<(), CopyError> {
+        if mentions.are_all_found() {
+            return Ok(());
         }
         let commit_before_the_path = format!("{}:", self.id);
         self.git().visit_lines_of(
@@ -105,31 +102,18 @@ impl CheckedCommit {
                 else {
                     return ControlFlow::Continue(());
                 };
-                for name in file_names_in(text).filter(|name| names.contains(name)) {
-                    if !mentions.contains_key(name) {
-                        mentions.insert(name.to_owned(), file.to_owned());
-                    }
-                }
-                if mentions.len() == names.len() {
+                mentions.look_at(text, file);
+                if mentions.are_all_found() {
                     ControlFlow::Break(())
                 } else {
                     ControlFlow::Continue(())
                 }
             },
-        )?;
-        Ok(mentions)
+        )
     }
 }
 
 fn describes_a_file_and_not_a_link(description: &str) -> bool {
     let mut fields = description.split(' ');
     fields.next() != Some(MODE_OF_A_LINK) && fields.next() == Some(TYPE_OF_A_FILE)
-}
-
-fn file_names_in(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|character: char| {
-        !character.is_alphanumeric() && !matches!(character, '.' | '_' | '-')
-    })
-    .map(|name| name.trim_end_matches('.'))
-    .filter(|name| !name.is_empty())
 }
