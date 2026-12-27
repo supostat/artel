@@ -1,3 +1,4 @@
+mod bun_test;
 mod cargo_test;
 mod jest;
 mod nextest;
@@ -15,6 +16,7 @@ pub fn failed_tests_in(output: &str) -> BTreeSet<String> {
         nextest::failed_tests_in,
         vitest::failed_tests_in,
         jest::failed_tests_in,
+        bun_test::failed_tests_in,
         rspec::failed_tests_in,
     ]
     .into_iter()

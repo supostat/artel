@@ -14,6 +14,8 @@ const VITEST: &str = include_str!("output_of_test_tools/vitest_5_1.txt");
 const VITEST_IN_COLOR: &str = include_str!("output_of_test_tools/vitest_5_1_in_color.txt");
 const JEST: &str = include_str!("output_of_test_tools/jest_30_5.txt");
 const JEST_IN_COLOR: &str = include_str!("output_of_test_tools/jest_30_5_in_color.txt");
+const BUN_TEST: &str = include_str!("output_of_test_tools/bun_1_4.txt");
+const BUN_TEST_IN_COLOR: &str = include_str!("output_of_test_tools/bun_1_4_in_color.txt");
 const RSPEC: &str = include_str!("output_of_test_tools/rspec_3_13.txt");
 const RSPEC_IN_COLOR: &str = include_str!("output_of_test_tools/rspec_3_13_in_color.txt");
 const RSPEC_WITH_AN_UNLOADED_FILE: &str =
@@ -222,6 +224,48 @@ fn tests_failed_in_a_run_of_jest_30_5_are_named_with_their_file_and_without_its_
 }
 
 #[test]
+fn tests_failed_in_a_run_of_bun_1_4_are_named_with_their_file_and_without_duration_and_attempt() {
+    for output in [BUN_TEST, BUN_TEST_IN_COLOR] {
+        assert_eq!(
+            names(output),
+            [
+                "cart.test.ts > a cart > is paid at the second try",
+                "cart.test.ts > a cart > with goods > counts > sums them [twice]",
+                "cart.test.ts > a cart > with goods > has price 2",
+                "cart.test.ts > adds goods",
+                "cart.test.ts > waits for the warehouse",
+                "packages/web/page.test.ts > a page > (unnamed)",
+                "packages/web/page.test.ts > adds goods",
+                "packages/web/unloaded.test.ts",
+            ]
+        );
+    }
+}
+
+#[test]
+fn dots_and_groups_of_a_ci_do_not_hide_the_file_of_a_test_of_bun() {
+    assert_eq!(
+        names("bun test v1.4.0 (34cbb9a40)\n..\ncart.test.ts:\n.\n(fail) adds goods\n"),
+        ["cart.test.ts > adds goods"]
+    );
+    assert_eq!(
+        names("bun test v1.4.0 (34cbb9a40)\n\n::group::cart.test.ts:\n(fail) adds goods\n"),
+        ["cart.test.ts > adds goods"]
+    );
+}
+
+#[test]
+fn brackets_at_the_end_of_a_name_of_bun_that_are_no_duration_and_no_attempt_stay() {
+    assert_eq!(
+        names("bun test v1.4.0\ncart.test.ts:\n(fail) adds [2 items]\n(fail) sums (attempt one)\n"),
+        [
+            "cart.test.ts > adds [2 items]",
+            "cart.test.ts > sums (attempt one)"
+        ]
+    );
+}
+
+#[test]
 fn examples_failed_in_a_run_of_rspec_3_13_are_named_with_their_place() {
     assert_eq!(
         names(RSPEC),
@@ -253,6 +297,8 @@ fn output_of_another_tool_names_no_tests() {
         "Summary [ of the day ]\n  FAIL [soon] maybe\n",
         "PASS cart.test.js\n  ● printed by a test\n  ● and this is a list\n",
         "rspec ./spec/cart_spec.rb:2 # typed by a human\n",
+        "cart.test.ts:\n(fail) adds goods [0.12ms]\n",
+        "bun test v1.4.0 (34cbb9a40)\nResults:\n(fail) adds goods [0.12ms]\n",
     ] {
         assert_eq!(names(output), Vec::<String>::new(), "{output}");
     }

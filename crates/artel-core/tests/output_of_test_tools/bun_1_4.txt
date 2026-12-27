@@ -1,0 +1,116 @@
+bun test v1.4.0 (34cbb9a40)
+
+cart.test.ts:
+(pass) starts empty [0.02ms]
+3 | test("starts empty", () => {
+4 |   expect([]).toHaveLength(0);
+5 | });
+6 | 
+7 | test("adds goods", () => {
+8 |   expect(1).toBe(2);
+                ^
+error: expect(received).toBe(expected)
+
+Expected: 2
+Received: 1
+
+      at <anonymous> (/work/shop/cart.test.ts:8:13)
+(fail) adds goods [0.14ms]
+ 9 | });
+10 | 
+11 | describe("a cart", () => {
+12 |   describe("with goods", () => {
+13 |     test("counts > sums them [twice]", () => {
+14 |       expect(3).toBe(4);
+                     ^
+error: expect(received).toBe(expected)
+
+Expected: 4
+Received: 3
+
+      at <anonymous> (/work/shop/cart.test.ts:14:17)
+(fail) a cart > with goods > counts > sums them [twice] [0.04ms]
+(pass) a cart > with goods > has price 1
+13 |     test("counts > sums them [twice]", () => {
+14 |       expect(3).toBe(4);
+15 |     });
+16 | 
+17 |     test.each([1, 2])("has price %d", (price) => {
+18 |       expect(price).toBe(1);
+                         ^
+error: expect(received).toBe(expected)
+
+Expected: 1
+Received: 2
+
+      at <anonymous> (/work/shop/cart.test.ts:18:21)
+(fail) a cart > with goods > has price 2 [0.03ms]
+18 |       expect(price).toBe(1);
+19 |     });
+20 |   });
+21 | 
+22 |   test("is paid at the second try", () => {
+23 |     throw new Error("declined");
+                                   ^
+error: declined
+      at <anonymous> (/work/shop/cart.test.ts:23:31)
+18 |       expect(price).toBe(1);
+19 |     });
+20 |   });
+21 | 
+22 |   test("is paid at the second try", () => {
+23 |     throw new Error("declined");
+                                   ^
+error: declined
+      at <anonymous> (/work/shop/cart.test.ts:23:31)
+18 |       expect(price).toBe(1);
+19 |     });
+20 |   });
+21 | 
+22 |   test("is paid at the second try", () => {
+23 |     throw new Error("declined");
+                                   ^
+error: declined
+      at <anonymous> (/work/shop/cart.test.ts:23:31)
+(fail) a cart > is paid at the second try (attempt 3) [0.02ms]
+(skip) a cart > is not checked
+(todo) a cart > is sent
+(fail) waits for the warehouse [1302.90ms]
+  ^ this test timed out after 1300ms.
+
+packages/web/page.test.ts:
+1 | import { beforeAll, describe, expect, test } from "bun:test";
+2 | 
+3 | describe("a page", () => {
+4 |   beforeAll(() => {
+5 |     throw new Error("no server");
+                                   ^
+error: no server
+      at <anonymous> (/work/shop/packages/web/page.test.ts:5:32)
+(fail) a page > (unnamed) [0.11ms]
+ 9 |     expect(1).toBe(1);
+10 |   });
+11 | });
+12 | 
+13 | test("adds goods", () => {
+14 |   throw new Error("no button");
+                                  ^
+error: no button
+      at <anonymous> (/work/shop/packages/web/page.test.ts:14:30)
+(fail) adds goods [0.04ms]
+
+packages/web/unloaded.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: Cannot find module './missing' from '/work/shop/packages/web/unloaded.test.ts'
+-------------------------------
+
+
+ 2 pass
+ 1 skip
+ 1 todo
+ 8 fail
+ 1 error
+ 5 expect() calls
+Ran 12 tests across 3 files. [1307.00ms]
