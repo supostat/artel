@@ -69,6 +69,14 @@ impl<'directory> Git<'directory> {
         }
     }
 
+    pub(crate) fn has_reference(&self, reference: &str) -> Result<bool, CopyError> {
+        self.answers_yes(&["show-ref", "--verify", "--quiet", reference])
+    }
+
+    pub(crate) fn tree_of(&self, revision: &str) -> Result<String, CopyError> {
+        self.output_of(&["rev-parse", "--verify", &format!("{revision}^{{tree}}")])
+    }
+
     pub(crate) fn output_even_with_conflicts<Argument: AsRef<OsStr>>(
         &self,
         arguments: &[Argument],

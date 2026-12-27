@@ -5,7 +5,8 @@ use std::path::Path;
 
 use artel_worktree::{Checkpoint, CopyError, ProjectCopies, TaskCopy};
 use demo_repository::{
-    DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, stop_git_on_a_conflict, write,
+    DemoRepository, PATHS_OUTSIDE_GIT, commit_everything, git, read, start_a_repository_in,
+    start_a_repository_without_commits_in, stop_git_on_a_conflict, write,
 };
 
 const CLOSED_TASK: u64 = 7;
@@ -340,17 +341,6 @@ fn copy_in_the_middle_of_an_operation_is_refused_with_its_name() {
             format!("the working copy is in the middle of `git {operation}`")
         );
     }
-}
-
-fn start_a_repository_without_commits_in(directory: &Path) {
-    fs::create_dir_all(directory).unwrap();
-    git(directory, &["init", "--quiet"]);
-    write(&directory.join("library.txt"), "library\n");
-}
-
-fn start_a_repository_in(directory: &Path) {
-    start_a_repository_without_commits_in(directory);
-    commit_everything(directory, "Start the library");
 }
 
 #[test]

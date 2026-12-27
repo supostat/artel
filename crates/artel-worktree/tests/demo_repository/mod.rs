@@ -145,6 +145,17 @@ pub fn commit_everything(directory: &Path, message: &str) -> String {
     git(directory, &["rev-parse", "HEAD"])
 }
 
+pub fn start_a_repository_without_commits_in(directory: &Path) {
+    fs::create_dir_all(directory).unwrap();
+    git(directory, &["init", "--quiet"]);
+    write(&directory.join("library.txt"), "library\n");
+}
+
+pub fn start_a_repository_in(directory: &Path) {
+    start_a_repository_without_commits_in(directory);
+    commit_everything(directory, "Start the library");
+}
+
 pub fn write(file: &Path, contents: &str) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, contents).unwrap();

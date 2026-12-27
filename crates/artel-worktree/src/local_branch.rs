@@ -17,7 +17,7 @@ impl<'name> LocalBranch<'name> {
     }
 
     pub(crate) fn exists_in(&self, git: &Git<'_>) -> Result<bool, CopyError> {
-        git.answers_yes(&["show-ref", "--verify", "--quiet", &self.reference()])
+        git.has_reference(&self.reference())
     }
 
     pub(crate) fn directory_it_is_open_in(

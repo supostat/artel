@@ -11,8 +11,8 @@ use super::ended_command::EndedCommand;
 use super::git::Git;
 use super::local_branch::LocalBranch;
 use super::{
-    BranchCommit, BranchLag, BranchState, Checkpoint, CopyError, ScriptOutcome, ScriptWatch,
-    UnfinishedOperation,
+    BranchCommit, BranchLag, BranchState, Checkpoint, CopyError, CopyLock, ScriptOutcome,
+    ScriptWatch, UnfinishedOperation,
 };
 
 const CHECKPOINT_AUTHOR_NAME: &str = "checkpoint";
@@ -26,6 +26,7 @@ pub struct TaskCopy {
     task: u64,
     directory: PathBuf,
     branch: Option<String>,
+    lock: Option<CopyLock>,
 }
 
 impl TaskCopy {
@@ -34,7 +35,12 @@ impl TaskCopy {
             task,
             directory,
             branch,
+            lock: None,
         }
+    }
+
+    pub(crate) fn with_lock(self, lock: Option<CopyLock>) -> Self {
+        Self { lock, ..self }
     }
 
     pub fn task(&self) -> u64 {
@@ -47,6 +53,10 @@ impl TaskCopy {
 
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
+    }
+
+    pub fn lock(&self) -> Option<&CopyLock> {
+        self.lock.as_ref()
     }
 
     pub fn is_on_the_disk(&self) -> Result<bool, CopyError> {
@@ -200,6 +210,13 @@ impl TaskCopy {
         self.save_checkpoint_above(checkpoint, &["HEAD"])
     }
 
+    pub(crate) fn save_checkpoint_once(&self, checkpoint: Checkpoint) -> Result<(), CopyError> {
+        if !self.git().has_reference(&checkpoint.reference(self.task))? {
+            self.save_checkpoint(checkpoint)?;
+        }
+        Ok(())
+    }
+
     fn save_checkpoint_above(
         &self,
         checkpoint: Checkpoint,
@@ -224,7 +241,7 @@ impl TaskCopy {
         branch_of_the_task: &str,
     ) -> Result<String, CopyError> {
         let reference = checkpoint.reference(self.task);
-        if !self.reference_exists(&reference)? {
+        if !self.git().has_reference(&reference)? {
             return Err(CopyError::CheckpointNotFound { reference });
         }
         self.refuse_a_branch_open_elsewhere(branch_of_the_task)?;
@@ -294,11 +311,8 @@ impl TaskCopy {
     }
 
     pub(crate) fn is_the_same_as_in(&self, reference: &str) -> Result<bool, CopyError> {
-        let saved_tree =
-            self.git()
-                .output_of(&["rev-parse", "--verify", &format!("{reference}^{{tree}}")])?;
         Ok(self.head_commit()? == self.commit_under(reference)?
-            && self.tree_of_the_files_as_they_are()? == saved_tree)
+            && self.tree_of_the_files_as_they_are()? == self.git().tree_of(reference)?)
     }
 
     pub(crate) fn current_branch(&self) -> Result<Option<String>, CopyError> {
@@ -356,7 +370,7 @@ impl TaskCopy {
         let checkpoint = Checkpoint::BeforeRestore {
             event: restoring_event,
         };
-        if !self.reference_exists(branch_reference)? {
+        if !self.git().has_reference(branch_reference)? {
             return self.save_checkpoint(checkpoint);
         }
         let last_commit_of_the_branch = self.git().output_of(&["rev-parse", branch_reference])?;
@@ -364,11 +378,6 @@ impl TaskCopy {
             return self.save_checkpoint(checkpoint);
         }
         self.save_checkpoint_above(checkpoint, &["HEAD", &last_commit_of_the_branch])
-    }
-
-    fn reference_exists(&self, reference: &str) -> Result<bool, CopyError> {
-        self.git()
-            .answers_yes(&["show-ref", "--verify", "--quiet", reference])
     }
 
     fn refuse_a_branch_open_elsewhere(&self, branch: &str) -> Result<(), CopyError> {

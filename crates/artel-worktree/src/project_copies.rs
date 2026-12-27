@@ -6,13 +6,16 @@ use std::path::{Path, PathBuf};
 
 use super::git::Git;
 use super::local_branch::LocalBranch;
-use super::{CheckedCommit, CopyError, CopySettings, TaskCopy, UncommittedChanges};
+use super::{
+    CheckedCommit, Checkpoint, CopyError, CopyLock, CopySettings, TaskCopy, UncommittedChanges,
+};
 
 const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
 const PLACE_OF_LOCAL_BRANCHES: &str = "refs/heads/";
 const PLACE_OF_REMOTE_BRANCHES: &str = "refs/remotes/";
 const LOCKS_GIT_CAN_DO_WITHOUT: &str = "GIT_OPTIONAL_LOCKS";
 const DETACHED_WORKTREE: &str = "detached";
+const LETTERS_OF_ANY_LANGUAGE_AS_THEY_ARE: &str = "core.quotePath=false";
 
 #[derive(Debug, Clone)]
 pub struct ProjectCopies {
@@ -223,8 +226,8 @@ impl ProjectCopies {
 
     pub fn list(&self) -> Result<Vec<TaskCopy>, CopyError> {
         let root = resolved(&self.root)?;
-        let worktrees = self.git().output_of(&["worktree", "list", "--porcelain"])?;
-        let mut copies: Vec<TaskCopy> = worktrees
+        let mut copies: Vec<TaskCopy> = self
+            .worktrees()?
             .split("\n\n")
             .filter_map(|worktree| self.copy_described_by(worktree, &root))
             .collect();
@@ -290,6 +293,38 @@ impl ProjectCopies {
         self.remove(task, UncommittedChanges::Discard)
     }
 
+    pub fn remove_with_a_checkpoint(
+        &self,
+        task: u64,
+        directory: &Path,
+        branch: &str,
+    ) -> Result<(), CopyError> {
+        let Some(copy) = self.of_task(task)? else {
+            return refuse_a_directory_left_on_the_disk(directory);
+        };
+        if let Some(lock) = copy.lock() {
+            return Err(CopyError::CopyIsLocked { lock: lock.clone() });
+        }
+        if copy.is_on_the_disk()? {
+            copy.refuse_files_that_cannot_be_carried_over(branch)?;
+            copy.save_checkpoint_once(Checkpoint::BeforeRemoval)?;
+        }
+        self.remove_if_saved_in(&Checkpoint::BeforeRemoval.reference(task), task)
+    }
+
+    pub fn uncommitted_work_saved_before_the_removal(
+        &self,
+        task: u64,
+    ) -> Result<Option<String>, CopyError> {
+        let reference = Checkpoint::BeforeRemoval.reference(task);
+        if !self.git().has_reference(&reference)? {
+            return Ok(None);
+        }
+        let holds_only_what_is_committed =
+            self.git().tree_of(&reference)? == self.git().tree_of(&format!("{reference}^"))?;
+        Ok((!holds_only_what_is_committed).then_some(reference))
+    }
+
     fn start_point(&self) -> &str {
         self.settings.base().unwrap_or(BRANCH_OF_THE_MAIN_COPY)
     }
@@ -318,9 +353,19 @@ impl ProjectCopies {
         Ok(root.join(format!("{}-{task}", self.project)))
     }
 
+    fn worktrees(&self) -> Result<String, CopyError> {
+        self.git().output_of(&[
+            "-c",
+            LETTERS_OF_ANY_LANGUAGE_AS_THEY_ARE,
+            "worktree",
+            "list",
+            "--porcelain",
+        ])
+    }
+
     fn worktree_at(&self, directory: &Path) -> Result<Option<String>, CopyError> {
-        let worktrees = self.git().output_of(&["worktree", "list", "--porcelain"])?;
-        Ok(worktrees
+        Ok(self
+            .worktrees()?
             .split("\n\n")
             .find(|worktree| directory_of(worktree) == Some(directory))
             .map(str::to_owned))
@@ -429,8 +474,20 @@ impl ProjectCopies {
             .lines()
             .find_map(|line| line.strip_prefix("branch refs/heads/"))
             .map(str::to_owned);
-        Some(TaskCopy::new(task, directory.to_owned(), branch))
+        Some(
+            TaskCopy::new(task, directory.to_owned(), branch)
+                .with_lock(CopyLock::found_in(worktree)),
+        )
     }
+}
+
+fn refuse_a_directory_left_on_the_disk(directory: &Path) -> Result<(), CopyError> {
+    if directory.try_exists().map_err(CopyError::io(directory))? {
+        return Err(CopyError::DirectoryLeftOnTheDisk {
+            directory: directory.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn directory_of(worktree: &str) -> Option<&Path> {

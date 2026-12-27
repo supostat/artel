@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use super::CopyLock;
+
 #[derive(Debug, Error)]
 pub enum CopyError {
     #[error("working copy path {path}: {source}")]
@@ -74,6 +76,13 @@ pub enum CopyError {
     RepositoryInsideCopy { path: String },
     #[error("the working copy of task {task} has changed since it was saved in {reference}")]
     CopyChangedSinceTheCheckpoint { task: u64, reference: String },
+    #[error("the working copy is {lock}")]
+    CopyIsLocked { lock: CopyLock },
+    #[error(
+        "{directory} is no longer counted among the working copies of the project, \
+         but it is still on the disk: remove it by hand"
+    )]
+    DirectoryLeftOnTheDisk { directory: PathBuf },
     #[error(
         "the branch no longer ends with the commit under {reference}: \
          the files saved there would undo what the branch got since"
