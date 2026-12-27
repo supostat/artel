@@ -9,6 +9,7 @@ use super::task_execution::directory_of_the_copy;
 use crate::command_list_run::CommandListRun;
 use crate::command_purpose::CommandPurpose;
 use crate::command_time_limit::CommandTimeLimit;
+use crate::commands_to_run::CommandsToRun;
 use crate::daemon_error::DaemonError;
 use crate::finished_command::FinishedCommand;
 use crate::task_run::Work;
@@ -87,18 +88,22 @@ impl Daemon {
         commands: Vec<String>,
         time_limit: CommandTimeLimit,
     ) -> Result<(), DaemonError> {
+        let environment = self.environment_of_commands(&task.project)?;
         let reports = self.reports.clone();
         self.last_command_list_serial += 1;
         let serial = self.last_command_list_serial;
         let run = self.run_mut(task)?;
-        let copy_directory = directory_of_the_copy(task, run)?;
+        let commands_to_run = CommandsToRun {
+            commands,
+            directory: directory_of_the_copy(task, run)?,
+            environment,
+            time_limit,
+        };
         run.work = Some(Work::RunningCommands(CommandListRun::start(
             task.clone(),
             serial,
             purpose,
-            &copy_directory,
-            commands,
-            time_limit,
+            commands_to_run,
             reports,
         )));
         Ok(())

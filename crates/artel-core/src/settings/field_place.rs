@@ -5,5 +5,6 @@ pub enum FieldPlace {
     Gate,
     Worktree,
     Decisions,
+    Safety,
     Step,
 }

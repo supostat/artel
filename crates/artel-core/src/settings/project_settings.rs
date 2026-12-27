@@ -4,6 +4,7 @@ use artel_proto::{SyncPolicy, TaskFinish};
 use toml::{Table, Value};
 
 use super::gate_settings::GateSettings;
+use super::safety_settings::SafetySettings;
 use super::{DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader};
 use crate::data_directory::ProjectDirectory;
 
@@ -24,6 +25,7 @@ pub struct ProjectSettings {
     gate: GateSettings,
     roles: Roles,
     decision_mode: DecisionMode,
+    safety: SafetySettings,
     finish: TaskFinish,
     sync: SyncPolicy,
 }
@@ -63,6 +65,8 @@ impl ProjectSettings {
         )?;
         let decision_mode =
             DecisionMode::read(document.take_section("decisions", Some(FieldPlace::Decisions))?)?;
+        let safety =
+            SafetySettings::read(document.take_section("safety", Some(FieldPlace::Safety))?)?;
         document.finish()?;
         Ok(Self {
             turn_timeout,
@@ -72,6 +76,7 @@ impl ProjectSettings {
             gate,
             roles,
             decision_mode,
+            safety,
             finish,
             sync,
         })
@@ -123,6 +128,10 @@ impl ProjectSettings {
 
     pub fn decision_mode(&self) -> DecisionMode {
         self.decision_mode
+    }
+
+    pub fn environment_variables(&self) -> &[String] {
+        &self.safety.environment_variables
     }
 
     pub fn finish(&self) -> TaskFinish {

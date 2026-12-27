@@ -215,7 +215,7 @@ impl DaemonStage {
             .collect()
     }
 
-    fn path_with_the_programs(&self) -> OsString {
+    pub fn path_with_the_programs(&self) -> OsString {
         let path = env::var_os("PATH").unwrap();
         env::join_paths(iter::once(self.programs_directory()).chain(env::split_paths(&path)))
             .unwrap()

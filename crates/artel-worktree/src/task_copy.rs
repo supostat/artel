@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -97,6 +98,7 @@ impl TaskCopy {
     pub fn run_script(
         &self,
         commands: &[String],
+        environment: &BTreeMap<String, OsString>,
         watch: &impl ScriptWatch,
     ) -> Result<ScriptOutcome, CopyError> {
         let mut output = String::new();
@@ -115,6 +117,8 @@ impl TaskCopy {
                 Command::new("sh")
                     .arg("-c")
                     .arg(command)
+                    .env_clear()
+                    .envs(environment)
                     .current_dir(&self.directory),
                 watch,
             )

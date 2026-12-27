@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -283,6 +284,11 @@ impl TaskStage {
     pub fn start_daemon_again(&mut self) {
         assert!(self.daemon.is_none(), "arteld runs already");
         self.daemon = Some(self.stage.start_daemon());
+    }
+
+    pub fn start_daemon_again_with_only(&mut self, variables: &[(&str, OsString)]) {
+        assert!(self.daemon.is_none(), "arteld runs already");
+        self.daemon = Some(self.stage.start_daemon_with_only(variables));
     }
 
     fn project_directory(&self) -> PathBuf {

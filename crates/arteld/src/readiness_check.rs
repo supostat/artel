@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use artel_core::environment::ListedEnvironment;
 use artel_core::readiness::{
     CommittedFiles, ConfigDraft, FoundCommands, INSTRUCTION_FILES, InstructionFile, ProjectGates,
     RunsOfTheCheck, StackNameSources, copies_would_share_the_stack,
@@ -32,6 +33,7 @@ pub struct ReadinessCheck {
     pub config_of_the_human: Option<String>,
     pub quick_check_of_the_config: Vec<String>,
     pub gates_of_the_templates: ProjectGates,
+    pub environment: ListedEnvironment,
     pub stack_name_in_the_environment: Option<String>,
     pub open_tasks: Vec<u64>,
     pub test_count_of_the_config: Option<String>,
@@ -144,6 +146,7 @@ impl ReadinessCheck {
             copies: CopiesUnderCheck {
                 copies,
                 planned: &planned,
+                environment: &self.environment,
                 stop: &self.stop,
                 tell,
             },

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use artel_agents::start_time_of_process;
+use artel_core::environment::ListedEnvironment;
 use artel_worktree::CommandOutput;
 use jiff::Timestamp;
 
@@ -19,6 +20,7 @@ const OWN_PROCESS_GROUP: i32 = 0;
 pub struct ShellCommandRun<'run> {
     pub command: &'run str,
     pub directory: &'run Path,
+    pub environment: &'run ListedEnvironment,
     pub deadline: Option<Instant>,
     pub prints_the_test_count: bool,
     pub stop: &'run Arc<ShellStop>,
@@ -61,6 +63,8 @@ impl ShellCommandRun<'_> {
         let mut running_command = Command::new("sh")
             .arg("-c")
             .arg(self.command)
+            .env_clear()
+            .envs(self.environment.variables())
             .current_dir(self.directory)
             .process_group(OWN_PROCESS_GROUP)
             .stdin(Stdio::null())

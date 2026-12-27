@@ -1,9 +1,11 @@
+use std::env;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use artel_agents::harness_tools::HarnessToolCall;
 use artel_agents::{AgentRouter, Casting, EventDraft, SessionEvent, SessionLimits};
+use artel_core::environment::ListedEnvironment;
 use artel_core::settings::{AgentDescription, ProjectSettings};
 use artel_core::task::{Effect, ReadySignal, SessionOpening, TaskCommand};
 use artel_proto::{
@@ -108,6 +110,17 @@ impl Daemon {
     pub(super) fn project_settings(&self, project: &str) -> Result<ProjectSettings, DaemonError> {
         let project_directory = self.data_directory.project_directory(project)?;
         Ok(ProjectSettings::load(&project_directory, &self.settings)?)
+    }
+
+    pub(super) fn environment_of_commands(
+        &self,
+        project: &str,
+    ) -> Result<ListedEnvironment, DaemonError> {
+        let project_settings = self.project_settings(project)?;
+        Ok(ListedEnvironment::of_commands(
+            project_settings.environment_variables(),
+            |name| env::var_os(name),
+        ))
     }
 
     pub(super) fn copies_of(&self, project: &str) -> Result<ProjectCopies, DaemonError> {
@@ -230,6 +243,7 @@ impl Daemon {
 
     fn prepare_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
+        let environment = self.environment_of_commands(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
@@ -250,8 +264,14 @@ impl Daemon {
         run.work = Some(Work::PreparingCopy(setup));
         let task = task.clone();
         thread::spawn(move || {
-            let preparation =
-                CopyPreparation::of(&copies, task.task, &branch, copy_in_the_journal, &watch);
+            let preparation = CopyPreparation::of(
+                &copies,
+                task.task,
+                &branch,
+                copy_in_the_journal,
+                &environment,
+                &watch,
+            );
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyPrepared(preparation),
@@ -262,6 +282,7 @@ impl Daemon {
 
     fn fold_copy(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
         let copies = self.copies_of(&task.project)?;
+        let environment = self.environment_of_commands(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
         let (teardown, watch) = CopyScriptRun::with_its_watch(time_limit);
@@ -271,7 +292,9 @@ impl Daemon {
         let task = task.clone();
         thread::spawn(move || {
             let teardown = copy_of_task(&copies, task.task)
-                .and_then(|copy| copy.run_script(copies.teardown(), &watch))
+                .and_then(|copy| {
+                    copy.run_script(copies.teardown(), environment.variables(), &watch)
+                })
                 .map_err(|failure| format!("teardown could not run: {failure}"));
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,

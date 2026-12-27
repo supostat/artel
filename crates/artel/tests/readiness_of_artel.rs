@@ -19,6 +19,8 @@ use task_console::{artel_beside, arteld};
 
 const PROJECT: &str = "artel";
 
+const RUST_OF_THE_HUMAN_IS_LISTED: &str = "[safety]\nenv = [\"CARGO_HOME\", \"RUSTUP_HOME\"]\n";
+
 fn repository_of_artel() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -89,6 +91,10 @@ fn the_last_commit_of_artel_gets_a_whole_report() {
         ],
     );
     assert_eq!(registration.exit_code, Some(0), "{}", registration.errors);
+    stage.write_into_data_directory(
+        &format!("projects/{PROJECT}/config.toml"),
+        RUST_OF_THE_HUMAN_IS_LISTED,
+    );
 
     let check = artel_beside(&stage, &["project", "check", PROJECT]);
     println!("{}", check.output);

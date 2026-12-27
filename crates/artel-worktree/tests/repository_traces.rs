@@ -9,7 +9,8 @@ use artel_worktree::{
     BranchSync, Checkpoint, ProjectCopies, SyncMethod, SyncOutcome, TaskCopy, UncommittedChanges,
 };
 use demo_repository::{
-    DemoRepository, NeverStopped, PROJECT, commit_everything, git, read, settings_of, write,
+    DemoRepository, NeverStopped, PROJECT, commit_everything, environment_with_the_path, git, read,
+    settings_of, write,
 };
 
 const TASK: u64 = 7;
@@ -88,9 +89,13 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
     );
     let copy = copies.create(TASK, TITLE).unwrap();
     assert!(
-        copy.run_script(settings.setup(), &NeverStopped)
-            .unwrap()
-            .succeeded()
+        copy.run_script(
+            settings.setup(),
+            &environment_with_the_path(),
+            &NeverStopped
+        )
+        .unwrap()
+        .succeeded()
     );
     copy.save_checkpoint(Checkpoint::BeforeTurn { turn: 1 })
         .unwrap();
@@ -104,9 +109,13 @@ fn work_until_the_removal(repository: &DemoRepository) -> (ProjectCopies, TaskCo
     fs::remove_file(copy.directory().join("scratch.txt")).unwrap();
     synchronize_with_a_conflict_and_without_one(&copy);
     assert!(
-        copy.run_script(settings.teardown(), &NeverStopped)
-            .unwrap()
-            .succeeded()
+        copy.run_script(
+            settings.teardown(),
+            &environment_with_the_path(),
+            &NeverStopped
+        )
+        .unwrap()
+        .succeeded()
     );
     (copies, copy)
 }

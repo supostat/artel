@@ -228,6 +228,40 @@ mode = "ask"
 }
 
 #[test]
+fn safety_section_names_the_environment_variables_of_the_project() {
+    for (project_config, environment_variables) in [
+        ("", Vec::new()),
+        ("[safety]", Vec::new()),
+        ("[safety]\nenv = []", Vec::new()),
+        (
+            "[safety]\nenv = [\"DATABASE_URL\", \"PATH\"]",
+            vec!["DATABASE_URL", "PATH"],
+        ),
+    ] {
+        let settings_on_disk = SettingsOnDisk::with_project_config(AGENTS, project_config);
+
+        let project_settings = settings_on_disk.load_project().unwrap();
+
+        assert_eq!(
+            project_settings.environment_variables(),
+            environment_variables,
+            "{project_config:?}"
+        );
+    }
+}
+
+#[test]
+fn safety_section_belongs_to_the_config_of_a_project() {
+    let refusal = shared_refusal(&format!("{AGENTS}\n[safety]\nenv = [\"HOME\"]"));
+
+    assert!(
+        matches!(refusal, SettingsError::UnknownField { .. }),
+        "{refusal}"
+    );
+    assert_names_field(&refusal, "safety");
+}
+
+#[test]
 fn worktree_section_is_kept_whole_for_the_copy_crate() {
     let settings_on_disk = SettingsOnDisk::with_project_config(
         AGENTS,
@@ -352,6 +386,7 @@ fn unknown_field_of_the_project_config_is_refused_by_name() {
         ("colour = \"red\"", "colour"),
         ("[gate]\ncolour = \"red\"", "gate.colour"),
         ("[decisions]\ncolour = \"red\"", "decisions.colour"),
+        ("[safety]\ncolour = \"red\"", "safety.colour"),
         (
             "[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\"]",
             "agents",
@@ -453,23 +488,52 @@ fn field_of_the_other_agent_kind_is_refused() {
     );
 }
 
+fn refusals_of_the_environment_variable(variable: &str) -> [(&'static str, SettingsError); 2] {
+    let list = format!("env = [\"HOME\", {variable:?}]");
+    [
+        (
+            "agents.claude.env",
+            shared_refusal(&format!(
+                "[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\"]\n{list}"
+            )),
+        ),
+        (
+            "safety.env",
+            project_refusal(AGENTS, &format!("[safety]\n{list}")),
+        ),
+    ]
+}
+
 #[test]
-fn agent_environment_cannot_name_the_variables_of_the_harness() {
+fn environment_of_an_agent_and_of_a_project_cannot_name_the_variables_of_the_harness() {
     for reserved_variable in [
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_KEY_0",
         "GIT_CONFIG_VALUE_0",
         "ARTEL_AGENT",
     ] {
-        let refusal = shared_refusal(&format!(
-            "[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\"]\nenv = [\"HOME\", \"{reserved_variable}\"]"
-        ));
+        for (field, refusal) in refusals_of_the_environment_variable(reserved_variable) {
+            let SettingsError::ReservedEnvironmentVariable { variable, .. } = &refusal else {
+                panic!("{refusal}");
+            };
+            assert_eq!(variable, reserved_variable);
+            assert_names_field(&refusal, field);
+        }
+    }
+}
 
-        let SettingsError::ReservedEnvironmentVariable { variable, .. } = &refusal else {
-            panic!("{refusal}");
-        };
-        assert_eq!(variable, reserved_variable);
-        assert_names_field(&refusal, "agents.claude.env");
+#[test]
+fn environment_of_an_agent_and_of_a_project_lists_names_without_values() {
+    for variable in ["", "  ", "A=b", "=b"] {
+        for (field, refusal) in refusals_of_the_environment_variable(variable) {
+            assert!(
+                matches!(refusal, SettingsError::InvalidValue { .. }),
+                "{variable:?}: {refusal}"
+            );
+            assert_names_field(&refusal, field);
+            let message = refusal.to_string();
+            assert!(message.contains("names without values"), "{message}");
+        }
     }
 }
 

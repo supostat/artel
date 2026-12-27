@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use artel_core::environment::ListedEnvironment;
 use artel_proto::{PlannedRuns, ReadinessCancellation};
 use artel_worktree::ProjectCopies;
 
@@ -10,6 +11,7 @@ use crate::readiness_stop::ReadinessStop;
 pub struct ReadinessCleanup {
     pub copies: ProjectCopies,
     pub planned: PlannedRuns,
+    pub environment: ListedEnvironment,
     pub stop: Arc<ReadinessStop>,
     pub reason: ReadinessCancellation,
 }
@@ -19,6 +21,7 @@ impl ReadinessCleanup {
         let copies_under_check = CopiesUnderCheck {
             copies: &self.copies,
             planned: &self.planned,
+            environment: &self.environment,
             stop: &self.stop,
             tell: &tell,
         };

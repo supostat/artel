@@ -22,7 +22,6 @@ pub const LATER_STAGE_FIELDS: &[LaterStageField] = &[
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "snapshot"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "restore"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "keep_days"),
-    LaterStageField::of_any_value(Stage::OneV, FieldPlace::TopLevel, "safety"),
     LaterStageField::of_any_value(Stage::TwoA, FieldPlace::TopLevel, "memory"),
     LaterStageField::new(
         Stage::TwoA,
@@ -74,6 +73,8 @@ pub const LATER_STAGE_FIELDS: &[LaterStageField] = &[
         "finish",
         FieldForm::Text("merge"),
     ),
+    LaterStageField::of_any_value(Stage::Five, FieldPlace::Safety, "secret"),
+    LaterStageField::of_any_value(Stage::Five, FieldPlace::Safety, "net_allow"),
     LaterStageField::of_any_value(Stage::Five, FieldPlace::TopLevel, "limits"),
     LaterStageField::of_any_value(Stage::Five, FieldPlace::RegisteredProject, "priority"),
     LaterStageField::of_any_value(Stage::Five, FieldPlace::TopLevel, "schedule"),

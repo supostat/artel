@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -31,6 +34,10 @@ impl ScriptWatch for NeverStopped {
     fn command_started(&self, _shell: u32) {}
 
     fn command_ended(&self) {}
+}
+
+pub fn environment_with_the_path() -> BTreeMap<String, OsString> {
+    BTreeMap::from([("PATH".to_owned(), env::var_os("PATH").unwrap())])
 }
 
 pub struct DemoRepository {

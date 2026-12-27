@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{
     FieldForm, FieldPlace, LATER_STAGE_FIELDS, LaterStageField, ProjectSettings, SettingsError,
-    SharedSettings,
+    SharedSettings, Stage,
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{SyncPolicy, TaskFinish};
@@ -102,6 +102,11 @@ fn declare(later_stage_field: &LaterStageField) -> DeclaredLaterStageField {
             &settings_on_disk,
             &format!("[decisions]\n{name} = {value}"),
             format!("decisions.{name}"),
+        ),
+        FieldPlace::Safety => declare_in_project_config(
+            &settings_on_disk,
+            &format!("[safety]\n{name} = {value}"),
+            format!("safety.{name}"),
         ),
         FieldPlace::RegisteredProject => declare_in_shared_config(
             &settings_on_disk,
@@ -201,6 +206,20 @@ fn every_row_of_the_table_is_refused_with_its_field_and_its_stage() {
             &declared.file,
         );
     }
+}
+
+#[test]
+fn secret_and_net_allow_of_the_safety_section_belong_to_the_fifth_stage() {
+    let fields_of_the_section: Vec<(&str, Stage)> = LATER_STAGE_FIELDS
+        .iter()
+        .filter(|later_stage_field| later_stage_field.place() == FieldPlace::Safety)
+        .map(|later_stage_field| (later_stage_field.name(), later_stage_field.stage()))
+        .collect();
+
+    assert_eq!(
+        fields_of_the_section,
+        [("secret", Stage::Five), ("net_allow", Stage::Five)]
+    );
 }
 
 #[test]

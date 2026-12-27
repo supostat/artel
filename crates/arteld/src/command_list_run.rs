@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -8,6 +7,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::command_purpose::CommandPurpose;
 use crate::command_time_limit::CommandTimeLimit;
+use crate::commands_to_run::CommandsToRun;
 use crate::finished_command::FinishedCommand;
 use crate::shell_command_run::ShellCommandRun;
 use crate::shell_stop::ShellStop;
@@ -23,8 +23,7 @@ struct CommandListThread {
     task: TaskAddress,
     serial: u64,
     purpose: CommandPurpose,
-    directory: PathBuf,
-    time_limit: CommandTimeLimit,
+    commands_to_run: CommandsToRun,
     reports: UnboundedSender<WorkReport>,
     stop: Arc<ShellStop>,
 }
@@ -34,9 +33,7 @@ impl CommandListRun {
         task: TaskAddress,
         serial: u64,
         purpose: CommandPurpose,
-        directory: &Path,
-        commands: Vec<String>,
-        time_limit: CommandTimeLimit,
+        commands_to_run: CommandsToRun,
         reports: UnboundedSender<WorkReport>,
     ) -> Self {
         let stop = Arc::new(ShellStop::default());
@@ -44,12 +41,11 @@ impl CommandListRun {
             task,
             serial,
             purpose,
-            directory: directory.to_owned(),
-            time_limit,
+            commands_to_run,
             reports,
             stop: Arc::clone(&stop),
         };
-        thread::spawn(move || command_list_thread.run(&commands));
+        thread::spawn(move || command_list_thread.run());
         Self {
             serial,
             purpose,
@@ -73,10 +69,10 @@ impl Drop for CommandListRun {
 }
 
 impl CommandListThread {
-    fn run(&self, commands: &[String]) {
+    fn run(&self) {
         let started = Instant::now();
         let mut passed = true;
-        for command in commands {
+        for command in &self.commands_to_run.commands {
             if self.stop.is_requested() {
                 return;
             }
@@ -118,7 +114,7 @@ impl CommandListThread {
     }
 
     fn deadline(&self, list_started: Instant) -> Option<Instant> {
-        match self.time_limit {
+        match self.commands_to_run.time_limit {
             CommandTimeLimit::OfEachCommand(time_limit) => Instant::now().checked_add(time_limit),
             CommandTimeLimit::OfTheWholeList(time_limit) => list_started.checked_add(time_limit),
         }
@@ -127,7 +123,8 @@ impl CommandListThread {
     fn run_command(&self, command: &str, deadline: Option<Instant>) -> FinishedCommand {
         let shell_command_run = ShellCommandRun {
             command,
-            directory: &self.directory,
+            directory: &self.commands_to_run.directory,
+            environment: &self.commands_to_run.environment,
             deadline,
             prints_the_test_count: self.purpose == CommandPurpose::TestCount,
             stop: &self.stop,

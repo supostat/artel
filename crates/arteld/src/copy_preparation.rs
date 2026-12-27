@@ -1,3 +1,4 @@
+use artel_core::environment::ListedEnvironment;
 use artel_proto::{SavedWork, ShownCopy, UncommittedWork};
 use artel_worktree::{
     CopyError, ProjectCopies, ScriptOutcome, ScriptWatch, TaskCopy, UncommittedChanges,
@@ -23,6 +24,7 @@ impl CopyPreparation {
         task: u64,
         branch: &BranchForTheCopy,
         copy_in_the_journal: CopyInTheJournal,
+        environment: &ListedEnvironment,
         watch: &impl ScriptWatch,
     ) -> Self {
         let replaced_copy_is_gone = match remove_the_copy_to_replace(copies, branch) {
@@ -52,7 +54,7 @@ impl CopyPreparation {
             replaced_copy_is_gone,
             copy_new_to_the_journal,
             setup: copy
-                .run_script(copies.setup(), watch)
+                .run_script(copies.setup(), environment.variables(), watch)
                 .map_err(|failure| format!("setup could not run: {failure}")),
         }
     }

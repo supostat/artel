@@ -1,5 +1,6 @@
 pub mod attention;
 pub mod data_directory;
+pub mod environment;
 pub mod gate_statistics;
 pub mod journal;
 pub mod readiness;
