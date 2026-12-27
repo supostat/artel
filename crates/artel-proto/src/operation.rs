@@ -26,6 +26,8 @@ const TASK_ABANDON: &str = "task.abandon";
 const TASK_SIGNAL_READY: &str = "task.signal_ready";
 const TASK_SKIP_STEP: &str = "task.skip_step";
 const TASK_RETURN_TO_STEP: &str = "task.return_to_step";
+const TASK_PAUSE: &str = "task.pause";
+const TASK_RESUME: &str = "task.resume";
 const TASK_RESTORE: &str = "task.restore";
 const SESSION_SEND: &str = "session.send";
 const SESSION_SET_MODE: &str = "session.set_mode";
@@ -60,6 +62,8 @@ pub enum Operation {
     TaskSignalReady(TaskAddress),
     TaskSkipStep(TaskAddress),
     TaskReturnToStep(TaskReturnToStep),
+    TaskPause(TaskAddress),
+    TaskResume(TaskAddress),
     TaskRestore(TaskRestore),
     SessionSend(SessionSend),
     SessionSetMode(SessionSetMode),
@@ -96,6 +100,8 @@ impl Operation {
             Self::TaskSignalReady(_) => TASK_SIGNAL_READY,
             Self::TaskSkipStep(_) => TASK_SKIP_STEP,
             Self::TaskReturnToStep(_) => TASK_RETURN_TO_STEP,
+            Self::TaskPause(_) => TASK_PAUSE,
+            Self::TaskResume(_) => TASK_RESUME,
             Self::TaskRestore(_) => TASK_RESTORE,
             Self::SessionSend(_) => SESSION_SEND,
             Self::SessionSetMode(_) => SESSION_SET_MODE,
@@ -130,6 +136,8 @@ impl Operation {
             | Self::TaskAbandon(task)
             | Self::TaskSignalReady(task)
             | Self::TaskSkipStep(task)
+            | Self::TaskPause(task)
+            | Self::TaskResume(task)
             | Self::QueueList(task)
             | Self::ReviewApprove(task)
             | Self::ReviewReject(task) => serde_json::to_value(task),
@@ -166,6 +174,8 @@ impl Operation {
             TASK_SIGNAL_READY => params_of(method, params).map(Self::TaskSignalReady),
             TASK_SKIP_STEP => params_of(method, params).map(Self::TaskSkipStep),
             TASK_RETURN_TO_STEP => params_of(method, params).map(Self::TaskReturnToStep),
+            TASK_PAUSE => params_of(method, params).map(Self::TaskPause),
+            TASK_RESUME => params_of(method, params).map(Self::TaskResume),
             TASK_RESTORE => params_of(method, params).map(Self::TaskRestore),
             SESSION_SEND => params_of(method, params).map(Self::SessionSend),
             SESSION_SET_MODE => params_of(method, params).map(Self::SessionSetMode),

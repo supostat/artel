@@ -12,7 +12,7 @@ pub fn listed_task_line(task: &ListedTask) -> Result<String, serde_json::Error> 
         "{}/{}\t{}\t{}",
         task.project,
         task.task,
-        whereabouts(task.outcome, task.step.as_deref())?,
+        whereabouts(task.outcome, task.step.as_deref(), task.paused)?,
         task.title
     );
     if let Some(continued_task) = task.continues {
@@ -30,7 +30,10 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     let mut lines = vec![
         format!("{}/{}\t{}", task.project, task.task, task.title),
         format!("workflow\t{}", task.workflow),
-        format!("state\t{}", whereabouts(task.outcome, current_step)?),
+        format!(
+            "state\t{}",
+            whereabouts(task.outcome, current_step, task.paused)?
+        ),
     ];
     if let Some(continued_task) = task.continues {
         lines.push(format!("continues\t{}/{continued_task}", task.project));
@@ -161,12 +164,17 @@ pub fn restoration_line(restoration: &Restoration) -> String {
 fn whereabouts(
     outcome: Option<TaskOutcome>,
     current_step: Option<&str>,
+    paused: bool,
 ) -> Result<String, serde_json::Error> {
-    Ok(match (outcome, current_step) {
+    let mut whereabouts = match (outcome, current_step) {
         (Some(outcome), _) => wire_name(&outcome)?,
         (None, Some(step)) => format!("on step {step}"),
         (None, None) => "not on a step yet".to_owned(),
-    })
+    };
+    if paused {
+        whereabouts.push_str(", paused");
+    }
+    Ok(whereabouts)
 }
 
 fn step_line(step: &ShownStep) -> Result<String, serde_json::Error> {

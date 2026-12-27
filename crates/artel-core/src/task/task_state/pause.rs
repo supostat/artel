@@ -1,0 +1,64 @@
+use artel_proto::{EventKind, Occurrence};
+use jiff::Timestamp;
+
+use super::super::step_phase::StepPhase;
+use super::super::{Effect, TaskCommandRefusal};
+use super::TaskState;
+
+impl TaskState {
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn holds_back(&self, effect: &Effect) -> bool {
+        let begins_no_work = matches!(
+            effect,
+            Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. }
+        );
+        self.paused && !begins_no_work
+    }
+
+    pub(super) fn request_for_the_pause(
+        &self,
+        time: Timestamp,
+    ) -> Result<Occurrence, TaskCommandRefusal> {
+        self.refuse_when_closed()?;
+        if self.paused {
+            return Err(TaskCommandRefusal::TaskIsPausedAlready { task: self.number });
+        }
+        Ok(self.occurrence_on_current_step(time, EventKind::TaskPaused))
+    }
+
+    pub(super) fn request_for_the_end_of_the_pause(
+        &self,
+        time: Timestamp,
+    ) -> Result<Occurrence, TaskCommandRefusal> {
+        self.refuse_when_closed()?;
+        if !self.paused {
+            return Err(TaskCommandRefusal::TaskIsNotPaused { task: self.number });
+        }
+        Ok(self.occurrence_on_current_step(time, EventKind::TaskResumed))
+    }
+
+    pub(super) fn pause(&mut self) {
+        if self.is_open() {
+            self.paused = true;
+        }
+    }
+
+    pub(super) fn resume(&mut self) {
+        self.paused = false;
+        let message_came_after_the_end_of_the_step =
+            matches!(self.phase(), Some(StepPhase::Passing(_))) && self.holds_unsent_messages();
+        if message_came_after_the_end_of_the_step {
+            self.set_the_end_of_the_step_aside();
+        }
+    }
+
+    pub(super) fn closes_only_after_the_pause(&self) -> bool {
+        self.paused
+            && self.is_on_the_last_step()
+            && !self.is_asked_to_leave_the_step_at_once()
+            && matches!(self.phase(), Some(StepPhase::Passing(_)))
+    }
+}

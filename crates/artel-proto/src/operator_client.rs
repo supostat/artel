@@ -173,6 +173,14 @@ impl OperatorClient {
         .await
     }
 
+    pub async fn pause_task(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskPause(task.clone())).await
+    }
+
+    pub async fn resume_task(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskResume(task.clone())).await
+    }
+
     pub async fn restore_task(
         &mut self,
         task: &TaskAddress,

@@ -1,3 +1,5 @@
+use std::ops::Not;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{SavedWork, ShownBranch, ShownCopy, ShownStep, TaskOutcome, WrittenRemark};
@@ -8,6 +10,8 @@ pub struct ShownTask {
     pub task: u64,
     pub title: String,
     pub workflow: String,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<TaskOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]

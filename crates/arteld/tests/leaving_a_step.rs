@@ -30,18 +30,6 @@ const NOTE_ABOUT_THE_SKIPPED_PLAN: &str = "The human skipped step `plan`. Its wo
                                            unfinished, and nothing checked it.\n\nTask: Add the \
                                            cursor\n\nImplement the feature.";
 
-const GIT_THAT_HOLDS_THE_FIRST_CHECKPOINT: &str = r#"stage=$(dirname "$(dirname "$0")")
-PATH=${PATH#*:}
-export PATH
-case "$*" in
-  "update-ref refs/checkpoints/1/1 "* | *" update-ref refs/checkpoints/1/1 "*)
-    touch "$stage/checkpoint-is-held"
-    until test -f "$stage/checkpoint-may-pass"; do sleep 0.05; done
-    ;;
-esac
-exec git "$@"
-"#;
-
 fn stage_with(scenario: &str, steps: &str) -> TaskStage {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), scenario);
     stage.write_workflow("feature", steps);
@@ -297,16 +285,13 @@ async fn restart_completes_the_leave_of_a_turn_that_did_not_end_before_it() {
 #[tokio::test]
 async fn turn_prepared_for_the_step_that_is_left_gets_the_words_of_the_next_step() {
     let stage = stage_with("three_turns", PLAN_IMPLEMENT_REVIEW);
-    stage
-        .stage
-        .write_program("git", GIT_THAT_HOLDS_THE_FIRST_CHECKPOINT);
-    let checkpoint_is_held = stage.root().join("checkpoint-is-held");
+    stage.hold_the_first_checkpoint();
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
-    wait_until("the hold of the checkpoint", || checkpoint_is_held.exists());
+    stage.wait_until_the_first_checkpoint_is_held();
 
     let skipped = soon(client.skip_step(&task)).await.unwrap();
-    fs::write(stage.root().join("checkpoint-may-pass"), "").unwrap();
+    stage.let_the_first_checkpoint_pass();
     let events = stage.events_with_attention(1, "no_ready_signal");
 
     assert_eq!(step_of(&skipped), Some("implement"));

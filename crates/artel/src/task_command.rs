@@ -78,6 +78,16 @@ pub enum TaskCommand {
         #[arg(long, value_name = "TEXT", help = "Remark for the agent of the step")]
         remark: Option<String>,
     },
+    #[command(about = "Pause the task: the running work ends, no new work starts")]
+    Pause {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Go on with a paused task")]
+    Resume {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
     #[command(about = "Return the working copy to a restore point")]
     Restore {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]

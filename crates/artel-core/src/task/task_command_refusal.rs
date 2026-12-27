@@ -36,6 +36,10 @@ pub enum TaskCommandRefusal {
         step: String,
         reached_steps: Vec<String>,
     },
+    #[error("task {task} is paused already")]
+    TaskIsPausedAlready { task: u64 },
+    #[error("task {task} is not paused")]
+    TaskIsNotPaused { task: u64 },
     #[error("task {task} runs neither a turn nor a gate now")]
     NothingToStop { task: u64 },
 }

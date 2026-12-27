@@ -164,6 +164,8 @@ async fn run_task_command(
                 .return_to_step(&task, &step, remark.as_deref())
                 .await?
         }
+        TaskCommand::Pause { task } => client.pause_task(&task).await?,
+        TaskCommand::Resume { task } => client.resume_task(&task).await?,
         TaskCommand::Restore { task, point } => {
             let RestorePointArguments {
                 before_turn,

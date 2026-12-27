@@ -18,6 +18,18 @@ pub const SCRIPTED_AGENT: &str = "scripted";
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 
+const GIT_THAT_HOLDS_THE_FIRST_CHECKPOINT: &str = r#"stage=$(dirname "$(dirname "$0")")
+PATH=${PATH#*:}
+export PATH
+case "$*" in
+  "update-ref refs/checkpoints/1/1 "* | *" update-ref refs/checkpoints/1/1 "*)
+    touch "$stage/checkpoint-is-held"
+    until test -f "$stage/checkpoint-may-pass"; do sleep 0.05; done
+    ;;
+esac
+exec git "$@"
+"#;
+
 pub struct TaskStage {
     daemon: Option<RunningDaemon>,
     pub stage: DaemonStage,
@@ -244,6 +256,20 @@ impl TaskStage {
             panic!("no copy was created");
         };
         PathBuf::from(directory)
+    }
+
+    pub fn hold_the_first_checkpoint(&self) {
+        self.stage
+            .write_program("git", GIT_THAT_HOLDS_THE_FIRST_CHECKPOINT);
+    }
+
+    pub fn wait_until_the_first_checkpoint_is_held(&self) {
+        let checkpoint_is_held = self.root().join("checkpoint-is-held");
+        wait_until("the hold of the checkpoint", || checkpoint_is_held.exists());
+    }
+
+    pub fn let_the_first_checkpoint_pass(&self) {
+        write(&self.root().join("checkpoint-may-pass"), "");
     }
 
     pub fn stop_daemon(&mut self) {

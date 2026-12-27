@@ -121,6 +121,8 @@ pub enum TaskCommand {
         mode: StepMode,
     },
     LeaveStep(StepLeave),
+    Pause,
+    Resume,
     Stop,
     Abandon,
 }

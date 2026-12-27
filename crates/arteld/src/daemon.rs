@@ -254,6 +254,8 @@ impl Daemon {
             Operation::TaskReturnToStep(task_return_to_step) => {
                 self.return_to_step(task_return_to_step)
             }
+            Operation::TaskPause(task) => self.command_of_the_human(&task, TaskCommand::Pause),
+            Operation::TaskResume(task) => self.command_of_the_human(&task, TaskCommand::Resume),
             Operation::TaskRestore(task_restore) => self.restore_task(&task_restore),
             Operation::SessionSend(session_send) => self.send_message(session_send),
             Operation::SessionSetMode(session_set_mode) => self.switch_mode(&session_set_mode),

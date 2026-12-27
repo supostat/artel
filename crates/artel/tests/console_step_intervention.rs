@@ -63,6 +63,14 @@ fn step_lines(stage: &TaskStage) -> Vec<String> {
         .collect()
 }
 
+fn state_line(stage: &TaskStage) -> String {
+    printed_by(stage, &["task", "show", TASK])
+        .lines()
+        .find(|line| line.starts_with("state\t"))
+        .expect("a shown task has a state")
+        .to_owned()
+}
+
 fn refusal(stage: &TaskStage, arguments: &[&str]) -> String {
     let refused = artel(stage, arguments);
     assert_eq!(
@@ -175,4 +183,31 @@ fn skip_of_the_last_step_asks_about_uncommitted_files_and_closes_the_task() {
     );
     assert_eq!(listed, "web/1\tdone\tAdd the cursor\n");
     assert!(!names_of(&events).contains(&"gate_started".to_owned()));
+}
+
+#[test]
+fn paused_task_is_marked_in_the_list_and_in_its_own_lines_until_it_is_resumed() {
+    let stage = stage_with_the_plan_skipped();
+
+    let resume_before_the_pause = refusal(&stage, &["task", "resume", TASK]);
+    let paused = printed_by(&stage, &["task", "pause", TASK]);
+    let second_pause = refusal(&stage, &["task", "pause", TASK]);
+    let listed_on_pause = printed_by(&stage, &["task", "list"]);
+    let state_on_pause = state_line(&stage);
+    let resumed = printed_by(&stage, &["task", "resume", TASK]);
+    let state_after_the_pause = state_line(&stage);
+
+    assert_eq!(
+        resume_before_the_pause,
+        "artel: arteld refused: task 1 is not paused\n"
+    );
+    assert_eq!(paused, "web/1\ton step implement, paused\tAdd the cursor\n");
+    assert_eq!(
+        second_pause,
+        "artel: arteld refused: task 1 is paused already\n"
+    );
+    assert_eq!(listed_on_pause, paused);
+    assert_eq!(state_on_pause, "state\ton step implement, paused");
+    assert_eq!(resumed, "web/1\ton step implement\tAdd the cursor\n");
+    assert_eq!(state_after_the_pause, "state\ton step implement");
 }

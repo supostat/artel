@@ -1,6 +1,7 @@
 mod branch_check;
 mod branch_sync;
 mod leaving_a_step;
+mod pause;
 
 use std::collections::BTreeMap;
 
@@ -85,6 +86,7 @@ pub struct TaskState {
     remarks: Vec<Remark>,
     returns_by_rejecting_step: BTreeMap<String, u64>,
     extra_returns_by_rejecting_step: BTreeMap<String, u64>,
+    paused: bool,
     passed_steps: u64,
     returns: u64,
     agent_milliseconds: u64,
@@ -351,6 +353,7 @@ impl TaskState {
             remarks: Vec::new(),
             returns_by_rejecting_step: BTreeMap::new(),
             extra_returns_by_rejecting_step: BTreeMap::new(),
+            paused: false,
             passed_steps: 0,
             returns: 0,
             agent_milliseconds: 0,
@@ -420,6 +423,8 @@ impl TaskState {
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::StepLeaveRequested(leave) => self.request_the_leave(leave, occurrence),
             EventKind::StepSkipped => self.skip_step(),
+            EventKind::TaskPaused => self.pause(),
+            EventKind::TaskResumed => self.resume(),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
             EventKind::CopyCreated {
                 branch,
@@ -813,6 +818,7 @@ impl TaskState {
         }
         self.agent_milliseconds = self.agent_milliseconds_until(closed_at);
         self.activity = Activity::Closed { outcome };
+        self.paused = false;
         self.attentions.clear();
         self.questions.clear();
         self.permission_requests.clear();
@@ -2250,6 +2256,9 @@ impl TaskState {
     }
 
     fn stop_for_message_to_deliver_now(&self, time: Timestamp) -> Option<Occurrence> {
+        if self.paused {
+            return None;
+        }
         match self.phase()? {
             StepPhase::TurnRunning {
                 turn,
@@ -2274,6 +2283,7 @@ impl TaskState {
             Activity::Entering { step, .. } => {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
             }
+            Activity::OnStep(_) if self.closes_only_after_the_pause() => None,
             Activity::OnStep(visit) => self
                 .next_move_of_the_leave(time)
                 .or_else(|| self.next_move_of_the_step(visit, time)),
@@ -2633,6 +2643,8 @@ impl TaskState {
                     .ok_or(TaskCommandRefusal::NothingToStop { task: self.number })?
             }
             TaskCommand::LeaveStep(leave) => self.request_for_the_leave(leave, time)?,
+            TaskCommand::Pause => self.request_for_the_pause(time)?,
+            TaskCommand::Resume => self.request_for_the_end_of_the_pause(time)?,
             TaskCommand::Abandon => {
                 self.refuse_when_closed()?;
                 self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
@@ -3225,7 +3237,7 @@ impl TaskState {
     }
 
     fn count_the_wait_for_the_human(&mut self, moment: Timestamp) {
-        if !self.waits_for_the_human() {
+        if self.paused || !self.waits_for_the_human() {
             self.human_wait_milliseconds = self.human_wait_milliseconds_until(moment);
             self.waiting_for_the_human_since = None;
         } else if self.waiting_for_the_human_since.is_none() {

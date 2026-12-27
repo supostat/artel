@@ -174,6 +174,12 @@ impl Daemon {
         if let Some(after_event) = run.history.unfinished_sync() {
             return self.undo_the_unfinished_sync(task, after_event);
         }
+        if awaited_effect
+            .as_ref()
+            .is_some_and(|effect| run.state.holds_back(effect))
+        {
+            return Ok(());
+        }
         match awaited_effect {
             None => Ok(()),
             Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
@@ -650,7 +656,12 @@ impl Daemon {
             turn: due_turn,
             prompt,
             ..
-        }) = run.state.pending_effects().into_iter().next()
+        }) = run
+            .state
+            .pending_effects()
+            .into_iter()
+            .next()
+            .filter(|effect| !run.state.holds_back(effect))
         else {
             return Ok(());
         };

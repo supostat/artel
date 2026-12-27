@@ -53,6 +53,8 @@ pub enum EventKind {
     },
     StepLeaveRequested(StepLeave),
     StepSkipped,
+    TaskPaused,
+    TaskResumed,
     TaskClosed {
         outcome: TaskOutcome,
         steps: u64,
