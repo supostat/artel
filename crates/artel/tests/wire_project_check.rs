@@ -153,7 +153,10 @@ fn a_new_project_is_led_from_its_registration_through_an_unstable_test_to_a_chec
         registration,
         format!(
             "registered web at {}\ncommit\t{}\n{POINTS_SHOWN_AT_THE_REGISTRATION}\
-             the check goes on in arteld, its report: artel project check web --last\n",
+             the check goes on in arteld and runs these commands in each of two new working copies:\n\
+             \tgate\tmake build\n\tgate\tmake test\n\tgate\tmake lint\n\
+             its report: artel project check web --last\n\
+             to stop it: artel project check web --stop\n",
             repository.display(),
             commit_of_the_repository(&stage)
         )

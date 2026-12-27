@@ -3,8 +3,8 @@ use std::iter;
 use artel_proto::{
     CheckStage, CommandKind, CommandSource, CommandsPoint, CopiesPoint, CopyProblem,
     FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionsPoint, IsolationPoint,
-    MeasuredCommand, NeedOfAFile, NeededFile, QuickPoints, ReadinessCancellation, RunLimits,
-    RunPoints, StackNamePlace, TimingPoint,
+    MeasuredCommand, NeedOfAFile, NeededFile, PlannedRuns, QuickPoints, ReadinessCancellation,
+    RunLimits, RunPoints, StackNamePlace, TimingPoint,
 };
 
 use crate::check_progress_line::{copy_text, outcome_text, stage_text};
@@ -36,6 +36,27 @@ pub fn quick_points_lines(project: &str, points: &QuickPoints) -> Vec<String> {
     lines.extend(commands_lines(&points.commands));
     lines.extend(files_outside_git_lines(&points.files_outside_git));
     lines.extend(instructions_lines(&points.instructions));
+    lines
+}
+
+pub fn planned_runs_lines(project: &str, planned_runs: Option<&PlannedRuns>) -> Vec<String> {
+    let report = format!("artel project check {project} --last");
+    let Some(planned_runs) = planned_runs else {
+        return vec![format!("the check ran no commands, its report: {report}")];
+    };
+    let mut lines = vec![
+        "the check goes on in arteld and runs these commands in each of two new working copies:"
+            .to_owned(),
+    ];
+    for (stage, commands) in [("setup", &planned_runs.setup), ("gate", &planned_runs.gate)] {
+        lines.extend(
+            commands
+                .iter()
+                .map(|command| format!("\t{stage}\t{command}")),
+        );
+    }
+    lines.push(format!("its report: {report}"));
+    lines.push(format!("to stop it: artel project check {project} --stop"));
     lines
 }
 

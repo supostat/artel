@@ -626,7 +626,7 @@ fn a_registration_shows_the_quick_points_and_succeeds_even_with_a_problem() {
         registered,
         format!(
             "registered web at {}\n{}{POINTS_OF_THE_EMPTY_REPOSITORY}\
-             the check goes on in arteld, its report: artel project check web --last\n",
+             the check ran no commands, its report: artel project check web --last\n",
             stage.repository().display(),
             commit_line(&stage)
         )
@@ -635,6 +635,50 @@ fn a_registration_shows_the_quick_points_and_succeeds_even_with_a_problem() {
         readiness_events(&stage).contains(&"readiness_finished".to_owned())
     });
     assert_eq!(artel(&stage, &LAST_REPORT).exit_code, Some(3));
+}
+
+#[test]
+fn a_registration_names_the_commands_that_run_in_both_copies_and_how_to_stop_them() {
+    let stage = stage();
+    describe_the_gate(&stage, &["true", "sleep 600"]);
+    stage.write_project_config("[worktree]\nsetup = [\"echo ready\"]\n");
+
+    let registered = printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    let stopped = printed_by(&stage, &STOP);
+
+    assert!(
+        registered.ends_with(
+            "\
+the check goes on in arteld and runs these commands in each of two new working copies:
+\tsetup\techo ready
+\tgate\ttrue
+\tgate\tsleep 600
+its report: artel project check web --last
+to stop it: artel project check web --stop
+"
+        ),
+        "{registered}"
+    );
+    assert_eq!(
+        stopped,
+        "stopping the check of web\nthe check of web is stopped, its working copies are removed\n"
+    );
+}
+
+#[test]
+fn an_installation_that_the_config_leaves_out_is_not_named_among_the_commands_that_run() {
+    let stage = stage();
+    stage.commit_into_repository("package.json", "{\"scripts\": {\"test\": \"vitest\"}}\n");
+    stage.commit_into_repository("package-lock.json", "{}\n");
+    stage.stage.write_program("npm", "exit 0");
+    stage.write_project_config("[gate]\ntimeout = \"1m\"\n");
+
+    let registered = printed_by(&stage, &["project", "add", "web", "web-repository"]);
+
+    assert!(
+        registered.contains("in each of two new working copies:\n\tgate\tnpm "),
+        "{registered}"
+    );
 }
 
 #[test]

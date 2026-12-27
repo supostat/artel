@@ -5,7 +5,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use artel_proto::{
-    EventFeed, EventKind, Occurrence, OperatorClient, QuickPoints, RunningReadinessCheck,
+    EventFeed, EventKind, Occurrence, OperatorClient, PlannedRuns, QuickPoints,
+    RunningReadinessCheck,
 };
 
 use crate::check_arguments::CheckArguments;
@@ -14,7 +15,7 @@ use crate::console_error::ConsoleError;
 use crate::print_line;
 use crate::project_command::ProjectCommand;
 use crate::readiness_lines::{
-    cancellation_text, copy_problem_line, quick_points_lines, run_points_lines,
+    cancellation_text, copy_problem_line, planned_runs_lines, quick_points_lines, run_points_lines,
 };
 
 const EXIT_CODE_OF_A_PROBLEM: u8 = 3;
@@ -89,9 +90,8 @@ async fn show_quick_points_of_the_registered(
     let mut followed_check = FollowedCheck::of(client, project, running_check).await?;
     let points = followed_check.quick_points().await?;
     print_lines(&quick_points_lines(project, &points))?;
-    print_line(&format!(
-        "the check goes on in arteld, its report: artel project check {project} --last"
-    ))
+    let planned_runs = followed_check.planned_runs().await?;
+    print_lines(&planned_runs_lines(project, planned_runs.as_ref()))
 }
 
 async fn list_projects(mut client: OperatorClient) -> Result<(), ConsoleError> {
@@ -201,6 +201,16 @@ impl FollowedCheck {
         loop {
             if let EventKind::ReadinessPointsFound(points) = self.next_occurrence().await?.kind {
                 return Ok(points);
+            }
+        }
+    }
+
+    async fn planned_runs(&mut self) -> Result<Option<PlannedRuns>, ConsoleError> {
+        loop {
+            match self.next_occurrence().await?.kind {
+                EventKind::ReadinessRunsPlanned(planned_runs) => return Ok(Some(planned_runs)),
+                EventKind::ReadinessFinished(_) => return Ok(None),
+                _ => {}
             }
         }
     }

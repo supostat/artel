@@ -389,6 +389,8 @@ fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
     let planned_runs = PlannedRuns {
         first_copy: "/copies/demo-check-first".to_owned(),
         second_copy: "/copies/demo-check-second".to_owned(),
+        setup: texts(&["make up"]),
+        gate: texts(&["make test"]),
         teardown: texts(&["make down"]),
         limits: LIMITS,
     };
@@ -399,6 +401,8 @@ fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
             "type": "readiness_runs_planned",
             "first_copy": "/copies/demo-check-first",
             "second_copy": "/copies/demo-check-second",
+            "setup": ["make up"],
+            "gate": ["make test"],
             "teardown": ["make down"],
             "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
         })

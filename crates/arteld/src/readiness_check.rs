@@ -122,19 +122,22 @@ impl ReadinessCheck {
         findings: &Findings,
         tell: &dyn Fn(ReadinessNews),
     ) -> Result<RunResults, DaemonError> {
-        let planned = PlannedRuns {
-            first_copy: directory_as_text(copies, NAME_OF_THE_FIRST_COPY)?,
-            second_copy: directory_as_text(copies, NAME_OF_THE_SECOND_COPY)?,
-            teardown: copies.teardown().to_vec(),
-            limits: self.limits,
-        };
-        tell(ReadinessNews::RunsPlanned(planned.clone()));
         let gate: Vec<String> = findings
             .found_commands
             .gate()
             .iter()
             .map(|found| found.command.clone())
             .collect();
+        let setup = self.setup_of_the_runs(&findings.found_commands);
+        let planned = PlannedRuns {
+            first_copy: directory_as_text(copies, NAME_OF_THE_FIRST_COPY)?,
+            second_copy: directory_as_text(copies, NAME_OF_THE_SECOND_COPY)?,
+            setup: setup.to_vec(),
+            gate: gate.clone(),
+            teardown: copies.teardown().to_vec(),
+            limits: self.limits,
+        };
+        tell(ReadinessNews::RunsPlanned(planned.clone()));
         let quick_check = self.quick_check_of_the_runs(&findings.found_commands, &gate);
         let test_count = self.test_count_of_the_runs(&findings.found_commands);
         let readiness_runs = ReadinessRuns {
@@ -145,7 +148,7 @@ impl ReadinessCheck {
                 tell,
             },
             commit: commit.id(),
-            setup: self.setup_of_the_runs(&findings.found_commands),
+            setup,
             gate: &gate,
             quick_check: &quick_check,
             test_count: &test_count,
