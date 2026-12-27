@@ -3,9 +3,11 @@ use std::collections::BTreeMap;
 use artel_core::task::Remark;
 use artel_proto::{
     BodyReference, CheckedBranch, ContinuedTask, Event, EventKind, GateState, ShownCopy,
+    StepProgress,
 };
 
 use crate::earlier_session::EarlierSession;
+use crate::finished_step::FinishedStep;
 
 #[derive(Debug)]
 pub struct TaskHistory {
@@ -21,7 +23,7 @@ pub struct TaskHistory {
     unfinished_sync: Option<u64>,
     agents_of_roles: BTreeMap<String, String>,
     last_session: Option<EarlierSession>,
-    passed_steps: Vec<PassedStep>,
+    finished_steps: Vec<FinishedStep>,
     last_messages_of_steps: BTreeMap<String, BodyReference>,
     summaries_of_steps: BTreeMap<String, BodyReference>,
     gates_of_steps: BTreeMap<String, GateRecord>,
@@ -54,7 +56,7 @@ impl TaskHistory {
             unfinished_sync: None,
             agents_of_roles: BTreeMap::new(),
             last_session: None,
-            passed_steps: Vec::new(),
+            finished_steps: Vec::new(),
             last_messages_of_steps: BTreeMap::new(),
             summaries_of_steps: BTreeMap::new(),
             gates_of_steps: BTreeMap::new(),
@@ -109,14 +111,15 @@ impl TaskHistory {
         self.last_session.as_ref()
     }
 
-    pub fn passed_steps(&self) -> &[PassedStep] {
-        &self.passed_steps
+    pub fn passed_steps(&self) -> impl Iterator<Item = &PassedStep> {
+        self.finished_steps.iter().filter_map(FinishedStep::passed)
     }
 
-    pub fn has_passed(&self, step: &str) -> bool {
-        self.passed_steps
+    pub fn progress_of_finished(&self, step: &str) -> Option<StepProgress> {
+        self.finished_steps
             .iter()
-            .any(|passed_step| passed_step.step == step)
+            .find(|finished_step| finished_step.id() == step)
+            .map(FinishedStep::progress)
     }
 
     pub fn gate_of(&self, step: &str) -> GateRecord {
@@ -211,24 +214,30 @@ impl TaskHistory {
             }
             (EventKind::StepEntered, Some(step)) => {
                 if let Some(position) = self
-                    .passed_steps
+                    .finished_steps
                     .iter()
-                    .position(|passed_step| &passed_step.step == step)
+                    .position(|finished_step| finished_step.id() == step)
                 {
-                    self.passed_steps.truncate(position);
+                    self.finished_steps.truncate(position);
                 }
                 self.last_messages_of_steps.remove(step);
                 self.summaries_of_steps.remove(step);
-                self.gates_of_steps.remove(step);
+                self.forget_the_gates_of_steps_that_wait_again();
             }
-            (EventKind::StepPassed, Some(step)) => self.passed_steps.push(PassedStep {
-                step: step.clone(),
-                summary: self
-                    .summaries_of_steps
-                    .get(step)
-                    .or_else(|| self.last_messages_of_steps.get(step))
-                    .cloned(),
-            }),
+            (EventKind::StepPassed, Some(step)) => {
+                self.finished_steps.push(FinishedStep::Passed(PassedStep {
+                    step: step.clone(),
+                    summary: self
+                        .summaries_of_steps
+                        .get(step)
+                        .or_else(|| self.last_messages_of_steps.get(step))
+                        .cloned(),
+                }));
+            }
+            (EventKind::StepSkipped, Some(step)) => {
+                self.finished_steps
+                    .push(FinishedStep::Skipped { step: step.clone() });
+            }
             (EventKind::GateStarted { .. }, Some(step)) => {
                 self.record_gate(step, GateState::Running, occurrence.attempt);
             }
@@ -245,6 +254,15 @@ impl TaskHistory {
             }
             _ => {}
         }
+    }
+
+    fn forget_the_gates_of_steps_that_wait_again(&mut self) {
+        let finished_steps = &self.finished_steps;
+        self.gates_of_steps.retain(|step_with_a_gate, _| {
+            finished_steps
+                .iter()
+                .any(|finished_step| finished_step.id() == step_with_a_gate)
+        });
     }
 
     fn record_gate(&mut self, step: &str, state: GateState, attempt: Option<u64>) {

@@ -64,6 +64,20 @@ pub enum TaskCommand {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
         task: TaskAddress,
     },
+    #[command(about = "Skip the current step: its gate does not run")]
+    Skip {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+    },
+    #[command(about = "Return the task to a step it has reached: the step starts over")]
+    Return {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+        #[arg(help = "The current step or an earlier one")]
+        step: String,
+        #[arg(long, value_name = "TEXT", help = "Remark for the agent of the step")]
+        remark: Option<String>,
+    },
     #[command(about = "Return the working copy to a restore point")]
     Restore {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]

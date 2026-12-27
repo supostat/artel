@@ -1,0 +1,30 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+message = "The cursor is added"
+
+[[turn]]
+
+[[turn.action]]
+message = "The third turn"
+
+[[turn]]
+
+[[turn.action]]
+message = "The fourth turn"

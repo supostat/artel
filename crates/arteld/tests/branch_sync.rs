@@ -463,6 +463,42 @@ async fn stopped_sync_is_undone_and_the_step_waits_for_a_new_signal() {
 }
 
 #[tokio::test]
+async fn skipped_step_gives_its_copy_to_the_next_one_only_after_the_sync_is_undone() {
+    let stage = stage_with_a_held_sync("");
+    stage.write_workflow("feature", APPROVED_STEP_THEN_ANOTHER_ONE);
+    let mut client = client_with_the_project(&stage).await;
+    let task = created_task(&mut client, "feature").await;
+    let git_of_the_sync = wait_until_the_sync_is_held(&stage);
+
+    soon(client.skip_step(&task)).await.unwrap();
+    let events = stage.events_with(2, "turn_ended");
+
+    assert!(!process_is_alive(git_of_the_sync));
+    let names = names_of(&events);
+    let request = names
+        .iter()
+        .position(|name| name == "step_leave_requested")
+        .unwrap();
+    assert_eq!(
+        names[request..request + 7],
+        [
+            "step_leave_requested",
+            "branch_sync_cancelled",
+            "step_skipped",
+            "step_entered",
+            "branch_sync_finished",
+            "checkpoint_saved",
+            "turn_started",
+        ]
+    );
+    assert_eq!(finished_syncs(&events), [FinishedSync::Stopped]);
+    assert_eq!(
+        standing_of(&stage.copy_directory()),
+        standing_before_the_sync()
+    );
+}
+
+#[tokio::test]
 async fn abandoned_task_gives_its_copy_to_the_teardown_only_after_the_sync_is_undone() {
     let stage = stage_with_a_held_sync(
         "teardown = [\"git symbolic-ref HEAD && git log --format=%s && git status --porcelain\"]\n",

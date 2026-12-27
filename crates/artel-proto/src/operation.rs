@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     AttentionAnswer, CheckedProject, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove,
     ResponseError, ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate,
-    TaskList, TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
+    TaskList, TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -24,6 +24,8 @@ const TASK_SHOW: &str = "task.show";
 const TASK_STOP: &str = "task.stop";
 const TASK_ABANDON: &str = "task.abandon";
 const TASK_SIGNAL_READY: &str = "task.signal_ready";
+const TASK_SKIP_STEP: &str = "task.skip_step";
+const TASK_RETURN_TO_STEP: &str = "task.return_to_step";
 const TASK_RESTORE: &str = "task.restore";
 const SESSION_SEND: &str = "session.send";
 const SESSION_SET_MODE: &str = "session.set_mode";
@@ -56,6 +58,8 @@ pub enum Operation {
     TaskStop(TaskAddress),
     TaskAbandon(TaskAddress),
     TaskSignalReady(TaskAddress),
+    TaskSkipStep(TaskAddress),
+    TaskReturnToStep(TaskReturnToStep),
     TaskRestore(TaskRestore),
     SessionSend(SessionSend),
     SessionSetMode(SessionSetMode),
@@ -90,6 +94,8 @@ impl Operation {
             Self::TaskStop(_) => TASK_STOP,
             Self::TaskAbandon(_) => TASK_ABANDON,
             Self::TaskSignalReady(_) => TASK_SIGNAL_READY,
+            Self::TaskSkipStep(_) => TASK_SKIP_STEP,
+            Self::TaskReturnToStep(_) => TASK_RETURN_TO_STEP,
             Self::TaskRestore(_) => TASK_RESTORE,
             Self::SessionSend(_) => SESSION_SEND,
             Self::SessionSetMode(_) => SESSION_SET_MODE,
@@ -123,9 +129,11 @@ impl Operation {
             | Self::TaskStop(task)
             | Self::TaskAbandon(task)
             | Self::TaskSignalReady(task)
+            | Self::TaskSkipStep(task)
             | Self::QueueList(task)
             | Self::ReviewApprove(task)
             | Self::ReviewReject(task) => serde_json::to_value(task),
+            Self::TaskReturnToStep(return_to_step) => serde_json::to_value(return_to_step),
             Self::TaskRestore(task_restore) => serde_json::to_value(task_restore),
             Self::AttentionAnswer(attention_answer) => serde_json::to_value(attention_answer),
             Self::ReviewRemark(review_remark) => serde_json::to_value(review_remark),
@@ -156,6 +164,8 @@ impl Operation {
             TASK_STOP => params_of(method, params).map(Self::TaskStop),
             TASK_ABANDON => params_of(method, params).map(Self::TaskAbandon),
             TASK_SIGNAL_READY => params_of(method, params).map(Self::TaskSignalReady),
+            TASK_SKIP_STEP => params_of(method, params).map(Self::TaskSkipStep),
+            TASK_RETURN_TO_STEP => params_of(method, params).map(Self::TaskReturnToStep),
             TASK_RESTORE => params_of(method, params).map(Self::TaskRestore),
             SESSION_SEND => params_of(method, params).map(Self::SessionSend),
             SESSION_SET_MODE => params_of(method, params).map(Self::SessionSetMode),

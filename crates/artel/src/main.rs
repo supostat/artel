@@ -158,6 +158,12 @@ async fn run_task_command(
         TaskCommand::Stop { task } => client.stop_task(&task).await?,
         TaskCommand::Abandon { task } => client.abandon_task(&task).await?,
         TaskCommand::SignalReady { task } => client.signal_ready(&task).await?,
+        TaskCommand::Skip { task } => client.skip_step(&task).await?,
+        TaskCommand::Return { task, step, remark } => {
+            client
+                .return_to_step(&task, &step, remark.as_deref())
+                .await?
+        }
         TaskCommand::Restore { task, point } => {
             let RestorePointArguments {
                 before_turn,

@@ -3,7 +3,7 @@ use artel_proto::{
     GateState, ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint,
     ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode,
     StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore,
-    UncommittedWork, WrittenRemark,
+    TaskReturnToStep, UncommittedWork, WrittenRemark,
 };
 use serde_json::{Value, json};
 
@@ -95,6 +95,36 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
             Operation::TaskSignalReady(task_one_of_demo()),
             "task.signal_ready",
             address.clone(),
+        ),
+        (
+            Operation::TaskSkipStep(task_one_of_demo()),
+            "task.skip_step",
+            address.clone(),
+        ),
+        (
+            Operation::TaskReturnToStep(TaskReturnToStep {
+                project: "demo".to_owned(),
+                task: 1,
+                step: "plan".to_owned(),
+                remark: None,
+            }),
+            "task.return_to_step",
+            json!({"project": "demo", "task": 1, "step": "plan"}),
+        ),
+        (
+            Operation::TaskReturnToStep(TaskReturnToStep {
+                project: "demo".to_owned(),
+                task: 1,
+                step: "plan".to_owned(),
+                remark: Some("Plan it per subscriber".to_owned()),
+            }),
+            "task.return_to_step",
+            json!({
+                "project": "demo",
+                "task": 1,
+                "step": "plan",
+                "remark": "Plan it per subscriber",
+            }),
         ),
         (
             Operation::TaskRestore(TaskRestore {
@@ -226,6 +256,14 @@ fn params_with_an_unknown_field_or_two_restore_points_are_refused() {
             &json!({"project": "demo", "task": 1, "branch": "feature/login"}),
         ),
         request_line(
+            "task.skip_step",
+            &json!({"project": "demo", "task": 1, "step": "implement"}),
+        ),
+        request_line(
+            "task.return_to_step",
+            &json!({"project": "demo", "task": 1}),
+        ),
+        request_line(
             "task.restore",
             &json!({"project": "demo", "task": 1, "to": {"before_turn": 2, "before_restore": 41}}),
         ),
@@ -353,6 +391,13 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 gate: None,
             },
             ShownStep {
+                id: "design".to_owned(),
+                mode: StepMode::Auto,
+                role: "implement".to_owned(),
+                progress: StepProgress::Skipped,
+                gate: None,
+            },
+            ShownStep {
                 id: "implement".to_owned(),
                 mode: StepMode::Auto,
                 role: "implement".to_owned(),
@@ -406,6 +451,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             },
             "steps": [
                 {"id": "plan", "mode": "dialog", "role": "implement", "progress": "passed"},
+                {"id": "design", "mode": "auto", "role": "implement", "progress": "skipped"},
                 {
                     "id": "implement",
                     "mode": "auto",

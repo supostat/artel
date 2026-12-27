@@ -10,7 +10,8 @@ use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
     AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
     ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
-    StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore, WrittenRemark,
+    StepLeave, StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore,
+    TaskReturnToStep, WrittenRemark,
 };
 use artel_worktree::Checkpoint;
 use jiff::Timestamp;
@@ -184,12 +185,10 @@ impl Daemon {
                         .filter(|_| is_current)
                         .unwrap_or(step.mode),
                     role: step.role.clone(),
-                    progress: if run.history.has_passed(&step.id) {
-                        StepProgress::Passed
-                    } else if is_current {
-                        StepProgress::Current
-                    } else {
-                        StepProgress::Waiting
+                    progress: match run.history.progress_of_finished(&step.id) {
+                        Some(progress) => progress,
+                        None if is_current => StepProgress::Current,
+                        None => StepProgress::Waiting,
                     },
                     gate: (!step.gate.is_empty()).then(|| ShownGate {
                         commands: step.gate.clone(),
@@ -235,6 +234,22 @@ impl Daemon {
         self.handle(task, command, None)?;
         self.let_the_task_move_again(task);
         Answer::of(self.listed_task(task)?)
+    }
+
+    pub(super) fn return_to_step(
+        &mut self,
+        task_return_to_step: TaskReturnToStep,
+    ) -> Result<Answer, ResponseError> {
+        let TaskReturnToStep {
+            project,
+            task,
+            step,
+            remark,
+        } = task_return_to_step;
+        self.command_of_the_human(
+            &TaskAddress { project, task },
+            TaskCommand::LeaveStep(StepLeave::Return { to: step, remark }),
+        )
     }
 
     pub(super) fn answer_attention(

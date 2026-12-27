@@ -23,7 +23,7 @@ use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
     AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
     ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, ReadinessCancellation,
-    Request, Response, ResponseError, Subscription, TaskAddress,
+    Request, Response, ResponseError, StepLeave, Subscription, TaskAddress,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -247,6 +247,12 @@ impl Daemon {
             Operation::TaskAbandon(task) => self.command_of_the_human(&task, TaskCommand::Abandon),
             Operation::TaskSignalReady(task) => {
                 self.command_of_the_human(&task, TaskCommand::SignalReady(ReadySignal::FromHuman))
+            }
+            Operation::TaskSkipStep(task) => {
+                self.command_of_the_human(&task, TaskCommand::LeaveStep(StepLeave::Skip))
+            }
+            Operation::TaskReturnToStep(task_return_to_step) => {
+                self.return_to_step(task_return_to_step)
             }
             Operation::TaskRestore(task_restore) => self.restore_task(&task_restore),
             Operation::SessionSend(session_send) => self.send_message(session_send),

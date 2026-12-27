@@ -141,7 +141,6 @@ impl Daemon {
         self.run(task)?
             .history
             .passed_steps()
-            .iter()
             .map(|passed_step| {
                 Ok(StepSummary {
                     step: passed_step.step.clone(),

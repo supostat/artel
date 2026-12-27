@@ -14,7 +14,7 @@ use crate::{
     ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response, Restoration,
     RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode, ShownTask,
     StatsGates, StepMode, Subscription, TaskAddress, TaskCreate, TaskList, TaskReopen, TaskRestore,
-    WorktreeList, WorktreeRemove,
+    TaskReturnToStep, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -152,6 +152,25 @@ impl OperatorClient {
 
     pub async fn signal_ready(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
         self.call(Operation::TaskSignalReady(task.clone())).await
+    }
+
+    pub async fn skip_step(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskSkipStep(task.clone())).await
+    }
+
+    pub async fn return_to_step(
+        &mut self,
+        task: &TaskAddress,
+        step: &str,
+        remark: Option<&str>,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskReturnToStep(TaskReturnToStep {
+            project: task.project.clone(),
+            task: task.task,
+            step: step.to_owned(),
+            remark: remark.map(str::to_owned),
+        }))
+        .await
     }
 
     pub async fn restore_task(

@@ -1,0 +1,14 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+hang = true
+
+[[turn]]
+
+[[turn.action]]
+message = "The second turn"
