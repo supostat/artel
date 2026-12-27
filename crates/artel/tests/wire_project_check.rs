@@ -52,11 +52,11 @@ commands\tok
 \tquick check\tmake lint
 files outside git\tok
 \tneeded\t.env\tits sample .env.example is in git
-\tremark\t.env does not reach a working copy: add it to `copy` or `share` of [worktree] in config.toml
+\tremark\t.env does not reach the working copy of a task: add it to `copy` or `share` of [worktree] in config.toml
 \tremark\t.env looks like a secret
 instructions\tok
 \tfile\tCLAUDE.md
-\tremark\tCLAUDE.md does not reach a working copy: add it to `copy` or `share` of [worktree] in config.toml
+\tremark\tCLAUDE.md does not reach the working copy of a task: add it to `copy` or `share` of [worktree] in config.toml
 ";
 
 const UNSTABLE_TEST: &str = "\
@@ -191,7 +191,7 @@ fn a_new_project_is_led_from_its_registration_through_an_unstable_test_to_a_chec
         ]
     );
     assert!(
-        !second_report.contains("does not reach a working copy"),
+        !second_report.contains("does not reach the working copy of a task"),
         "{second_report}"
     );
     assert_eq!(

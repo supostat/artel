@@ -8,6 +8,10 @@ pub struct CopiesPoint {
     pub state: PointState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<CopyProblem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_only_from_the_draft: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup_only_from_the_draft: Vec<String>,
 }
 
 impl CopiesPoint {
@@ -17,6 +21,8 @@ impl CopiesPoint {
                 reason: ReasonNotChecked::NoWorkingCopies,
             },
             problems: Vec::new(),
+            files_only_from_the_draft: Vec::new(),
+            setup_only_from_the_draft: Vec::new(),
         }
     }
 }

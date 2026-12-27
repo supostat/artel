@@ -250,6 +250,8 @@ async fn without_a_config_the_found_installation_runs_and_the_stack_of_the_draft
             .all(|note| note.starts_with("npm ") && note.contains("with 1 env")),
         "the files of the draft reach the copies: {notes:#?}"
     );
+    assert_eq!(report.runs.copies.files_only_from_the_draft, [".env"]);
+    assert_eq!(report.runs.copies.setup_only_from_the_draft, ["npm ci"]);
     assert_eq!(
         report.runs.isolation.state,
         not_checked(ReasonNotChecked::StackNotDescribed)
@@ -275,6 +277,8 @@ async fn the_config_of_the_human_wins_over_what_the_draft_proposes() {
     assert!(notes[1].contains("with 0 env in web-check-first"));
     assert!(notes[2].starts_with("own setup in web-check-second"));
     assert!(notes[3].contains("with 0 env in web-check-second"));
+    assert!(report.runs.copies.files_only_from_the_draft.is_empty());
+    assert!(report.runs.copies.setup_only_from_the_draft.is_empty());
     assert_eq!(report.runs.isolation.state, PointState::Ok);
 }
 

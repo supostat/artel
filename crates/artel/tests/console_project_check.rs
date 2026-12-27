@@ -37,7 +37,7 @@ commands\tok
 \tquick check\tmake lint
 files outside git\tok
 \tneeded\t.env\tits sample .env.example is in git
-\tremark\t.env does not reach a working copy: add it to `copy` or `share` of [worktree] in config.toml
+\tremark\t.env does not reach the working copy of a task: add it to `copy` or `share` of [worktree] in config.toml
 \tother\tnotes.txt
 \tremark\t.env looks like a secret
 instructions\tok
@@ -64,6 +64,7 @@ second copy\tgate
 
 const RUNS_OF_THE_PREPARED_REPOSITORY: &str = "\
 working copies\tok
+\tremark\tonly the draft brought these files, a task goes without them until config.toml names them: .env
 timing\tok
 \tfirst copy\tgate\tmake build\tpassed\t<duration>
 \tfirst copy\tgate\tmake test\tpassed\t<duration>
@@ -219,6 +220,31 @@ fn a_repository_without_problems_gets_its_report_and_the_code_zero() {
 }
 
 #[test]
+fn an_installation_that_only_the_draft_brought_is_named_until_the_config_names_it() {
+    let stage = stage();
+    stage.commit_into_repository("package.json", "{\"scripts\": {\"test\": \"vitest\"}}\n");
+    stage.commit_into_repository("package-lock.json", "{}\n");
+    stage.stage.write_program("npm", "exit 0");
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    let report_without_a_config = printed_by(&stage, &CHECK);
+    stage.write_project_config(&printed_by(&stage, &DRAFT));
+    let report_with_the_draft_as_the_config = printed_by(&stage, &CHECK);
+
+    assert!(
+        report_without_a_config.contains(
+            "working copies\tok\n\tremark\tonly the draft brought this setup, \
+             a task goes without it until config.toml names it: npm ci\ntiming\t"
+        ),
+        "{report_without_a_config}"
+    );
+    assert!(
+        report_with_the_draft_as_the_config.contains("working copies\tok\ntiming\t"),
+        "{report_with_the_draft_as_the_config}"
+    );
+}
+
+#[test]
 fn a_problem_gives_the_code_three_to_the_check_and_to_its_last_report() {
     let stage = stage();
     printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
@@ -275,6 +301,10 @@ quick = [\"make lint\"]
 "
     );
     assert!(check_with_the_draft_as_the_config.contains("commands\tok\n"));
+    assert!(
+        !check_with_the_draft_as_the_config.contains("only the draft brought"),
+        "{check_with_the_draft_as_the_config}"
+    );
     assert_eq!(draft_from_the_draft, draft);
     assert!(!draft.contains(SECRET_VALUE));
 }

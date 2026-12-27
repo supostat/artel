@@ -349,6 +349,8 @@ fn copies_not_made(reason: ReasonNotChecked) -> CopiesPoint {
     CopiesPoint {
         state: PointState::NotChecked { reason },
         problems: Vec::new(),
+        files_only_from_the_draft: Vec::new(),
+        setup_only_from_the_draft: Vec::new(),
     }
 }
 
@@ -460,6 +462,8 @@ fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
                     failure: "busy".to_owned(),
                 },
             ],
+            files_only_from_the_draft: texts(&[".env"]),
+            setup_only_from_the_draft: texts(&["npm ci"]),
         },
         timing: TimingPoint {
             state: PointState::Problem,
@@ -497,6 +501,8 @@ fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
                     "failure": "busy",
                 },
             ],
+            "files_only_from_the_draft": [".env"],
+            "setup_only_from_the_draft": ["npm ci"],
         })
     );
     assert_eq!(

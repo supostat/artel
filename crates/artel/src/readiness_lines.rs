@@ -183,7 +183,7 @@ fn needed_line(needed: &NeededFile) -> String {
 }
 
 fn left_out_line(path: &str) -> String {
-    format!("\tremark\t{path} does not reach a working copy: {PLACE_FOR_FILES}")
+    format!("\tremark\t{path} does not reach the working copy of a task: {PLACE_FOR_FILES}")
 }
 
 fn instructions_lines(point: &InstructionsPoint) -> Vec<String> {
@@ -210,6 +210,17 @@ fn instructions_lines(point: &InstructionsPoint) -> Vec<String> {
 fn copies_lines(point: &CopiesPoint) -> Vec<String> {
     let mut lines = vec![point_line("working copies", point.state)];
     lines.extend(point.problems.iter().map(copy_problem_line));
+    if !point.files_only_from_the_draft.is_empty() {
+        lines.push(format!(
+            "\tremark\tonly the draft brought these files, a task goes without them until config.toml names them: {}",
+            point.files_only_from_the_draft.join(", ")
+        ));
+    }
+    lines.extend(point.setup_only_from_the_draft.iter().map(|command| {
+        format!(
+            "\tremark\tonly the draft brought this setup, a task goes without it until config.toml names it: {command}"
+        )
+    }));
     lines
 }
 

@@ -13,6 +13,8 @@ pub struct RunResults {
     pub gate_of_the_second_copy: Vec<GateRun>,
     pub copy_problems: Vec<CopyProblem>,
     pub setup_that_passes_only_alone: Option<String>,
+    pub files_only_from_the_draft: Vec<String>,
+    pub setup_only_from_the_draft: Vec<String>,
 }
 
 impl RunResults {
@@ -21,6 +23,8 @@ impl RunResults {
             copies: CopiesPoint {
                 state: self.state_of_the_copies(),
                 problems: self.copy_problems.clone(),
+                files_only_from_the_draft: self.files_only_from_the_draft.clone(),
+                setup_only_from_the_draft: self.setup_only_from_the_draft.clone(),
             },
             repeatability: self.repeatability(),
             timing: TimingPoint {

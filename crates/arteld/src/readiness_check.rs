@@ -80,7 +80,7 @@ impl ReadinessCheck {
         let config_draft = findings.draft(&needed_files);
         let stack_name = self.name_of_the_shared_stack(&findings);
         let copies = self.copies_with_the_files_of(&config_draft);
-        let results = if stack_name.is_some() {
+        let mut results = if stack_name.is_some() {
             results_without_copies(&findings, ReasonNotChecked::NoWorkingCopies)
         } else if findings.found_commands.gate().is_empty() && self.copies.setup().is_empty() {
             results_without_copies(&findings, ReasonNotChecked::NoCommands)
@@ -93,13 +93,18 @@ impl ReadinessCheck {
                 copy_problems: results.copy_problems,
             });
         }
+        let copies_got_the_draft =
+            self.config_of_the_human.is_none() && !results.commands.is_empty();
+        if copies_got_the_draft {
+            results.files_only_from_the_draft = config_draft.files_to_copy();
+            results.setup_only_from_the_draft = findings.found_commands.setup().to_vec();
+        }
         let isolation = self.isolation_point(stack_name, &results);
         let runs = results.into_points(self.limits, isolation);
         let runs_of_the_check = RunsOfTheCheck {
             timing: &runs.timing,
             quick_check_limit_milliseconds: self.quick_check_limit_milliseconds,
-            copies_got_the_files_of_the_draft: self.config_of_the_human.is_none()
-                && !runs.timing.commands.is_empty(),
+            copies_got_the_files_of_the_draft: copies_got_the_draft,
         };
         let draft = config_draft
             .text(self.config_of_the_human.as_deref(), &runs_of_the_check)
