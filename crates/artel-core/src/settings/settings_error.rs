@@ -64,6 +64,11 @@ pub enum SettingsError {
         location: FieldLocation,
         step: String,
     },
+    #[error(
+        "{location} cannot be given in the plan of a task: \
+         the base gate was set when the task was created"
+    )]
+    BaseGateInAPlan { location: FieldLocation },
     #[error("{location} points to {path}: {source}")]
     UnreadableInstruction {
         location: FieldLocation,

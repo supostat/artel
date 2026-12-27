@@ -1,12 +1,14 @@
 use artel_proto::{CheckedBranch, Occurrence, StepMode, TaskFinish};
 
 use super::super::activity::Activity;
+use super::super::branch_check_after_the_gate::BranchCheckAfterTheGate;
 use super::super::branch_returns::BranchReturns;
 use super::super::standstill::Standstill;
 use super::super::step_check::StepCheck;
 use super::super::step_phase::StepPhase;
 use super::super::sync_after_check::SyncAfterCheck;
 use super::super::sync_decision::SyncDecision;
+use super::super::test_count::TestCount;
 use super::super::{BranchObstacle, HarnessNote, ReadyBranchPurpose, UnreadyBranch};
 use super::TaskState;
 
@@ -102,7 +104,7 @@ impl TaskState {
             None if self.is_checked_once_more_after_a_consent() => StepPhase::BranchCheckRunning {
                 sync: SyncAfterCheck::AsDecided,
             },
-            None => self.phase_with_a_ready_branch(),
+            None => self.phase_without_a_sync(),
         };
         self.move_to(phase);
     }
@@ -177,7 +179,13 @@ impl TaskState {
         }
     }
 
-    pub(super) fn phase_without_a_sync(&self) -> StepPhase {
+    pub(super) fn phase_without_a_sync(&mut self) -> StepPhase {
+        let check_after_the_gate = self
+            .visit()
+            .and_then(|visit| visit.branch_check_after_the_gate.clone());
+        if let Some(BranchCheckAfterTheGate::Running { test_count }) = check_after_the_gate {
+            return self.phase_at_the_end_of_the_step(test_count);
+        }
         match self
             .visit()
             .and_then(|visit| visit.approval_in_force.clone())
@@ -185,6 +193,51 @@ impl TaskState {
             Some(step_check) => StepPhase::Passing(step_check),
             None => self.phase_with_a_ready_branch(),
         }
+    }
+
+    pub(super) fn owes_the_branch_check_after_the_gate(&self) -> bool {
+        self.visit().is_some_and(|visit| {
+            visit.branch_check_after_the_gate == Some(BranchCheckAfterTheGate::Due)
+        })
+    }
+
+    pub(super) fn set_the_branch_check_after_the_gate(
+        &mut self,
+        branch_check: Option<BranchCheckAfterTheGate>,
+    ) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.branch_check_after_the_gate = branch_check;
+        }
+    }
+
+    pub(super) fn phase_with_the_end_of_the_step_checked_again(
+        &mut self,
+        test_count: Option<TestCount>,
+    ) -> StepPhase {
+        if self.needs_the_branch_check() {
+            self.set_the_branch_check_after_the_gate(Some(BranchCheckAfterTheGate::Running {
+                test_count,
+            }));
+            StepPhase::BranchCheckRunning {
+                sync: SyncAfterCheck::AsDecided,
+            }
+        } else {
+            self.set_the_branch_check_after_the_gate(None);
+            self.phase_at_the_end_of_the_step(test_count)
+        }
+    }
+
+    pub(super) fn give_up_the_branch_check_after_the_gate(&mut self) {
+        let gate_was_green = self.visit().is_some_and(|visit| {
+            matches!(
+                visit.branch_check_after_the_gate,
+                Some(BranchCheckAfterTheGate::Running { .. })
+            )
+        });
+        if gate_was_green {
+            self.let_the_green_gate_run_once_more();
+        }
+        self.set_the_branch_check_after_the_gate(None);
     }
 
     fn purpose_of_a_ready_branch(
@@ -203,7 +256,10 @@ impl TaskState {
         }
     }
 
-    pub(super) fn phase_with_a_ready_branch(&self) -> StepPhase {
+    pub(super) fn phase_with_a_ready_branch(&mut self) -> StepPhase {
+        if !self.owes_the_branch_check_after_the_gate() {
+            self.give_up_the_branch_check_after_the_gate();
+        }
         match self.current_step() {
             Some(step) if !step.gate.is_empty() && !self.checks_the_last_step_before_its_skip() => {
                 StepPhase::GateRunning {

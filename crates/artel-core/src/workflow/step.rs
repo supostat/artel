@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 use artel_proto::{Approval, StepMode, TaskStep};
 use toml::Value;
 
+use super::step_source::StepSource;
 use crate::settings::{
     AgentDescription, FieldLocation, LaterStageField, Roles, SettingsError, TableReader,
 };
@@ -30,9 +31,8 @@ pub struct Step {
 impl Step {
     pub(super) fn read(
         mut section: TableReader<'_>,
-        template_directory: &Path,
+        source: &StepSource<'_>,
         earlier_steps: &[Step],
-        roles: &Roles,
     ) -> Result<Self, SettingsError> {
         let id = section.take_required("id")?.into_text()?;
         if id.is_empty() {
@@ -44,11 +44,16 @@ impl Step {
                 id,
             });
         }
-        let instruction = instruction_text(
-            section.take_required("instruction")?.into_text()?,
-            section.location_of("instruction"),
-            template_directory,
-        )?;
+        let step_of_the_task = source.step_of_the_task(&id);
+        let declared_instruction = section.take_required("instruction")?.into_text()?;
+        let instruction = match step_of_the_task {
+            Some(step) if step.instruction == declared_instruction => declared_instruction,
+            _ => instruction_text(
+                declared_instruction,
+                section.location_of("instruction"),
+                source.directory,
+            )?,
+        };
         let mode = match section.take_text("mode")?.as_deref() {
             None | Some("auto") => StepMode::Auto,
             Some("dialog") => StepMode::Dialog,
@@ -57,8 +62,15 @@ impl Step {
         let role = section
             .take_text("role")?
             .unwrap_or_else(|| DEFAULT_ROLE.to_owned());
-        refuse_role_without_acp_candidates(&role, section.location_of("role"), roles)?;
+        if step_of_the_task.is_none_or(|step| step.role != role) {
+            refuse_role_without_acp_candidates(&role, section.location_of("role"), source.roles)?;
+        }
         let gate = section.take_texts("gate")?.unwrap_or_default();
+        if source.is_a_plan_of_a_task() && section.declares("base_gate") {
+            return Err(SettingsError::BaseGateInAPlan {
+                location: section.location_of("base_gate"),
+            });
+        }
         let is_in_the_base_gate = match section
             .take("base_gate")
             .map(|declared| declared.into_value())
@@ -180,19 +192,19 @@ fn is_among(steps: &[Step], id: &str) -> bool {
 fn instruction_text(
     declared: String,
     location: FieldLocation,
-    template_directory: &Path,
+    directory: &Path,
 ) -> Result<String, SettingsError> {
     if !names_markdown_file(&declared) {
         return Ok(declared);
     }
-    let path_from_template_directory = Path::new(&declared);
-    if !stays_inside_its_directory(path_from_template_directory) {
+    let path_from_the_directory = Path::new(&declared);
+    if !stays_inside_its_directory(path_from_the_directory) {
         return Err(SettingsError::InvalidValue {
             location,
-            expected: "text or a path to a Markdown file next to the template",
+            expected: "text or a path to a Markdown file next to this one",
         });
     }
-    let instruction_file = template_directory.join(path_from_template_directory);
+    let instruction_file = directory.join(path_from_the_directory);
     fs::read_to_string(&instruction_file).map_err(|source| SettingsError::UnreadableInstruction {
         location,
         path: instruction_file,

@@ -206,20 +206,20 @@ impl DecisionPoint {
     }
 
     pub(crate) fn attempt_ceiling(
-        step: &TaskStep,
+        step: &str,
         last_attempt: u64,
+        more_attempts: u64,
         failure: Option<String>,
     ) -> Self {
         Self {
             question: format!(
-                "The gate of step `{}` failed on attempt {last_attempt}, the last one allowed. \
-                 Give the step more attempts or abandon the task?",
-                step.id
+                "The gate of step `{step}` failed on attempt {last_attempt}, the last one allowed. \
+                 Give the step more attempts or abandon the task?"
             ),
             options: vec![
                 DecisionOption::new(
                     DecisionOption::CONTINUE,
-                    format!("Allow more attempts: {}", step.max_attempts.max(1)),
+                    format!("Allow more attempts: {more_attempts}"),
                 ),
                 DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
             ],

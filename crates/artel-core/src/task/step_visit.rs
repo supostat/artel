@@ -1,5 +1,6 @@
 use artel_proto::StepMode;
 
+use super::branch_check_after_the_gate::BranchCheckAfterTheGate;
 use super::branch_returns::BranchReturns;
 use super::failed_engagement::FailedEngagement;
 use super::pending_leave::PendingLeave;
@@ -24,6 +25,7 @@ pub(super) struct StepVisit {
     pub(super) provider_outage: Option<ProviderOutage>,
     pub(super) branch_returns: BranchReturns,
     pub(super) approval_in_force: Option<StepCheck>,
+    pub(super) branch_check_after_the_gate: Option<BranchCheckAfterTheGate>,
     pub(super) leave: Option<PendingLeave>,
 }
 

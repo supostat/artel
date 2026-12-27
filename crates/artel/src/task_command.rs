@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use artel_proto::TaskAddress;
 use clap::{Args, Subcommand};
 
@@ -87,6 +89,17 @@ pub enum TaskCommand {
     Resume {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
         task: TaskAddress,
+    },
+    #[command(about = "Print the steps of a task as a file or take the changed file back")]
+    Steps {
+        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
+        task: TaskAddress,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Change the steps as this file says: the printed steps with your changes"
+        )]
+        from: Option<PathBuf>,
     },
     #[command(about = "Return the working copy to a restore point")]
     Restore {

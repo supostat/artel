@@ -213,6 +213,7 @@ impl TaskState {
     fn start_the_checks_before_the_skip(&mut self) {
         self.questions.clear();
         self.leave_the_used_up_attempt_behind();
+        self.give_up_the_branch_check_after_the_gate();
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.leave = Some(PendingLeave::ChecksBeforeTheSkip);
         }

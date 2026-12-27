@@ -51,7 +51,7 @@ impl<'file> TableReader<'file> {
         }
     }
 
-    fn of_text(
+    pub(crate) fn of_text(
         file: &'file Path,
         text: &str,
         place: Option<FieldPlace>,

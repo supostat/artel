@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use artel_core::task::Remark;
 use artel_proto::{
     BodyReference, CheckedBranch, ContinuedTask, Event, EventKind, GateState, ShownCopy,
-    StepProgress,
+    StepProgress, TaskStep,
 };
 
 use crate::earlier_session::EarlierSession;
@@ -26,6 +26,7 @@ pub struct TaskHistory {
     finished_steps: Vec<FinishedStep>,
     last_messages_of_steps: BTreeMap<String, BodyReference>,
     summaries_of_steps: BTreeMap<String, BodyReference>,
+    gates_in_the_plan: BTreeMap<String, Vec<String>>,
     gates_of_steps: BTreeMap<String, GateRecord>,
 }
 
@@ -59,6 +60,7 @@ impl TaskHistory {
             finished_steps: Vec::new(),
             last_messages_of_steps: BTreeMap::new(),
             summaries_of_steps: BTreeMap::new(),
+            gates_in_the_plan: BTreeMap::new(),
             gates_of_steps: BTreeMap::new(),
         };
         for event in events {
@@ -144,6 +146,7 @@ impl TaskHistory {
                     branch,
                     continues,
                     remarks,
+                    steps,
                     ..
                 },
                 _,
@@ -153,6 +156,10 @@ impl TaskHistory {
                 self.continues.clone_from(continues);
                 self.remarks_to_work_on = remarks.iter().map(Remark::from).collect();
                 self.branch.clone_from(branch);
+                self.gates_in_the_plan = gates_of(steps);
+            }
+            (EventKind::StepsChanged { steps }, _) => {
+                self.take_the_gates_of_the_changed_plan(gates_of(steps));
             }
             (
                 EventKind::CopyCreated {
@@ -265,8 +272,22 @@ impl TaskHistory {
         });
     }
 
+    fn take_the_gates_of_the_changed_plan(&mut self, gates: BTreeMap<String, Vec<String>>) {
+        let gates_before = std::mem::replace(&mut self.gates_in_the_plan, gates);
+        let gates = &self.gates_in_the_plan;
+        self.gates_of_steps
+            .retain(|step, _| gates.get(step) == gates_before.get(step));
+    }
+
     fn record_gate(&mut self, step: &str, state: GateState, attempt: Option<u64>) {
         self.gates_of_steps
             .insert(step.to_owned(), GateRecord { state, attempt });
     }
+}
+
+fn gates_of(steps: &[TaskStep]) -> BTreeMap<String, Vec<String>> {
+    steps
+        .iter()
+        .map(|step| (step.id.clone(), step.gate.clone()))
+        .collect()
 }

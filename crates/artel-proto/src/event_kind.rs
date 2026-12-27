@@ -55,6 +55,9 @@ pub enum EventKind {
     StepSkipped,
     TaskPaused,
     TaskResumed,
+    StepsChanged {
+        steps: Vec<TaskStep>,
+    },
     TaskClosed {
         outcome: TaskOutcome,
         steps: u64,

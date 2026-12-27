@@ -2,8 +2,8 @@ use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
     GateState, ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint,
     ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode,
-    StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore,
-    TaskReturnToStep, UncommittedWork, WrittenRemark,
+    StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen,
+    TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
 };
 use serde_json::{Value, json};
 
@@ -110,6 +110,26 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
             Operation::TaskResume(task_one_of_demo()),
             "task.resume",
             address.clone(),
+        ),
+        (
+            Operation::TaskSteps(task_one_of_demo()),
+            "task.steps",
+            address.clone(),
+        ),
+        (
+            Operation::TaskChangeSteps(TaskChangeSteps {
+                project: "demo".to_owned(),
+                task: 1,
+                file: "/plans/plan.toml".into(),
+                plan: "revision = 1\n".to_owned(),
+            }),
+            "task.change_steps",
+            json!({
+                "project": "demo",
+                "task": 1,
+                "file": "/plans/plan.toml",
+                "plan": "revision = 1\n",
+            }),
         ),
         (
             Operation::TaskReturnToStep(TaskReturnToStep {
@@ -272,6 +292,10 @@ fn params_with_an_unknown_field_or_two_restore_points_are_refused() {
         request_line(
             "task.return_to_step",
             &json!({"project": "demo", "task": 1}),
+        ),
+        request_line(
+            "task.change_steps",
+            &json!({"project": "demo", "task": 1, "plan": "revision = 1\n"}),
         ),
         request_line(
             "task.restore",

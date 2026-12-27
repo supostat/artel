@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{ReadySignal, Remark};
 use crate::attention::{AgentQuestion, AttentionAnswer, PermissionRequest};
+use crate::workflow::StepPlan;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TaskCommand {
@@ -121,6 +122,7 @@ pub enum TaskCommand {
         mode: StepMode,
     },
     LeaveStep(StepLeave),
+    ChangeSteps(StepPlan),
     Pause,
     Resume,
     Stop,

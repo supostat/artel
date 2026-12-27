@@ -4,8 +4,9 @@ use std::io;
 use std::path::Path;
 
 use super::Step;
+use super::step_source::StepSource;
 use crate::data_directory::{DataDirectory, ProjectDirectory};
-use crate::settings::{FieldPlace, Roles, SettingsError, TableReader};
+use crate::settings::{Roles, SettingsError, TableReader};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowTemplate {
@@ -94,21 +95,15 @@ impl WorkflowTemplate {
             return Err(document.invalid("name", "the file name without `.toml`"));
         }
         let description = document.take_text("description")?;
-        let step_sections = document
-            .take_required("step")?
-            .into_section_list(Some(FieldPlace::Step))?;
-        if step_sections.is_empty() {
-            return Err(document.invalid("step", "at least one step"));
-        }
-        document.finish()?;
-        let mut steps = Vec::new();
-        for step_section in step_sections {
-            steps.push(Step::read(step_section, template_directory, &steps, roles)?);
-        }
+        let source = StepSource {
+            directory: template_directory,
+            roles,
+            steps_of_the_task: None,
+        };
         Ok(Self {
             name: name.to_owned(),
             description,
-            steps,
+            steps: source.steps_in(document)?,
         })
     }
 

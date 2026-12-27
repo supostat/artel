@@ -27,8 +27,9 @@ mod wire_name;
 mod worktree_command;
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{Write, stdout};
-use std::path::PathBuf;
+use std::path::{self, PathBuf};
 use std::process::ExitCode;
 
 use artel_core::data_directory::DataDirectory;
@@ -166,6 +167,24 @@ async fn run_task_command(
         }
         TaskCommand::Pause { task } => client.pause_task(&task).await?,
         TaskCommand::Resume { task } => client.resume_task(&task).await?,
+        TaskCommand::Steps { task, from: None } => {
+            write!(stdout(), "{}", client.print_steps(&task).await?)?;
+            return Ok(());
+        }
+        TaskCommand::Steps {
+            task,
+            from: Some(file),
+        } => {
+            let unreadable = |source| ConsoleError::StepPlanFile {
+                path: file.clone(),
+                source,
+            };
+            let plan = fs::read_to_string(&file).map_err(unreadable)?;
+            let file_from_the_root = path::absolute(&file).map_err(unreadable)?;
+            client
+                .change_steps(&task, &file_from_the_root, &plan)
+                .await?
+        }
         TaskCommand::Restore { task, point } => {
             let RestorePointArguments {
                 before_turn,

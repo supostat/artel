@@ -36,3 +36,4 @@ pub use shared_settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
 pub use stage::Stage;
 
 pub(crate) use table_reader::TableReader;
+pub(crate) use time_limit::time_limit_text;

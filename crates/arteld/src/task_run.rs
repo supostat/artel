@@ -2,7 +2,7 @@ use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
-use artel_proto::{Event, ShownBranch, TaskOutcome};
+use artel_proto::{Event, ShownBranch, StepProgress, TaskOutcome, TaskStep};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
@@ -64,6 +64,18 @@ impl TaskRun {
     pub fn apply(&mut self, event: &Event) {
         self.state.apply(event);
         self.history.apply(event);
+    }
+
+    pub fn progress_of(&self, step: &TaskStep) -> StepProgress {
+        let is_current = self
+            .state
+            .current_step()
+            .is_some_and(|current_step| current_step.id == step.id);
+        match self.history.progress_of_finished(&step.id) {
+            Some(progress) => progress,
+            None if is_current => StepProgress::Current,
+            None => StepProgress::Waiting,
+        }
     }
 
     pub fn shown_branch(&self) -> Option<ShownBranch> {
@@ -154,6 +166,16 @@ impl TaskRun {
         matches!(
             &self.work,
             Some(Work::RunningCommands(command_list)) if command_list.serial() == serial
+        )
+    }
+
+    pub fn runs_a_check_of_the_step(&self) -> bool {
+        matches!(
+            &self.work,
+            Some(Work::RunningCommands(command_list)) if matches!(
+                command_list.purpose(),
+                CommandPurpose::Gate { .. } | CommandPurpose::QuickCheck { .. }
+            )
         )
     }
 

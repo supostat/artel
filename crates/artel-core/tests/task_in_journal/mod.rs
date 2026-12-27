@@ -3,6 +3,7 @@
 mod demo_project;
 
 use artel_core::attention::{AttentionAnswer, AttentionItem};
+use artel_core::settings::ProjectSettings;
 use artel_core::task::{
     Continuation, Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, TaskCommand,
     TaskCommandRefusal, TaskState, TurnPrompt,
@@ -103,6 +104,10 @@ impl TaskInJournal {
 
     pub fn state(&self) -> &TaskState {
         &self.state
+    }
+
+    pub fn settings(&self) -> &ProjectSettings {
+        &self.project.settings
     }
 
     pub fn effects(&self) -> Vec<Effect> {

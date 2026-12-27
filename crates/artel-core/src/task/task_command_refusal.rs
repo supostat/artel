@@ -36,6 +36,31 @@ pub enum TaskCommandRefusal {
         step: String,
         reached_steps: Vec<String>,
     },
+    #[error(
+        "the steps of task {task} have changed since this plan was printed: \
+         print them again with `artel task steps` and repeat the change"
+    )]
+    StepPlanIsOutdated { task: u64 },
+    #[error(
+        "task {task} has reached step `{step}`: it cannot be removed, renamed or moved, \
+         and no step can be put before it"
+    )]
+    StepStaysInItsPlace { task: u64, step: String },
+    #[error("task {task} has left step `{step}` behind: its `{field}` cannot be changed")]
+    FinishedStepCannotChange {
+        task: u64,
+        step: String,
+        field: &'static str,
+    },
+    #[error(
+        "task {task} is on step `{step}`: its `{field}` cannot be changed, \
+         only its `gate`, `quick`, `max_attempts` and `timeout`"
+    )]
+    CurrentStepCannotChange {
+        task: u64,
+        step: String,
+        field: &'static str,
+    },
     #[error("task {task} is paused already")]
     TaskIsPausedAlready { task: u64 },
     #[error("task {task} is not paused")]

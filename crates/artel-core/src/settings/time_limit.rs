@@ -21,3 +21,15 @@ pub(super) fn milliseconds_of(time_limit: &str) -> Option<u64> {
         .filter(|number| *number > 0)?
         .checked_mul(milliseconds_in_the_unit)
 }
+
+pub(crate) fn time_limit_text(milliseconds: u64) -> String {
+    let (milliseconds_in_the_unit, unit) = [
+        (MILLISECONDS_IN_AN_HOUR, "h"),
+        (MILLISECONDS_IN_A_MINUTE, "m"),
+        (MILLISECONDS_IN_A_SECOND, "s"),
+    ]
+    .into_iter()
+    .find(|(milliseconds_in_the_unit, _)| milliseconds.is_multiple_of(*milliseconds_in_the_unit))
+    .unwrap_or((1, "ms"));
+    format!("{}{unit}", milliseconds / milliseconds_in_the_unit)
+}

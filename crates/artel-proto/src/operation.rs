@@ -3,8 +3,9 @@ use serde_json::Value;
 
 use crate::{
     AttentionAnswer, CheckedProject, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove,
-    ResponseError, ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate,
-    TaskList, TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
+    ResponseError, ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress,
+    TaskChangeSteps, TaskCreate, TaskList, TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList,
+    WorktreeRemove,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -28,6 +29,8 @@ const TASK_SKIP_STEP: &str = "task.skip_step";
 const TASK_RETURN_TO_STEP: &str = "task.return_to_step";
 const TASK_PAUSE: &str = "task.pause";
 const TASK_RESUME: &str = "task.resume";
+const TASK_STEPS: &str = "task.steps";
+const TASK_CHANGE_STEPS: &str = "task.change_steps";
 const TASK_RESTORE: &str = "task.restore";
 const SESSION_SEND: &str = "session.send";
 const SESSION_SET_MODE: &str = "session.set_mode";
@@ -64,6 +67,8 @@ pub enum Operation {
     TaskReturnToStep(TaskReturnToStep),
     TaskPause(TaskAddress),
     TaskResume(TaskAddress),
+    TaskSteps(TaskAddress),
+    TaskChangeSteps(TaskChangeSteps),
     TaskRestore(TaskRestore),
     SessionSend(SessionSend),
     SessionSetMode(SessionSetMode),
@@ -102,6 +107,8 @@ impl Operation {
             Self::TaskReturnToStep(_) => TASK_RETURN_TO_STEP,
             Self::TaskPause(_) => TASK_PAUSE,
             Self::TaskResume(_) => TASK_RESUME,
+            Self::TaskSteps(_) => TASK_STEPS,
+            Self::TaskChangeSteps(_) => TASK_CHANGE_STEPS,
             Self::TaskRestore(_) => TASK_RESTORE,
             Self::SessionSend(_) => SESSION_SEND,
             Self::SessionSetMode(_) => SESSION_SET_MODE,
@@ -138,10 +145,12 @@ impl Operation {
             | Self::TaskSkipStep(task)
             | Self::TaskPause(task)
             | Self::TaskResume(task)
+            | Self::TaskSteps(task)
             | Self::QueueList(task)
             | Self::ReviewApprove(task)
             | Self::ReviewReject(task) => serde_json::to_value(task),
             Self::TaskReturnToStep(return_to_step) => serde_json::to_value(return_to_step),
+            Self::TaskChangeSteps(change_steps) => serde_json::to_value(change_steps),
             Self::TaskRestore(task_restore) => serde_json::to_value(task_restore),
             Self::AttentionAnswer(attention_answer) => serde_json::to_value(attention_answer),
             Self::ReviewRemark(review_remark) => serde_json::to_value(review_remark),
@@ -176,6 +185,8 @@ impl Operation {
             TASK_RETURN_TO_STEP => params_of(method, params).map(Self::TaskReturnToStep),
             TASK_PAUSE => params_of(method, params).map(Self::TaskPause),
             TASK_RESUME => params_of(method, params).map(Self::TaskResume),
+            TASK_STEPS => params_of(method, params).map(Self::TaskSteps),
+            TASK_CHANGE_STEPS => params_of(method, params).map(Self::TaskChangeSteps),
             TASK_RESTORE => params_of(method, params).map(Self::TaskRestore),
             SESSION_SEND => params_of(method, params).map(Self::SessionSend),
             SESSION_SET_MODE => params_of(method, params).map(Self::SessionSetMode),

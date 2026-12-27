@@ -13,8 +13,8 @@ use crate::{
     ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation, PROTOCOL_VERSION,
     ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response, Restoration,
     RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode, ShownTask,
-    StatsGates, StepMode, Subscription, TaskAddress, TaskCreate, TaskList, TaskReopen, TaskRestore,
-    TaskReturnToStep, WorktreeList, WorktreeRemove,
+    StatsGates, StepMode, Subscription, TaskAddress, TaskChangeSteps, TaskCreate, TaskList,
+    TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -179,6 +179,25 @@ impl OperatorClient {
 
     pub async fn resume_task(&mut self, task: &TaskAddress) -> Result<ListedTask, ClientError> {
         self.call(Operation::TaskResume(task.clone())).await
+    }
+
+    pub async fn print_steps(&mut self, task: &TaskAddress) -> Result<String, ClientError> {
+        self.call(Operation::TaskSteps(task.clone())).await
+    }
+
+    pub async fn change_steps(
+        &mut self,
+        task: &TaskAddress,
+        file: &Path,
+        plan: &str,
+    ) -> Result<ListedTask, ClientError> {
+        self.call(Operation::TaskChangeSteps(TaskChangeSteps {
+            project: task.project.clone(),
+            task: task.task,
+            file: file.to_owned(),
+            plan: plan.to_owned(),
+        }))
+        .await
     }
 
     pub async fn restore_task(

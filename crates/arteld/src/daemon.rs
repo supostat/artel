@@ -4,6 +4,7 @@ mod command_lists;
 mod dialogue_operations;
 mod readiness_operations;
 mod step_check;
+mod step_plans;
 mod task_execution;
 mod task_operations;
 mod task_reopening;
@@ -256,6 +257,8 @@ impl Daemon {
             }
             Operation::TaskPause(task) => self.command_of_the_human(&task, TaskCommand::Pause),
             Operation::TaskResume(task) => self.command_of_the_human(&task, TaskCommand::Resume),
+            Operation::TaskSteps(task) => self.print_steps(&task),
+            Operation::TaskChangeSteps(task_change_steps) => self.change_steps(task_change_steps),
             Operation::TaskRestore(task_restore) => self.restore_task(&task_restore),
             Operation::SessionSend(session_send) => self.send_message(session_send),
             Operation::SessionSetMode(session_set_mode) => self.switch_mode(&session_set_mode),

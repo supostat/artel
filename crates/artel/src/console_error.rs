@@ -21,6 +21,12 @@ pub enum ConsoleError {
         #[source]
         source: io::Error,
     },
+    #[error("file with the steps {path}: {source}")]
+    StepPlanFile {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("an answer of arteld cannot be printed: {0}")]
     UnprintableAnswer(#[from] serde_json::Error),
     #[error("no restore point is named: pass --before-turn or --before-restore")]

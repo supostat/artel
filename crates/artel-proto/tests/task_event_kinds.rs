@@ -156,6 +156,43 @@ fn task_created_carries_its_steps_whole() {
 }
 
 #[test]
+fn changed_steps_are_written_whole() {
+    let json = written_and_read_back(EventKind::StepsChanged {
+        steps: vec![TaskStep {
+            id: "implement".to_owned(),
+            instruction: "Реализуй.".to_owned(),
+            mode: StepMode::Auto,
+            role: "implement".to_owned(),
+            gate: vec!["make test".to_owned()],
+            quick: Vec::new(),
+            approval: None,
+            return_step: "implement".to_owned(),
+            max_returns: None,
+            max_attempts: 5,
+            gate_timeout_milliseconds: None,
+        }],
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "steps_changed",
+            "steps": [
+                {
+                    "id": "implement",
+                    "instruction": "Реализуй.",
+                    "mode": "auto",
+                    "role": "implement",
+                    "gate": ["make test"],
+                    "return_step": "implement",
+                    "max_attempts": 5,
+                },
+            ],
+        })
+    );
+}
+
+#[test]
 fn continued_task_is_written_with_only_what_was_taken_over_from_it() {
     let continues_only = ContinuedTask {
         task: 3,

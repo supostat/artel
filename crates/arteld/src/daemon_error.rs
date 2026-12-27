@@ -85,6 +85,13 @@ pub enum DaemonError {
     NoWorkingCopy { task: TaskAddress },
     #[error("task {task} runs a turn, a gate or a script of its copy now: stop it or wait")]
     TaskIsBusy { task: TaskAddress },
+    #[error("path {file} of the plan is not absolute")]
+    StepPlanPathNotAbsolute { file: PathBuf },
+    #[error(
+        "step `{step}` runs its gate or its quick check now and cannot be changed: \
+         stop it with `artel task stop {task}` or wait, then pass the plan again"
+    )]
+    StepRunsItsCheck { step: String, task: TaskAddress },
     #[error("the text of a message is empty")]
     EmptyMessage,
     #[error("task {task} is not closed: its working copy is still in use")]
@@ -196,6 +203,8 @@ impl DaemonError {
                 | Self::WorkNotCarriedOver { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
+                | Self::StepPlanPathNotAbsolute { .. }
+                | Self::StepRunsItsCheck { .. }
                 | Self::RemarkLineWithoutFile { .. }
                 | Self::EmptyMessage
                 | Self::CopyOfOpenTask { .. }

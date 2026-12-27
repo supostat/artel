@@ -4,6 +4,8 @@ mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
+use std::fs;
+
 use task_console::{TASK, answer, artel, arteld, number_of_the_last_attention, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, name_of, names_of, wait_until};
 
@@ -210,4 +212,100 @@ fn paused_task_is_marked_in_the_list_and_in_its_own_lines_until_it_is_resumed() 
     assert_eq!(state_on_pause, "state\ton step implement, paused");
     assert_eq!(resumed, "web/1\ton step implement\tAdd the cursor\n");
     assert_eq!(state_after_the_pause, "state\ton step implement");
+}
+
+#[test]
+fn printed_steps_are_a_file_that_is_taken_back_with_changes() {
+    let stage = stage_with_the_plan_skipped();
+    let directory = stage.root().join("plans");
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("docs.md"), "Write the docs.\n").unwrap();
+    let take_back = |plan: &str| {
+        fs::write(directory.join("plan.toml"), plan).unwrap();
+        printed_by(
+            &stage,
+            &["task", "steps", TASK, "--from", "plans/plan.toml"],
+        )
+    };
+
+    let printed = printed_by(&stage, &["task", "steps", TASK]);
+    let unchanged = take_back(&printed);
+    let events_after_the_unchanged_plan = stage.events_of_the_task();
+    let changed = take_back(&format!(
+        "{}\n[[step]]\nid = \"docs\"\ninstruction = \"docs.md\"\n",
+        printed.replace("test -f feature.txt", "test -s feature.txt")
+    ));
+    let steps_after_the_change = step_lines(&stage);
+    let printed_after_the_change = printed_by(&stage, &["task", "steps", TASK]);
+
+    assert!(
+        printed.starts_with(
+            "# Steps of task web/1. Change them here and pass the file back:\n\
+             #   artel task steps web/1 --from <file>\n"
+        ),
+        "{printed}"
+    );
+    let states: Vec<&str> = printed
+        .lines()
+        .zip(printed.lines().skip(1))
+        .filter(|(_, next_line)| *next_line == "[[step]]")
+        .map(|(line, _)| line)
+        .collect();
+    assert_eq!(states, ["# skipped", "# current", "# waiting"]);
+    assert_eq!(unchanged, "web/1\ton step implement\tAdd the cursor\n");
+    assert!(!names_of(&events_after_the_unchanged_plan).contains(&"steps_changed".to_owned()));
+    assert_eq!(changed, unchanged);
+    assert_eq!(
+        steps_after_the_change,
+        [
+            "step\tplan\tskipped\tauto\trole implement\tno gate",
+            "step\timplement\tcurrent\tauto\trole implement\tgate not_run: test -s feature.txt",
+            "step\treview\twaiting\tauto\trole implement\tno gate",
+            "step\tdocs\twaiting\tauto\trole implement\tno gate",
+        ]
+    );
+    assert!(
+        printed_after_the_change.contains("Write the docs."),
+        "{printed_after_the_change}"
+    );
+}
+
+#[test]
+fn plan_that_cannot_be_taken_is_refused_with_the_reason() {
+    let stage = stage_with_the_plan_skipped();
+    let printed = printed_by(&stage, &["task", "steps", TASK]);
+    let refusal_of_the_plan = |plan: &str| {
+        fs::write(stage.root().join("plan.toml"), plan).unwrap();
+        refusal(&stage, &["task", "steps", TASK, "--from", "plan.toml"])
+    };
+
+    let absent_file = refusal(&stage, &["task", "steps", TASK, "--from", "absent.toml"]);
+    let changed_skipped_step =
+        refusal_of_the_plan(&printed.replace("Write the plan.", "Write another plan."));
+    let changed_current_step =
+        refusal_of_the_plan(&printed.replace("Implement the feature.", "Implement it."));
+    let base_gate = refusal_of_the_plan(&format!("{printed}base_gate = false\n"));
+    let not_toml = refusal_of_the_plan("revision =\n");
+    let steps_after_the_refusals = printed_by(&stage, &["task", "steps", TASK]);
+
+    assert!(
+        absent_file.starts_with("artel: file with the steps absent.toml: "),
+        "{absent_file}"
+    );
+    assert_eq!(
+        changed_skipped_step,
+        "artel: arteld refused: task 1 has left step `plan` behind: \
+         its `instruction` cannot be changed\n"
+    );
+    assert_eq!(
+        changed_current_step,
+        "artel: arteld refused: task 1 is on step `implement`: its `instruction` cannot be \
+         changed, only its `gate`, `quick`, `max_attempts` and `timeout`\n"
+    );
+    assert!(
+        base_gate.contains("the base gate was set when the task was created"),
+        "{base_gate}"
+    );
+    assert!(not_toml.contains("plan.toml"), "{not_toml}");
+    assert_eq!(steps_after_the_refusals, printed);
 }

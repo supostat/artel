@@ -1,5 +1,6 @@
 mod branch_check;
 mod branch_sync;
+mod change_of_steps;
 mod leaving_a_step;
 mod pause;
 
@@ -59,6 +60,7 @@ pub struct TaskState {
     number: u64,
     title: String,
     steps: Vec<TaskStep>,
+    steps_set_by_event: u64,
     protected_paths: Vec<String>,
     base_gate_commands: Vec<String>,
     test_count_command: Option<String>,
@@ -181,7 +183,9 @@ impl TaskState {
         command: TaskCommand,
         time: Timestamp,
     ) -> Result<Vec<Occurrence>, TaskCommandRefusal> {
-        let first_occurrence = self.first_occurrence_of(command, time)?;
+        let Some(first_occurrence) = self.first_occurrence_of(command, time)? else {
+            return Ok(Vec::new());
+        };
         let mut state = self.clone();
         state.apply_not_recorded_yet(&first_occurrence);
         let mut occurrences = vec![first_occurrence];
@@ -326,6 +330,7 @@ impl TaskState {
             number,
             title,
             steps,
+            steps_set_by_event: SEQUENCE_NUMBER_BEFORE_THE_JOURNAL_ASSIGNS_ONE,
             protected_paths,
             finish,
             sync,
@@ -376,19 +381,22 @@ impl TaskState {
                 sync,
                 continues,
                 ..
-            } => Some(Self::new(
-                number,
-                TaskPlan {
-                    title: title.clone(),
-                    steps: steps.clone(),
-                    protected_paths: protect.clone(),
-                    base_gate_commands: base_gate.clone(),
-                    test_count_command: count.clone(),
-                    finish: *finish,
-                    sync: *sync,
-                    accepted_work: accepted_work_of(continues.as_ref()),
-                },
-            )),
+            } => Some(Self {
+                steps_set_by_event: event.sequence_number,
+                ..Self::new(
+                    number,
+                    TaskPlan {
+                        title: title.clone(),
+                        steps: steps.clone(),
+                        protected_paths: protect.clone(),
+                        base_gate_commands: base_gate.clone(),
+                        test_count_command: count.clone(),
+                        finish: *finish,
+                        sync: *sync,
+                        accepted_work: accepted_work_of(continues.as_ref()),
+                    },
+                )
+            }),
             _ => None,
         }
     }
@@ -423,6 +431,7 @@ impl TaskState {
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::StepLeaveRequested(leave) => self.request_the_leave(leave, occurrence),
             EventKind::StepSkipped => self.skip_step(),
+            EventKind::StepsChanged { steps } => self.change_steps(steps, sequence_number),
             EventKind::TaskPaused => self.pause(),
             EventKind::TaskResumed => self.resume(),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
@@ -735,6 +744,7 @@ impl TaskState {
             provider_outage: None,
             branch_returns: BranchReturns::default(),
             approval_in_force: None,
+            branch_check_after_the_gate: None,
             leave: None,
         }));
         if let Some(session) = &mut self.session {
@@ -1744,20 +1754,24 @@ impl TaskState {
     }
 
     fn give_more_attempts(&mut self) {
-        let Some(StepVisit {
-            step,
-            attempt,
-            phase: StepPhase::AtAttemptCeiling { failed_command },
-            ..
-        }) = self.visit().cloned()
-        else {
+        let Some(visit) = self.visit().cloned() else {
             return;
         };
-        let more_attempts = u64::from(self.steps[step].max_attempts).max(1);
+        let StepPhase::AtAttemptCeiling { failed_command } = &visit.phase else {
+            return;
+        };
+        let attempts_allowed = visit.attempt + self.attempts_the_human_can_add(&visit);
         if let Activity::OnStep(visit) = &mut self.activity {
-            visit.attempts_allowed += more_attempts;
+            visit.attempts_allowed = attempts_allowed;
         }
-        self.start_next_attempt_after(attempt, failed_command);
+        self.start_next_attempt_after(visit.attempt, failed_command.clone());
+    }
+
+    fn attempts_the_human_can_add(&self, visit: &StepVisit) -> u64 {
+        match visit.attempts_allowed.saturating_sub(visit.attempt) {
+            0 => u64::from(self.steps[visit.step].max_attempts).max(1),
+            attempts_allowed_by_a_changed_plan => attempts_allowed_by_a_changed_plan,
+        }
     }
 
     fn give_more_returns(&mut self) {
@@ -1827,6 +1841,7 @@ impl TaskState {
             visit.reminded = false;
             visit.approval_in_force = None;
         }
+        self.give_up_the_branch_check_after_the_gate();
         self.forget_the_provider_outage();
         if self.holds_unsent_messages() {
             return self.standstill_until_the_messages_are_read();
@@ -1850,7 +1865,11 @@ impl TaskState {
         StepPhase::QUIET
     }
 
-    fn phase_at_the_end_of_the_step(&self, test_count: Option<TestCount>) -> StepPhase {
+    fn phase_at_the_end_of_the_step(&mut self, test_count: Option<TestCount>) -> StepPhase {
+        if self.owes_the_branch_check_after_the_gate() {
+            return self.phase_with_the_end_of_the_step_checked_again(test_count);
+        }
+        self.set_the_branch_check_after_the_gate(None);
         let nothing_to_check =
             self.protected_paths.is_empty() && self.branch_the_step_has_to_leave_ready().is_none();
         if nothing_to_check {
@@ -2108,8 +2127,9 @@ impl TaskState {
                 };
                 AttentionMatter::AttemptCeiling {
                     decision_point: DecisionPoint::attempt_ceiling(
-                        &self.steps[visit.step],
+                        &self.steps[visit.step].id,
                         visit.attempt,
+                        self.attempts_the_human_can_add(visit),
                         failed_command.as_ref().map(FailedCommand::failure),
                     ),
                     output: failed_command
@@ -2346,8 +2366,8 @@ impl TaskState {
         &self,
         command: TaskCommand,
         time: Timestamp,
-    ) -> Result<Occurrence, TaskCommandRefusal> {
-        Ok(match command {
+    ) -> Result<Option<Occurrence>, TaskCommandRefusal> {
+        Ok(Some(match command {
             TaskCommand::RecordCopyScript {
                 script,
                 exit_code,
@@ -2643,13 +2663,14 @@ impl TaskState {
                     .ok_or(TaskCommandRefusal::NothingToStop { task: self.number })?
             }
             TaskCommand::LeaveStep(leave) => self.request_for_the_leave(leave, time)?,
+            TaskCommand::ChangeSteps(plan) => return self.change_of_steps(plan, time),
             TaskCommand::Pause => self.request_for_the_pause(time)?,
             TaskCommand::Resume => self.request_for_the_end_of_the_pause(time)?,
             TaskCommand::Abandon => {
                 self.refuse_when_closed()?;
                 self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
             }
-        })
+        }))
     }
 
     fn cancellation_of_the_work_before_the_first_turn(

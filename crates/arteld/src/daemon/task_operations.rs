@@ -10,8 +10,8 @@ use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
     AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
     ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
-    StepLeave, StepProgress, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore,
-    TaskReturnToStep, WrittenRemark,
+    StepLeave, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore, TaskReturnToStep,
+    WrittenRemark,
 };
 use artel_worktree::Checkpoint;
 use jiff::Timestamp;
@@ -185,11 +185,7 @@ impl Daemon {
                         .filter(|_| is_current)
                         .unwrap_or(step.mode),
                     role: step.role.clone(),
-                    progress: match run.history.progress_of_finished(&step.id) {
-                        Some(progress) => progress,
-                        None if is_current => StepProgress::Current,
-                        None => StepProgress::Waiting,
-                    },
+                    progress: run.progress_of(step),
                     gate: (!step.gate.is_empty()).then(|| ShownGate {
                         commands: step.gate.clone(),
                         state: gate_record.state,

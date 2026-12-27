@@ -78,6 +78,23 @@ impl StepPhase {
         )
     }
 
+    pub(super) fn follows_the_gate_at_once(&self) -> bool {
+        matches!(
+            self,
+            Self::CountingTests {
+                moment: TestCountMoment::AfterTheGate,
+                ..
+            } | Self::StepCheckRunning { .. }
+                | Self::AtGateProtection(_)
+                | Self::AwaitingApproval(_)
+                | Self::AtBranchNotReady {
+                    step_check: Some(_),
+                    ..
+                }
+                | Self::Passing(_)
+        )
+    }
+
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
             Self::AtBranchBehind { .. } => Some(AttentionSubject::BranchBehind),
