@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use artel_fake_agent::workspace_binary;
 use artel_proto::{Event, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 
-use crate::daemon_stage::git;
+use crate::daemon_stage::{DaemonStage, git};
 use crate::task_stage::{TaskStage, attentions_raised};
 
 pub const TASK: &str = "web/1";
@@ -26,15 +26,19 @@ pub fn arteld() -> &'static Path {
 }
 
 pub fn artel(stage: &TaskStage, arguments: &[&str]) -> Printed {
+    artel_beside(&stage.stage, arguments)
+}
+
+pub fn artel_beside(stage: &DaemonStage, arguments: &[&str]) -> Printed {
     let Output {
         status,
         stdout,
         stderr,
     } = Command::new(env!("CARGO_BIN_EXE_artel"))
         .arg("--config-dir")
-        .arg(stage.stage.config_directory())
+        .arg(stage.config_directory())
         .args(arguments)
-        .env("HOME", stage.stage.home_directory())
+        .env("HOME", stage.home_directory())
         .env_remove(VARIABLE_WITH_THE_NAME_OF_THE_AGENT)
         .current_dir(stage.root())
         .stdin(Stdio::null())

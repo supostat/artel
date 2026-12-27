@@ -1,15 +1,13 @@
 mod committed_repository;
+mod loaded_settings;
 
-use std::fs;
-
-use artel_core::data_directory::DataDirectory;
 use artel_core::readiness::{ConfigDraft, InstructionFile, RunsOfTheCheck, secrets_among};
-use artel_core::settings::{ProjectSettings, SharedSettings};
+use artel_core::settings::ProjectSettings;
 use artel_proto::{
     CheckStage, CheckedCopy, MeasuredCommand, PointState, ReasonNotChecked, RunLimits, TimingPoint,
 };
-use artel_worktree::CopySettings;
 use committed_repository::{committed, found_in, instructions};
+use loaded_settings::loaded;
 
 const NODE_PROJECT_WITH_A_STACK: &[(&str, &str)] = &[
     (
@@ -128,26 +126,6 @@ fn draft_after(
         },
     )
     .unwrap()
-}
-
-fn loaded(config: &str) -> ProjectSettings {
-    let temporary_directory = tempfile::tempdir().unwrap();
-    let shared_settings = SharedSettings::load(
-        &temporary_directory.path().join("config"),
-        temporary_directory.path(),
-    )
-    .unwrap();
-    let project_directory = DataDirectory::at(temporary_directory.path().join("data"))
-        .project_directory("demo")
-        .unwrap();
-    let config_file = project_directory.config_file();
-    fs::create_dir_all(config_file.parent().unwrap()).unwrap();
-    fs::write(config_file, config).unwrap();
-    let settings = ProjectSettings::load(&project_directory, &shared_settings)
-        .unwrap_or_else(|refusal| panic!("{refusal}\n{config}"));
-    CopySettings::from_section(settings.worktree_section())
-        .unwrap_or_else(|refusal| panic!("{refusal}\n{config}"));
-    settings
 }
 
 fn with_accepted(draft: &str, beginnings_of_the_settings: &[&str]) -> String {

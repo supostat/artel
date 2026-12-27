@@ -118,6 +118,7 @@ dependencies = [
  "artel-core",
  "artel-fake-agent",
  "artel-proto",
+ "artel-worktree",
  "clap",
  "serde",
  "serde_json",

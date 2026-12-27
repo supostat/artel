@@ -1,5 +1,6 @@
 mod daemon_stage;
 mod readiness_stage;
+mod repository_traces;
 mod task_client;
 mod task_stage;
 

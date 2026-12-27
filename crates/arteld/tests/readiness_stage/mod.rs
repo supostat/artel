@@ -8,23 +8,13 @@ use artel_proto::{
     ReadinessCancellation, ReadinessReport,
 };
 
-use crate::daemon_stage::{git, write};
+use crate::daemon_stage::write;
+use crate::repository_traces::RepositoryTraces;
 use crate::task_client::soon;
 use crate::task_stage::{PROJECT, TaskStage, events_named, process_is_alive, wait_until};
 
-const FILES_OF_GIT: [&str; 4] = ["config", "HEAD", "index", "info/exclude"];
-
 pub struct ReadinessStage {
     pub tasks: TaskStage,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct RepositoryTraces {
-    files_of_git: Vec<Vec<u8>>,
-    references: String,
-    worktrees: String,
-    has_records_of_worktrees: bool,
-    status: String,
 }
 
 impl ReadinessStage {
@@ -119,19 +109,7 @@ impl ReadinessStage {
     }
 
     pub fn traces(&self) -> RepositoryTraces {
-        let repository = self.tasks.repository();
-        let git_directory = repository.join(".git");
-        let status = git(&repository, &["status", "--porcelain"]);
-        RepositoryTraces {
-            files_of_git: FILES_OF_GIT
-                .iter()
-                .map(|file| fs::read(git_directory.join(file)).unwrap())
-                .collect(),
-            references: git(&repository, &["for-each-ref"]),
-            worktrees: git(&repository, &["worktree", "list", "--porcelain"]),
-            has_records_of_worktrees: git_directory.join("worktrees").exists(),
-            status,
-        }
+        RepositoryTraces::of(&self.tasks.repository())
     }
 
     pub fn stages(&self) -> Vec<(CheckedCopy, CheckStage)> {
