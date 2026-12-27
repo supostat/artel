@@ -178,7 +178,13 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
         if request.agent_of_the_live_session.as_deref() == Some(agent.name()) {
             return Ok(Launched::LiveSession);
         }
-        let process = AgentProcess::start(agent, &request.copy_directory, &push_guard).await?;
+        let process = AgentProcess::start(
+            agent,
+            &request.variables_named_by_the_project,
+            &request.copy_directory,
+            &push_guard,
+        )
+        .await?;
         let session_of_this_agent_to_continue = request
             .last_session_of_the_task
             .as_ref()

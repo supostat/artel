@@ -3,6 +3,7 @@ mod held_repository;
 mod task_client;
 mod task_stage;
 
+use std::ffi::OsString;
 use std::fs;
 use std::process::Command;
 
@@ -249,6 +250,39 @@ async fn a_fixed_stack_name_is_a_problem_only_when_a_teardown_would_reach_the_ma
         Some(FixedStackName {
             name: "shop".to_owned(),
             place: StackNamePlace::EnvFile,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_stack_name_of_the_daemon_counts_only_when_the_commands_get_it() {
+    let mut stage = stage();
+    stage.stop_daemon();
+    let variables = [
+        ("HOME", stage.stage.home_directory().into_os_string()),
+        ("PATH", stage.stage.path_with_the_programs()),
+        ("COMPOSE_PROJECT_NAME", OsString::from("shop")),
+    ];
+    stage.start_daemon_again_with_only(&variables);
+    stage.write_project_config("[worktree]\nteardown = [\"true\"]\n");
+    let mut client = client_with_the_project(&stage).await;
+
+    finished_check(&stage, &mut client).await;
+    let name_is_not_listed = soon(client.project_readiness(PROJECT)).await.unwrap();
+    stage.write_project_config(
+        "[worktree]\nteardown = [\"true\"]\n\n[safety]\nenv = [\"COMPOSE_PROJECT_NAME\"]\n",
+    );
+    finished_check(&stage, &mut client).await;
+    let name_is_listed = soon(client.project_readiness(PROJECT)).await.unwrap();
+
+    assert_eq!(name_is_not_listed.runs.isolation.stack_name, None);
+    assert!(!name_is_not_listed.runs.have_a_problem());
+    assert_eq!(name_is_listed.runs.isolation.state, PointState::Problem);
+    assert_eq!(
+        name_is_listed.runs.isolation.stack_name,
+        Some(FixedStackName {
+            name: "shop".to_owned(),
+            place: StackNamePlace::EnvironmentOfTheDaemon,
         })
     );
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use artel_core::environment::ListedEnvironment;
 use artel_core::readiness::{
     CommittedFiles, ConfigDraft, FoundCommands, INSTRUCTION_FILES, InstructionFile, ProjectGates,
-    RunsOfTheCheck, StackNameSources, copies_would_share_the_stack,
+    RunsOfTheCheck, StackNameSources, VARIABLE_WITH_THE_STACK_NAME, copies_would_share_the_stack,
     differences_from_the_checked_commands, secrets_among,
 };
 use artel_proto::{
@@ -34,7 +34,6 @@ pub struct ReadinessCheck {
     pub quick_check_of_the_config: Vec<String>,
     pub gates_of_the_templates: ProjectGates,
     pub environment: ListedEnvironment,
-    pub stack_name_in_the_environment: Option<String>,
     pub open_tasks: Vec<u64>,
     pub test_count_of_the_config: Option<String>,
     pub output_tail_lines: u32,
@@ -137,6 +136,7 @@ impl ReadinessCheck {
             setup: setup.to_vec(),
             gate: gate.clone(),
             teardown: copies.teardown().to_vec(),
+            environment_variables: self.environment.named_by_the_project().to_vec(),
             limits: self.limits,
         };
         tell(ReadinessNews::RunsPlanned(planned.clone()));
@@ -368,7 +368,11 @@ impl ReadinessCheck {
 
     fn name_of_the_shared_stack(&self, findings: &Findings) -> Option<FixedStackName> {
         StackNameSources {
-            environment_of_the_daemon: self.stack_name_in_the_environment.as_deref(),
+            environment_of_the_daemon: self
+                .environment
+                .variables()
+                .get(VARIABLE_WITH_THE_STACK_NAME)
+                .and_then(|name| name.to_str()),
             env_file_of_the_copy: findings.text_of_the_env_file.as_deref(),
             files: &findings.files,
         }

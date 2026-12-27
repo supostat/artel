@@ -2,8 +2,10 @@ mod loaded_settings;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fs;
 
 use artel_core::environment::{ListedEnvironment, VARIABLES_PASSED_ALWAYS};
+use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
 use loaded_settings::loaded;
 
 const EVERY_VARIABLE_PASSED_ALWAYS: &[(&str, &str)] = &[
@@ -36,6 +38,23 @@ fn passed_to_commands(
     })
     .variables()
     .clone()
+}
+
+fn agent_naming(environment_variables: &[&str]) -> AcpAgent {
+    let temporary_directory = tempfile::tempdir().unwrap();
+    fs::write(
+        temporary_directory.path().join("config.toml"),
+        format!(
+            "[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\"]\nenv = {environment_variables:?}\n"
+        ),
+    )
+    .unwrap();
+    let settings =
+        SharedSettings::load(temporary_directory.path(), temporary_directory.path()).unwrap();
+    match settings.agent("claude") {
+        Some(AgentDescription::Acp(agent)) => agent.clone(),
+        another => panic!("claude is not an ACP agent: {another:?}"),
+    }
 }
 
 #[test]
@@ -99,5 +118,36 @@ fn listed_variable_is_passed_empty_when_it_is_empty_and_not_at_all_when_it_is_no
     assert_eq!(
         passed,
         variables(&[("PATH", "/bin"), ("EMPTY_IN_THE_DAEMON", "")])
+    );
+}
+
+#[test]
+fn agent_gets_its_own_list_beside_the_list_of_the_project_and_commands_do_not() {
+    let project_config = "[safety]\nenv = [\"DATABASE_URL\"]";
+    let of_the_daemon = [
+        ("PATH", "/bin"),
+        ("ANTHROPIC_API_KEY", "key of the agent"),
+        ("DATABASE_URL", "db"),
+        ("AWS_SECRET_ACCESS_KEY", "key"),
+    ];
+    let values = variables(&of_the_daemon);
+
+    let passed_to_the_agent = ListedEnvironment::of_agent(
+        &agent_naming(&["ANTHROPIC_API_KEY", "NOT_SET_IN_THE_DAEMON"]),
+        loaded(project_config).environment_variables(),
+        |name| values.get(name).cloned(),
+    );
+
+    assert_eq!(
+        passed_to_the_agent.variables(),
+        &variables(&[
+            ("PATH", "/bin"),
+            ("ANTHROPIC_API_KEY", "key of the agent"),
+            ("DATABASE_URL", "db"),
+        ])
+    );
+    assert_eq!(
+        passed_to_commands(project_config, &of_the_daemon),
+        variables(&[("PATH", "/bin"), ("DATABASE_URL", "db")])
     );
 }

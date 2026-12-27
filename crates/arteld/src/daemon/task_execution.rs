@@ -320,6 +320,7 @@ impl Daemon {
             roles: project_settings.roles().clone(),
             role: opening.role.clone(),
             casting: casting_of(&opening, run),
+            variables_named_by_the_project: project_settings.environment_variables().to_vec(),
             copy_directory: directory_of_the_copy(task, run)?,
             share_targets,
             harness_tools,

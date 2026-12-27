@@ -4,7 +4,10 @@ mod repository_traces;
 mod task_client;
 mod task_stage;
 
-use artel_proto::{CheckStage, CheckedCopy, OperatorClient, ReadinessCancellation};
+use std::ffi::OsString;
+use std::fs;
+
+use artel_proto::{CheckStage, CheckedCopy, EventKind, OperatorClient, ReadinessCancellation};
 use daemon_stage::write;
 use readiness_stage::ReadinessStage;
 use task_client::{client_after_a_restart, client_with_the_project, refusal_of, soon};
@@ -18,8 +21,57 @@ const SETUP_AND_TEARDOWN: &str =
 
 const TEARDOWN_THAT_WAITS: &str = "[worktree]\nteardown = [\"hold teardown\"]\n";
 
+const TEARDOWN_THAT_NAMES_THE_STACK: &str =
+    "[worktree]\nteardown = ['note \"teardown ${STACK_OF_THE_COPIES-without a stack}\"']\n";
+
+const LIST_WITH_THE_STACK: &str = "[safety]\nenv = [\"STACK_OF_THE_COPIES\"]\n";
+
+const STACK_IN_THE_DAEMON: &str = "stack-of-the-human";
+
 const STILL_BEING_CLEARED_AWAY: &str = "the last readiness check of project `web` is being cleared away: \
      its commands end and its working copies are removed, try again after that";
+
+fn start_the_daemon_with_the_stack(stage: &mut ReadinessStage) {
+    let variables = [
+        ("HOME", stage.tasks.stage.home_directory().into_os_string()),
+        ("PATH", stage.tasks.stage.path_with_the_programs()),
+        ("STACK_OF_THE_COPIES", OsString::from(STACK_IN_THE_DAEMON)),
+    ];
+    stage.tasks.start_daemon_again_with_only(&variables);
+}
+
+async fn stage_whose_config_changed_after_the_daemon_was_killed(
+    config_at_the_start: &str,
+    config_after_the_kill: &str,
+) -> ReadinessStage {
+    let mut stage = ReadinessStage::new();
+    stage.tasks.stop_daemon();
+    start_the_daemon_with_the_stack(&mut stage);
+    stage.tasks.write_project_config(config_at_the_start);
+    stage.describe_the_gate(&["hang"]);
+    start_a_check(&stage).await;
+    stage.wait_for_the_note("hang");
+
+    stage.tasks.kill_daemon();
+    stage.tasks.write_project_config(config_after_the_kill);
+    start_the_daemon_with_the_stack(&mut stage);
+    stage.wait_for(1, "readiness_cancelled");
+    stage
+}
+
+fn variables_named_in_the_plan(stage: &ReadinessStage) -> Vec<Vec<String>> {
+    stage
+        .tasks
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.occurrence.kind {
+            EventKind::ReadinessRunsPlanned(planned_runs) => {
+                Some(planned_runs.environment_variables)
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 async fn start_a_check(stage: &ReadinessStage) -> OperatorClient {
     let mut client = client_with_the_project(&stage.tasks).await;
@@ -182,6 +234,48 @@ async fn after_a_killed_daemon_the_next_one_ends_the_processes_and_removes_the_c
     assert_eq!(stage.notes().len(), 2, "{:#?}", stage.notes());
     assert_nothing_is_left_but_one_cancellation(&stage, ReadinessCancellation::LeftByTheDaemon);
     assert_eq!(stage.traces(), traces_before);
+}
+
+#[tokio::test]
+async fn the_teardown_after_a_killed_daemon_gets_the_variables_listed_when_the_check_began() {
+    let stage = stage_whose_config_changed_after_the_daemon_was_killed(
+        &format!("{TEARDOWN_THAT_NAMES_THE_STACK}\n{LIST_WITH_THE_STACK}"),
+        TEARDOWN_THAT_NAMES_THE_STACK,
+    )
+    .await;
+
+    stage.wait_for_the_note(&format!(
+        "teardown {STACK_IN_THE_DAEMON} in web-check-first"
+    ));
+    assert_eq!(
+        variables_named_in_the_plan(&stage),
+        [["STACK_OF_THE_COPIES"]]
+    );
+    let journal_directory = stage
+        .tasks
+        .stage
+        .data_directory()
+        .join("projects")
+        .join(PROJECT)
+        .join("journal");
+    for day_file in fs::read_dir(journal_directory).unwrap() {
+        let written = fs::read_to_string(day_file.unwrap().path()).unwrap();
+        assert!(!written.contains(STACK_IN_THE_DAEMON), "{written}");
+    }
+    assert_nothing_is_left_but_one_cancellation(&stage, ReadinessCancellation::LeftByTheDaemon);
+}
+
+#[tokio::test]
+async fn a_list_written_after_the_daemon_was_killed_does_not_reach_the_teardown() {
+    let stage = stage_whose_config_changed_after_the_daemon_was_killed(
+        TEARDOWN_THAT_NAMES_THE_STACK,
+        &format!("{TEARDOWN_THAT_NAMES_THE_STACK}\n{LIST_WITH_THE_STACK}"),
+    )
+    .await;
+
+    stage.wait_for_the_note("teardown without a stack in web-check-first");
+    assert_eq!(variables_named_in_the_plan(&stage), [Vec::<String>::new()]);
+    assert_nothing_is_left_but_one_cancellation(&stage, ReadinessCancellation::LeftByTheDaemon);
 }
 
 #[tokio::test]

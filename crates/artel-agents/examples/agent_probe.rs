@@ -93,7 +93,7 @@ async fn open_session(
     previous_session: Option<String>,
 ) -> Result<AcpSession, Failure> {
     let push_guard = PushGuard::of_repository(copy)?;
-    let process = AgentProcess::start(agent, copy, &push_guard).await?;
+    let process = AgentProcess::start(agent, &[], copy, &push_guard).await?;
     let session = AcpSession::open(
         process,
         SessionSetup {

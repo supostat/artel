@@ -1,14 +1,16 @@
 mod agent_stage;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::env;
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
 use agent_stage::{
-    AgentStage, SCRIPTED_AGENT, Told, drafts_told_in, ended, message, rest_of_the_turn,
+    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, message, rest_of_the_turn,
 };
-use artel_agents::SessionEvent;
+use artel_agents::{AcpSession, AgentProcess, PushGuard, SessionEvent};
+use artel_core::environment::VARIABLES_PASSED_ALWAYS;
 use artel_proto::{EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 use jiff::Timestamp;
 
@@ -197,48 +199,63 @@ async fn the_agent_leads_its_own_process_group_that_ends_with_the_session() {
     assert_eq!(group_after_the_session, Vec::<String>::new());
 }
 
+fn variables_of_the_test_itself<'names>(
+    names: impl IntoIterator<Item = &'names str>,
+) -> BTreeMap<String, String> {
+    names
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), env::var(name).ok()?)))
+        .collect()
+}
+
 #[tokio::test]
-async fn the_agent_gets_only_the_variables_its_description_names_and_the_push_guard() {
-    assert!(
-        std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
-        "the test itself runs with variables the agent must not get"
-    );
+async fn the_agent_gets_the_listed_variables_and_the_push_guard_and_nothing_else() {
+    let named_by_the_agent = "CARGO_PKG_NAME";
+    let named_by_the_project = "CARGO_PKG_VERSION";
+    for name in [
+        named_by_the_agent,
+        named_by_the_project,
+        "CARGO_MANIFEST_DIR",
+    ] {
+        assert!(env::var_os(name).is_some(), "the test runs without {name}");
+    }
     let stage = AgentStage::new();
-    let mut session = stage
-        .open(&stage.agent_playing("environment"), stage.setup())
-        .await;
+    let settings = stage.settings(
+        &stage
+            .description_of(SCRIPTED_AGENT, "environment")
+            .replace("\"PATH\"", &format!("{named_by_the_agent:?}")),
+    );
+    let process = AgentProcess::start(
+        &acp_agent(&settings, SCRIPTED_AGENT),
+        &[named_by_the_project.to_owned()],
+        &stage.copy(),
+        &PushGuard::of_repository(&stage.copy()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut session = AcpSession::open(process, stage.setup()).await.unwrap();
 
     session.prompt(1, "Show the environment").unwrap();
     rest_of_the_turn(&mut session).await;
 
-    let environment = fs::read_to_string(stage.copy().join("environment.txt")).unwrap();
-    let variables: BTreeSet<&str> = environment
+    let printed = fs::read_to_string(stage.copy().join("environment.txt")).unwrap();
+    let (push_guard, listed): (BTreeMap<String, String>, BTreeMap<String, String>) = printed
         .lines()
         .filter_map(|line| line.split_once('='))
-        .map(|(name, _)| name)
-        .collect();
-    let foreign_variables: Vec<&str> = variables
-        .iter()
-        .copied()
-        .filter(|name| {
-            *name != "PATH"
-                && *name != VARIABLE_WITH_THE_NAME_OF_THE_AGENT
-                && !name.starts_with("GIT_CONFIG_")
-                && !VARIABLES_SET_BY_THE_SHELL.contains(name)
-        })
-        .collect();
-    assert_eq!(foreign_variables, Vec::<&str>::new());
-    assert!(
-        environment
-            .lines()
-            .any(|line| line == format!("PATH={}", std::env::var("PATH").unwrap()))
+        .filter(|(name, _)| !VARIABLES_SET_BY_THE_SHELL.contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .partition(|(name, _)| name.starts_with("GIT_CONFIG_"));
+    let mut expected = variables_of_the_test_itself(
+        VARIABLES_PASSED_ALWAYS
+            .into_iter()
+            .chain([named_by_the_agent, named_by_the_project]),
     );
-    assert!(variables.contains("GIT_CONFIG_COUNT"));
-    assert!(
-        environment
-            .lines()
-            .any(|line| line == "ARTEL_AGENT=scripted")
+    expected.insert(
+        VARIABLE_WITH_THE_NAME_OF_THE_AGENT.to_owned(),
+        SCRIPTED_AGENT.to_owned(),
     );
+    assert_eq!(listed, expected);
+    assert!(push_guard.contains_key("GIT_CONFIG_COUNT"));
 }
 
 #[tokio::test]

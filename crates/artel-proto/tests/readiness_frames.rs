@@ -392,6 +392,7 @@ fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
         setup: texts(&["make up"]),
         gate: texts(&["make test"]),
         teardown: texts(&["make down"]),
+        environment_variables: texts(&["DATABASE_URL"]),
         limits: LIMITS,
     };
 
@@ -404,6 +405,7 @@ fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
             "setup": ["make up"],
             "gate": ["make test"],
             "teardown": ["make down"],
+            "environment_variables": ["DATABASE_URL"],
             "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
         })
     );
@@ -631,6 +633,20 @@ fn two_teardowns_of_one_copy_are_two_scripts() {
     };
 
     assert_eq!(timing.milliseconds_of_the_longest_copy_script(), 600);
+}
+
+#[test]
+fn a_plan_written_before_the_list_of_variables_still_reads() {
+    let planned_runs: PlannedRuns = serde_json::from_value(json!({
+        "first_copy": "/copies/demo-check-first",
+        "second_copy": "/copies/demo-check-second",
+        "teardown": ["make down"],
+        "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
+    }))
+    .unwrap();
+
+    assert_eq!(planned_runs.teardown, ["make down"]);
+    assert!(planned_runs.environment_variables.is_empty());
 }
 
 #[test]

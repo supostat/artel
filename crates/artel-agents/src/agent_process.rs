@@ -1,6 +1,8 @@
+use std::env;
 use std::path::Path;
 use std::process::Stdio;
 
+use artel_core::environment::ListedEnvironment;
 use artel_core::settings::AcpAgent;
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::Timestamp;
@@ -24,13 +26,14 @@ pub struct AgentProcess {
 impl AgentProcess {
     pub async fn start(
         agent: &AcpAgent,
+        variables_named_by_the_project: &[String],
         directory: &Path,
         push_guard: &PushGuard,
     ) -> Result<Self, AgentProcessError> {
-        let variables_named_by_the_agent = agent
-            .environment_variables()
-            .iter()
-            .filter_map(|name| std::env::var_os(name).map(|value| (name.clone(), value)));
+        let environment =
+            ListedEnvironment::of_agent(agent, variables_named_by_the_project, |name| {
+                env::var_os(name)
+            });
         let not_started = |source| AgentProcessError::NotStarted {
             program: agent.program().to_owned(),
             source,
@@ -39,7 +42,7 @@ impl AgentProcess {
             .args(agent.arguments())
             .current_dir(directory)
             .env_clear()
-            .envs(variables_named_by_the_agent)
+            .envs(environment.variables())
             .envs(push_guard.environment())
             .env(VARIABLE_WITH_THE_NAME_OF_THE_AGENT, agent.name())
             .process_group(OWN_PROCESS_GROUP)

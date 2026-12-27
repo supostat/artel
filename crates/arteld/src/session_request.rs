@@ -10,6 +10,7 @@ pub struct SessionRequest {
     pub roles: Roles,
     pub role: String,
     pub casting: Casting,
+    pub variables_named_by_the_project: Vec<String>,
     pub copy_directory: PathBuf,
     pub share_targets: Vec<PathBuf>,
     pub harness_tools: HarnessToolsSetup,

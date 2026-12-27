@@ -121,7 +121,7 @@ impl AgentStage {
         setup: SessionSetup,
     ) -> Result<AcpSession, SessionError> {
         let push_guard = PushGuard::of_repository(&self.copy()).unwrap();
-        let process = AgentProcess::start(agent, &self.copy(), &push_guard)
+        let process = AgentProcess::start(agent, &[], &self.copy(), &push_guard)
             .await
             .unwrap();
         AcpSession::open(process, setup).await
@@ -129,7 +129,7 @@ impl AgentStage {
 
     pub async fn launch(&self, agent: &AcpAgent) -> Result<AcpSession, LaunchFailure> {
         let push_guard = PushGuard::of_repository(&self.copy()).unwrap();
-        let process = AgentProcess::start(agent, &self.copy(), &push_guard).await?;
+        let process = AgentProcess::start(agent, &[], &self.copy(), &push_guard).await?;
         Ok(AcpSession::open(process, self.setup()).await?)
     }
 

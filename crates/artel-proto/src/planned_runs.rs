@@ -12,5 +12,7 @@ pub struct PlannedRuns {
     pub gate: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub teardown: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environment_variables: Vec<String>,
     pub limits: RunLimits,
 }

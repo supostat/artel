@@ -6,12 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 
-use artel_proto::EventKind;
+use artel_proto::{EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
+use daemon_stage::write;
 use task_client::{client_with_the_project, created_task, soon};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
 const LISTED_VARIABLE: &str = "DATABASE_URL";
 const VALUE_OF_THE_LISTED_VARIABLE: &str = "db of the human";
+const VARIABLE_OF_THE_AGENT: &str = "ANTHROPIC_API_KEY";
+const VALUE_OF_THE_VARIABLE_OF_THE_AGENT: &str = "key of the agent";
 const VARIABLE_OUT_OF_THE_LIST: &str = "AWS_SECRET_ACCESS_KEY";
 const VARIABLES_OF_THE_SHELL_ITSELF: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
@@ -52,6 +55,10 @@ fn variables_of_the_daemon(stage: &TaskStage) -> Vec<(&'static str, OsString)> {
             LISTED_VARIABLE,
             OsString::from(VALUE_OF_THE_LISTED_VARIABLE),
         ),
+        (
+            VARIABLE_OF_THE_AGENT,
+            OsString::from(VALUE_OF_THE_VARIABLE_OF_THE_AGENT),
+        ),
         (VARIABLE_OUT_OF_THE_LIST, OsString::from("key of the human")),
     ]
 }
@@ -65,6 +72,17 @@ fn stage_with(scenario: &str) -> TaskStage {
             stage.root().display()
         ),
     );
+    stage.start_the_agent_by_shell(&format!(
+        "record-environment agent; exec {}",
+        stage.shell_command_playing(scenario)
+    ));
+    write(
+        &stage.stage.shared_config_file(),
+        &stage
+            .stage
+            .shared_config()
+            .replace("\"PATH\"", &format!("{VARIABLE_OF_THE_AGENT:?}")),
+    );
     stage.stop_daemon();
     let variables = variables_of_the_daemon(&stage);
     stage.start_daemon_again_with_only(&variables);
@@ -74,7 +92,7 @@ fn stage_with(scenario: &str) -> TaskStage {
 fn listed_environment(stage: &TaskStage) -> BTreeMap<String, String> {
     variables_of_the_daemon(stage)
         .into_iter()
-        .filter(|(name, _)| *name != VARIABLE_OUT_OF_THE_LIST)
+        .filter(|(name, _)| ![VARIABLE_OF_THE_AGENT, VARIABLE_OUT_OF_THE_LIST].contains(name))
         .map(|(name, value)| (name.to_owned(), value.into_string().unwrap()))
         .collect()
 }
@@ -100,14 +118,44 @@ fn recorded_environments(stage: &TaskStage) -> Vec<(String, BTreeMap<String, Str
     environments
 }
 
+fn environments_of_commands(stage: &TaskStage) -> Vec<(String, BTreeMap<String, String>)> {
+    let mut environments = recorded_environments(stage);
+    environments.retain(|(recorded_by, _)| recorded_by != "agent");
+    environments
+}
+
+fn environments_of_agents(stage: &TaskStage) -> Vec<BTreeMap<String, String>> {
+    recorded_environments(stage)
+        .into_iter()
+        .filter(|(recorded_by, _)| recorded_by == "agent")
+        .map(|(_, mut variables)| {
+            variables.retain(|name, _| !name.starts_with("GIT_CONFIG_"));
+            variables
+        })
+        .collect()
+}
+
+fn environment_of_the_agent(
+    listed: impl IntoIterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    let given_to_the_agent_alone = [
+        (VARIABLE_OF_THE_AGENT, VALUE_OF_THE_VARIABLE_OF_THE_AGENT),
+        (VARIABLE_WITH_THE_NAME_OF_THE_AGENT, SCRIPTED_AGENT),
+    ];
+    listed
+        .into_iter()
+        .chain(given_to_the_agent_alone.map(|(name, value)| (name.to_owned(), value.to_owned())))
+        .collect()
+}
+
 fn assert_only_the_listed_variables_were_passed(stage: &TaskStage) {
-    for (command, environment) in recorded_environments(stage) {
+    for (command, environment) in environments_of_commands(stage) {
         assert_eq!(environment, listed_environment(stage), "{command}");
     }
 }
 
 fn recording_commands(stage: &TaskStage) -> Vec<String> {
-    recorded_environments(stage)
+    environments_of_commands(stage)
         .into_iter()
         .map(|(command, _)| command)
         .collect()
@@ -132,6 +180,10 @@ async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() 
         ]
     );
     assert_only_the_listed_variables_were_passed(&stage);
+    assert_eq!(
+        environments_of_agents(&stage),
+        [environment_of_the_agent(listed_environment(&stage))]
+    );
 }
 
 #[tokio::test]
@@ -203,5 +255,29 @@ async fn variable_listed_after_a_red_gate_reaches_the_next_one() {
         stage
             .prompt_of_turn(SCRIPTED_AGENT, 2)
             .contains("Gate attempt 1 failed")
+    );
+}
+
+#[tokio::test]
+async fn variable_listed_between_two_tasks_reaches_the_agent_of_the_second_one() {
+    let stage = stage_with("three_turns");
+    stage.write_workflow("feature", STEP_WITH_A_RECORDING_GATE);
+    let mut client = client_with_the_project(&stage).await;
+
+    created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "no_ready_signal");
+    let agents_before = environments_of_agents(&stage);
+    stage.write_project_config("[safety]\nenv = [\"DATABASE_URL\"]\n");
+    created_task(&mut client, "feature").await;
+    stage.events_with_attention(2, "no_ready_signal");
+    let agents_after = environments_of_agents(&stage);
+
+    let with_the_variable = environment_of_the_agent(listed_environment(&stage));
+    let mut without_the_variable = with_the_variable.clone();
+    without_the_variable.remove(LISTED_VARIABLE);
+    assert_eq!(agents_before, [without_the_variable.clone()]);
+    assert_eq!(
+        BTreeSet::from_iter(agents_after),
+        BTreeSet::from([without_the_variable, with_the_variable])
     );
 }

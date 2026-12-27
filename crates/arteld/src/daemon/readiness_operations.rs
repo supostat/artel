@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use artel_core::environment::ListedEnvironment;
-use artel_core::readiness::{ProjectGates, VARIABLE_WITH_THE_STACK_NAME};
+use artel_core::readiness::ProjectGates;
 use artel_proto::{
     CheckKind, CheckedProject, EventKind, Occurrence, PlannedRuns, ReadinessCancellation,
     ReadinessReport, ResponseError, RunLimits, RunningReadinessCheck,
@@ -185,8 +185,10 @@ impl Daemon {
         stop.cancel(reason.clone());
         let cleanup = ReadinessCleanup {
             copies,
+            environment: ListedEnvironment::of_commands(&planned.environment_variables, |name| {
+                env::var_os(name)
+            }),
             planned,
-            environment: ListedEnvironment::of_commands(&[], |name| env::var_os(name)),
             stop: Arc::clone(&stop),
             reason,
         };
@@ -244,7 +246,6 @@ impl Daemon {
                 project_settings.roles(),
             )?,
             environment: self.environment_of_commands(project)?,
-            stack_name_in_the_environment: env::var(VARIABLE_WITH_THE_STACK_NAME).ok(),
             open_tasks: self
                 .tasks
                 .iter()
