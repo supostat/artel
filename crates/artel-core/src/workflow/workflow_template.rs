@@ -1,4 +1,6 @@
 use std::ffi::OsStr;
+use std::fs;
+use std::io;
 use std::path::Path;
 
 use super::Step;
@@ -45,6 +47,40 @@ impl WorkflowTemplate {
                 .map(|template_directory| template_directory.join(&file_name))
                 .collect(),
         })
+    }
+
+    pub fn names_in_the_project(
+        project_directory: &ProjectDirectory,
+    ) -> Result<Vec<String>, SettingsError> {
+        let template_directory = project_directory.workflows_directory();
+        let entries = match fs::read_dir(&template_directory) {
+            Ok(entries) => entries,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(SettingsError::io(&template_directory)(source)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(SettingsError::io(&template_directory))?;
+            if let Some(name) = entry
+                .file_name()
+                .to_str()
+                .and_then(|file_name| file_name.strip_suffix(".toml"))
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn of_the_project(
+        name: &str,
+        project_directory: &ProjectDirectory,
+        roles: &Roles,
+    ) -> Result<Self, SettingsError> {
+        let template_directory = project_directory.workflows_directory();
+        let template_file = template_directory.join(format!("{name}.toml"));
+        Self::read(name, &template_file, &template_directory, roles)
     }
 
     fn read(

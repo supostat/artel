@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::git::Git;
 use super::local_branch::LocalBranch;
-use super::{CopyError, CopySettings, TaskCopy, UncommittedChanges};
+use super::{CheckedCommit, CopyError, CopySettings, TaskCopy, UncommittedChanges};
 
 const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
 const PLACE_OF_LOCAL_BRANCHES: &str = "refs/heads/";
@@ -115,6 +115,10 @@ impl ProjectCopies {
             .iter()
             .any(|place| reference.starts_with(place));
         Ok(is_a_branch.then_some(reference))
+    }
+
+    pub fn checked_commit(&self) -> Result<CheckedCommit, CopyError> {
+        CheckedCommit::at(&self.repository, self.start_point())
     }
 
     pub fn setup(&self) -> &[String] {

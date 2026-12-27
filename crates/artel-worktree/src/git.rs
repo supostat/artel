@@ -1,6 +1,8 @@
 use std::ffi::{OsStr, OsString};
+use std::io::{BufRead, BufReader};
+use std::ops::ControlFlow;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use super::CopyError;
 
@@ -78,6 +80,38 @@ impl<'directory> Git<'directory> {
             return Err(self.failure_of(arguments, &output));
         }
         Ok(merged)
+    }
+
+    pub(crate) fn visit_lines_of<Argument: AsRef<OsStr>>(
+        &self,
+        arguments: &[Argument],
+        mut visit: impl FnMut(&str) -> ControlFlow<()>,
+    ) -> Result<(), CopyError> {
+        let mut running_git = self
+            .command(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|source| CopyError::GitNotStarted { source })?;
+        let mut is_stopped_by_the_visitor = false;
+        if let Some(printed) = running_git.stdout.take() {
+            for line in BufReader::new(printed).split(b'\n') {
+                let line = line.map_err(CopyError::io(self.directory))?;
+                if visit(&String::from_utf8_lossy(&line)).is_break() {
+                    is_stopped_by_the_visitor = true;
+                    break;
+                }
+            }
+        }
+        let output = running_git
+            .wait_with_output()
+            .map_err(CopyError::io(self.directory))?;
+        match output.status.code() {
+            Some(0 | 1) => Ok(()),
+            _ if is_stopped_by_the_visitor => Ok(()),
+            _ => Err(self.failure_of(arguments, &output)),
+        }
     }
 
     pub(crate) fn command<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Command {
