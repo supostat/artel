@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
-use rustix::process::{Pid, Signal, getpgid, kill_process_group};
+use nix::unistd::getpgid;
+use rustix::process::{Pid, Signal, kill_process_group};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub fn end_process_tree(leader: Pid) {
@@ -67,5 +68,6 @@ fn group_of(process: sysinfo::Pid) -> Option<Pid> {
     let process = i32::try_from(process.as_u32())
         .ok()
         .and_then(Pid::from_raw)?;
-    getpgid(Some(process)).ok()
+    let group = getpgid(Some(nix::unistd::Pid::from_raw(process.as_raw_pid()))).ok()?;
+    Pid::from_raw(group.as_raw())
 }

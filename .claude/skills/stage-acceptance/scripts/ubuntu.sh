@@ -4,11 +4,22 @@ set -euo pipefail
 container=artel-stage-acceptance
 image=ubuntu:24.04
 seconds_for_processes_to_end=5
+surroundings_of_dev=(
+  --workdir /src
+  --env HOME=/home/dev
+  --env USER=dev
+  --env PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  --env CARGO_TARGET_DIR=/home/dev/target
+  --env CARGO_PROFILE_DEV_DEBUG=0
+  --env CARGO_PROFILE_TEST_DEBUG=0
+  --env CARGO_INCREMENTAL=0
+)
 
 show_usage() {
   cat >&2 <<'USAGE'
 usage: ubuntu.sh up
        ubuntu.sh run <command> [argument...]
+       ubuntu.sh run-beside-group-zero <command> [argument...]
        ubuntu.sh repeat <rounds> <command> [argument...]
        ubuntu.sh down
 USAGE
@@ -20,15 +31,13 @@ container_exists() {
 }
 
 run_as_dev() {
-  docker exec --user dev --workdir /src \
-    --env HOME=/home/dev \
-    --env USER=dev \
-    --env PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    --env CARGO_TARGET_DIR=/home/dev/target \
-    --env CARGO_PROFILE_DEV_DEBUG=0 \
-    --env CARGO_PROFILE_TEST_DEBUG=0 \
-    --env CARGO_INCREMENTAL=0 \
-    "$container" "$@"
+  docker exec --user dev "${surroundings_of_dev[@]}" "$container" "$@"
+}
+
+run_as_dev_beside_group_zero() {
+  docker exec "${surroundings_of_dev[@]}" "$container" \
+    unshare --pid --fork --mount-proc /sbin/docker-init -- \
+    setpriv --reuid=dev --regid=dev --init-groups "$@"
 }
 
 install_system_packages() {
@@ -56,7 +65,7 @@ start_container() {
   fi
   local repository
   repository=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-  docker create --init --name "$container" --volume "$repository:/src:ro" "$image" sleep infinity >/dev/null
+  docker create --init --cap-add SYS_ADMIN --name "$container" --volume "$repository:/src:ro" "$image" sleep infinity >/dev/null
   if ! { docker start "$container" >/dev/null && install_system_packages && install_rust && show_versions; }; then
     remove_container
     echo "container $container could not be prepared" >&2
@@ -117,6 +126,10 @@ case $subcommand in
   run)
     [ $# -ge 1 ] || show_usage
     run_as_dev "$@"
+    ;;
+  run-beside-group-zero)
+    [ $# -ge 1 ] || show_usage
+    run_as_dev_beside_group_zero "$@"
     ;;
   repeat)
     [ $# -ge 2 ] || show_usage

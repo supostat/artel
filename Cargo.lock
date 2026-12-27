@@ -136,6 +136,7 @@ dependencies = [
  "artel-fake-agent",
  "artel-proto",
  "jiff 1.1.1",
+ "nix",
  "rmcp",
  "rustix",
  "serde",

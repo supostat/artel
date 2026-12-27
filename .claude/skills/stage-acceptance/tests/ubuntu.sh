@@ -52,6 +52,7 @@ expect_usage() {
 expect_usage
 expect_usage unknown
 expect_usage run
+expect_usage run-beside-group-zero
 expect_usage repeat 3
 expect_usage repeat many true
 passed "wrong arguments show the usage"
@@ -85,6 +86,11 @@ expect_exit_code 1 "run false"
 call run sh -c 'exit 7'
 expect_exit_code 7 "run exit 7"
 passed "run returns the exit code of the command"
+
+call run-beside-group-zero sh -c 'whoami; pwd; cut -d" " -f5 /proc/1/stat; exit 7'
+expect_exit_code 7 "run-beside-group-zero"
+[ "$output" = $'dev\n/src\n0' ] || fail "run-beside-group-zero: $output"
+passed "run-beside-group-zero runs as dev next to a process whose group is 0"
 
 call run printenv CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG CARGO_INCREMENTAL
 [ "$output" = $'0\n0\n0' ] || fail "build settings: $output"

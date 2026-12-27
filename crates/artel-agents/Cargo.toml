@@ -11,6 +11,7 @@ agent-client-protocol.workspace = true
 artel-core.workspace = true
 artel-proto.workspace = true
 jiff.workspace = true
+nix.workspace = true
 rmcp = { workspace = true, features = ["server", "transport-io"] }
 rustix.workspace = true
 serde.workspace = true

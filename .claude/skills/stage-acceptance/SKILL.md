@@ -38,10 +38,13 @@ git log -1 --format='%h %s'
 ```bash
 bash .claude/skills/stage-acceptance/scripts/ubuntu.sh up
 bash .claude/skills/stage-acceptance/scripts/ubuntu.sh run cargo test --workspace --locked --no-fail-fast
+bash .claude/skills/stage-acceptance/scripts/ubuntu.sh run-beside-group-zero cargo test --locked -p artel-agents --test process_tree
 bash .claude/skills/stage-acceptance/scripts/ubuntu.sh repeat 50 cargo test --locked -p arteld --test commands_of_the_agent --test agent_crash
 bash .claude/skills/stage-acceptance/scripts/ubuntu.sh down
 ```
 
+- `run-beside-group-zero` запускает тесты рядом с процессом, у которого группа 0. На обычной Linux такая группа у потоков
+  ядра, в контейнере Docker её нет, поэтому полный набор ошибку с ней не покажет.
 - К повторам добавить `--test` для каждого набора этапа, который запускает процессы. Для набора из другого пакета нужна
   отдельная команда `repeat`.
 - Тест, который ждёт настоящее время, из повторов исключить: `-- --skip <имя теста>`. В полном наборе он проходит один раз.
