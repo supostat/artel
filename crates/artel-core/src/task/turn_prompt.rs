@@ -39,7 +39,9 @@ impl TurnPrompt {
                 | HarnessNote::BranchNotReady { .. }
                 | HarnessNote::ProtectedFilesRejected { .. }
                 | HarnessNote::TestCountRejected { .. }
-                | HarnessNote::Rework { .. } => {
+                | HarnessNote::Rework { .. }
+                | HarnessNote::StepsSkipped { .. }
+                | HarnessNote::ReturnedByTheHuman { .. } => {
                     notes_to_repeat.push(note);
                 }
                 HarnessNote::WordsOfTheInterruptedTurn { answers, messages } => {

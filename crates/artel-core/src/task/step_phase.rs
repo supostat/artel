@@ -66,6 +66,18 @@ impl StepPhase {
         cause: Standstill::Quiet,
     };
 
+    pub(super) fn runs_work_to_stop_before_a_leave(&self) -> bool {
+        matches!(
+            self,
+            Self::TurnRunning { .. }
+                | Self::TurnOrphaned { .. }
+                | Self::QuickCheckRunning(_)
+                | Self::BranchSyncRunning { .. }
+                | Self::GateRunning { .. }
+                | Self::CountingTests { .. }
+        )
+    }
+
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
             Self::AtBranchBehind { .. } => Some(AttentionSubject::BranchBehind),

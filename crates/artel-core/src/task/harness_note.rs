@@ -3,7 +3,7 @@ use artel_proto::BodyReference;
 use super::words_of_the_human::words_of_the_human;
 use super::{
     BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, QuestionAnswer, ReadyBranchPurpose,
-    Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines, remark_list,
+    Remark, Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines, remark_list,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,14 @@ pub enum HarnessNote {
     Rework {
         step: String,
         rework: Rework,
+    },
+    StepsSkipped {
+        steps: Vec<String>,
+    },
+    ReturnedByTheHuman {
+        from: String,
+        to: String,
+        remarks: Vec<Remark>,
     },
     Interruption {
         task_title: String,
@@ -85,6 +93,10 @@ impl HarnessNote {
                 test_count_text(finding, read_body, output_tail_lines)?
             }
             Self::Rework { step, rework } => rework_text(step, rework),
+            Self::StepsSkipped { steps } => skipped_steps_text(steps),
+            Self::ReturnedByTheHuman { from, to, remarks } => {
+                return_by_the_human_text(from, to, remarks)
+            }
             Self::Interruption {
                 task_title,
                 instruction,
@@ -275,8 +287,35 @@ fn rework_text(step: &str, rework: &Rework) -> String {
             rework.rejected_step
         )
     };
-    if !rework.remarks.is_empty() {
-        text.push_str(&format!("\n\n{}", remark_list(&rework.remarks)));
-    }
+    push_the_remarks(&mut text, &rework.remarks);
     text
+}
+
+fn return_by_the_human_text(from: &str, to: &str, remarks: &[Remark]) -> String {
+    let mut text = if from == to {
+        format!("The human told the harness to start step `{to}` over.")
+    } else {
+        format!("The human returned the task from step `{from}` to step `{to}`.")
+    };
+    push_the_remarks(&mut text, remarks);
+    text
+}
+
+fn push_the_remarks(text: &mut String, remarks: &[Remark]) {
+    if !remarks.is_empty() {
+        text.push_str(&format!("\n\n{}", remark_list(remarks)));
+    }
+}
+
+fn skipped_steps_text(steps: &[String]) -> String {
+    match steps {
+        [step] => format!(
+            "The human skipped step `{step}`. Its work may be unfinished, and nothing checked it."
+        ),
+        steps => format!(
+            "The human skipped these steps: `{}`. \
+             Their work may be unfinished, and nothing checked it.",
+            steps.join("`, `")
+        ),
+    }
 }

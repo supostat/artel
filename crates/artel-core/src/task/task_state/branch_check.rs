@@ -13,8 +13,9 @@ use super::TaskState;
 impl TaskState {
     pub(super) fn branch_the_step_has_to_leave_ready(&self) -> Option<&str> {
         let TaskFinish::Branch = self.finish?;
-        let is_the_last_step = self.visit()?.step + 1 == self.steps.len();
-        self.branch.as_deref().filter(|_| is_the_last_step)
+        self.branch
+            .as_deref()
+            .filter(|_| self.is_on_the_last_step())
     }
 
     pub(super) fn needs_the_branch_check(&self) -> bool {
@@ -204,9 +205,11 @@ impl TaskState {
 
     pub(super) fn phase_with_a_ready_branch(&self) -> StepPhase {
         match self.current_step() {
-            Some(step) if !step.gate.is_empty() => StepPhase::GateRunning {
-                failed_command: None,
-            },
+            Some(step) if !step.gate.is_empty() && !self.checks_the_last_step_before_its_skip() => {
+                StepPhase::GateRunning {
+                    failed_command: None,
+                }
+            }
             _ => self.phase_at_the_end_of_the_step(None),
         }
     }
@@ -220,7 +223,9 @@ impl TaskState {
             visit.approval_in_force = None;
         }
         let harness_sends_the_agent_back = self.visit().is_some_and(|visit| {
-            visit.mode == StepMode::Auto && visit.branch_returns.used_up().is_none()
+            visit.mode == StepMode::Auto
+                && visit.branch_returns.used_up().is_none()
+                && visit.leave.is_none()
         });
         if !harness_sends_the_agent_back {
             return StepPhase::AtBranchNotReady {

@@ -25,6 +25,17 @@ pub enum TaskCommandRefusal {
          the agent reads them before the step goes on, or remove them"
     )]
     MessagesNotReadYet { task: u64, messages: usize },
+    #[error("task {task} is leaving step `{step}` already")]
+    StepIsBeingLeft { task: u64, step: String },
+    #[error(
+        "task {task} cannot return to step `{step}`, only to one of these: `{}`",
+        reached_steps.join("`, `")
+    )]
+    NoStepToReturnTo {
+        task: u64,
+        step: String,
+        reached_steps: Vec<String>,
+    },
     #[error("task {task} runs neither a turn nor a gate now")]
     NothingToStop { task: u64 },
 }

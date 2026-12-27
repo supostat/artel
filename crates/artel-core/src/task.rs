@@ -18,6 +18,7 @@ mod message_queue;
 mod misplaced_copy;
 mod new_task;
 mod open_attention;
+mod pending_leave;
 mod provider_outage;
 mod question_answer;
 mod queued_message;

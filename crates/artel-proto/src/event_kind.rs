@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ContinuedTask, CopyProblem,
     CopyScript, FinishedSync, MessageDelivery, PermissionOption, PlannedRuns, ProviderFailure,
-    QuickPoints, ReadinessCancellation, RunPoints, SignalSource, StepMode, SyncMethod, SyncPolicy,
-    TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    QuickPoints, ReadinessCancellation, RunPoints, SignalSource, StepLeave, StepMode, SyncMethod,
+    SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +51,8 @@ pub enum EventKind {
     StepReturned {
         to: String,
     },
+    StepLeaveRequested(StepLeave),
+    StepSkipped,
     TaskClosed {
         outcome: TaskOutcome,
         steps: u64,

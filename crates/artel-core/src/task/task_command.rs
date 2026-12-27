@@ -1,5 +1,5 @@
 use artel_proto::{
-    CheckedBranch, CopyScript, FinishedSync, MessageDelivery, ProviderFailure, StepMode,
+    CheckedBranch, CopyScript, FinishedSync, MessageDelivery, ProviderFailure, StepLeave, StepMode,
 };
 use serde_json::Value;
 
@@ -120,6 +120,7 @@ pub enum TaskCommand {
     SwitchMode {
         mode: StepMode,
     },
+    LeaveStep(StepLeave),
     Stop,
     Abandon,
 }

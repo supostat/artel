@@ -6,4 +6,5 @@ pub enum StepProgress {
     Waiting,
     Current,
     Passed,
+    Skipped,
 }

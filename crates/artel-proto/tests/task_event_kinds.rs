@@ -1,8 +1,8 @@
 use artel_proto::{
     AcceptedWork, Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch,
     ContinuedTask, CopyScript, Event, EventKind, FinishedSync, Occurrence, ProviderFailure,
-    SavedWork, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
-    UncommittedWork, WrittenRemark,
+    SavedWork, SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome,
+    TaskStep, UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -274,6 +274,7 @@ fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
         (EventKind::DaemonStarted, "daemon_started"),
         (EventKind::StepEntered, "step_entered"),
         (EventKind::StepPassed, "step_passed"),
+        (EventKind::StepSkipped, "step_skipped"),
         (EventKind::TurnStarted, "turn_started"),
         (EventKind::TurnTimedOut, "turn_timed_out"),
         (
@@ -803,4 +804,39 @@ fn remark_with_a_place_carries_its_file_and_line() {
             "line": 42,
         })
     );
+}
+
+#[test]
+fn request_to_leave_a_step_says_where_the_task_goes() {
+    let leaves_and_fields = [
+        (
+            StepLeave::Skip,
+            json!({ "type": "step_leave_requested", "leave": "skip" }),
+        ),
+        (
+            StepLeave::Return {
+                to: "implement".to_owned(),
+                remark: Some("Нет теста на обрыв.".to_owned()),
+            },
+            json!({
+                "type": "step_leave_requested",
+                "leave": "return",
+                "to": "implement",
+                "remark": "Нет теста на обрыв.",
+            }),
+        ),
+        (
+            StepLeave::Return {
+                to: "implement".to_owned(),
+                remark: None,
+            },
+            json!({ "type": "step_leave_requested", "leave": "return", "to": "implement" }),
+        ),
+    ];
+
+    for (leave, fields) in leaves_and_fields {
+        let json = written_and_read_back(EventKind::StepLeaveRequested(leave));
+
+        assert_eq!(kind_fields(&json), fields);
+    }
 }

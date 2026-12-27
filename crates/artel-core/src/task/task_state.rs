@@ -1,5 +1,6 @@
 mod branch_check;
 mod branch_sync;
+mod leaving_a_step;
 
 use std::collections::BTreeMap;
 
@@ -316,7 +317,7 @@ impl TaskState {
         } else {
             Activity::Entering {
                 step: 0,
-                rework: None,
+                opening_notes: Vec::new(),
             }
         };
         Self {
@@ -413,7 +414,12 @@ impl TaskState {
         match &occurrence.kind {
             EventKind::StepEntered => self.enter_step(occurrence),
             EventKind::StepPassed => self.pass_step(),
+            EventKind::StepReturned { .. } if self.is_leaving_the_step() => {
+                self.return_as_the_human_asked();
+            }
             EventKind::StepReturned { to } => self.return_to_step(to),
+            EventKind::StepLeaveRequested(leave) => self.request_the_leave(leave, occurrence),
+            EventKind::StepSkipped => self.skip_step(),
             EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
             EventKind::CopyCreated {
                 branch,
@@ -657,6 +663,7 @@ impl TaskState {
             | EventKind::ReadinessCancelled { .. }
             | EventKind::Unrecognized => {}
         }
+        self.go_on_with_the_skip_of_the_last_step();
         self.forget_the_failed_engagement_unless_a_turn_is_due();
         self.count_the_wait_for_the_human(occurrence.time);
     }
@@ -694,17 +701,17 @@ impl TaskState {
     }
 
     fn enter_step(&mut self, occurrence: &Occurrence) {
-        let Activity::Entering { step, rework } = &self.activity else {
+        let Activity::Entering {
+            step,
+            opening_notes,
+        } = &self.activity
+        else {
             return;
         };
         let entered_step = &self.steps[*step];
         if occurrence.step.as_deref() != Some(entered_step.id.as_str()) {
             return;
         }
-        let rework_note = rework.as_ref().map(|rework| HarnessNote::Rework {
-            step: entered_step.id.clone(),
-            rework: rework.clone(),
-        });
         let instruction = HarnessNote::Instruction {
             task_title: self.title.clone(),
             instruction: entered_step.instruction.clone(),
@@ -716,13 +723,14 @@ impl TaskState {
             attempts_allowed: u64::from(entered_step.max_attempts),
             reminded: false,
             failed_turns_in_a_row: 0,
-            notes: rework_note.into_iter().chain([instruction]).collect(),
+            notes: opening_notes.iter().cloned().chain([instruction]).collect(),
             phase: StepPhase::QUIET,
             failed_engagement: None,
             agent_of_the_step: None,
             provider_outage: None,
             branch_returns: BranchReturns::default(),
             approval_in_force: None,
+            leave: None,
         }));
         if let Some(session) = &mut self.session {
             session.awaits_a_new_choice_of_the_agent = session.stands_in_for_a_refused_agent;
@@ -751,7 +759,7 @@ impl TaskState {
         self.activity = if next_step < self.steps.len() {
             Activity::Entering {
                 step: next_step,
-                rework: None,
+                opening_notes: Vec::new(),
             }
         } else {
             Activity::Closing {
@@ -784,10 +792,13 @@ impl TaskState {
         self.returns += 1;
         self.activity = Activity::Entering {
             step: return_step,
-            rework: Some(Rework {
-                rejected_step,
-                remarks: std::mem::take(&mut self.remarks),
-            }),
+            opening_notes: vec![HarnessNote::Rework {
+                step: return_step_id.to_owned(),
+                rework: Rework {
+                    rejected_step,
+                    remarks: std::mem::take(&mut self.remarks),
+                },
+            }],
         };
     }
 
@@ -1109,6 +1120,12 @@ impl TaskState {
             TurnCourse {
                 stop_requested: true,
                 ..
+            } if self.is_leaving_the_step() => {
+                self.standstill_after_interruption(Standstill::StoppedByTheHuman)
+            }
+            TurnCourse {
+                stop_requested: true,
+                ..
             } => StepPhase::QUIET,
             TurnCourse {
                 signal: None,
@@ -1280,6 +1297,12 @@ impl TaskState {
                 self.move_to(phase);
                 return;
             }
+            (Some(StepPhase::AtAttemptCeiling { .. }), SignalSource::Human) => {
+                self.start_the_attempt_the_human_asked_for();
+                let phase = self.phase_after_ready_signal();
+                self.move_to(phase);
+                return;
+            }
             (Some(StepPhase::QuickCheckRunning(quick_check)), SignalSource::Human) => {
                 let phase = StepPhase::QuickCheckRunning(QuickCheck {
                     signal_of_the_turn: Some(TurnSignal::Ready),
@@ -1414,11 +1437,20 @@ impl TaskState {
     }
 
     fn let_the_green_gate_run_once_more(&mut self) {
+        let gate_is_skipped = self.checks_the_last_step_before_its_skip();
         if let Activity::OnStep(visit) = &mut self.activity
+            && !gate_is_skipped
             && !self.steps[visit.step].gate.is_empty()
         {
             visit.attempt += 1;
             visit.attempts_allowed += 1;
+        }
+    }
+
+    fn start_the_attempt_the_human_asked_for(&mut self) {
+        if let Activity::OnStep(visit) = &mut self.activity {
+            visit.attempt += 1;
+            visit.attempts_allowed = visit.attempts_allowed.max(visit.attempt);
         }
     }
 
@@ -1804,6 +1836,7 @@ impl TaskState {
 
     fn standstill_until_the_messages_are_read(&mut self) -> StepPhase {
         if let Activity::OnStep(visit) = &mut self.activity
+            && visit.leave.is_none()
             && !visit.notes.contains(&HarnessNote::ReadySignalDropped)
         {
             visit.notes.push(HarnessNote::ReadySignalDropped);
@@ -1825,9 +1858,10 @@ impl TaskState {
     }
 
     fn phase_after_step_check(&self, step_check: StepCheck) -> StepPhase {
-        let human_approves_the_step = self
-            .current_step()
-            .is_some_and(|step| step.approval.is_some());
+        let human_approves_the_step = !self.checks_the_last_step_before_its_skip()
+            && self
+                .current_step()
+                .is_some_and(|step| step.approval.is_some());
         let approval_is_in_force = self
             .visit()
             .is_some_and(|visit| visit.approval_in_force.is_some());
@@ -1917,6 +1951,9 @@ impl TaskState {
         if matches!(self.base_gate, BaseGate::Red { .. }) {
             awaited.push(AttentionSubject::BaseGateRed);
         }
+        if self.is_asked_to_leave_the_step_at_once() {
+            return awaited;
+        }
         if self.failed_engagement().is_some() {
             awaited.push(AttentionSubject::NoAgentEngaged);
         }
@@ -1993,13 +2030,19 @@ impl TaskState {
                 let StepPhase::AtGateProtection(step_check) = self.phase()? else {
                     return None;
                 };
+                let step = self.current_step()?;
+                let protected_files = &step_check.protected_files;
                 let test_count_finding = self.test_count_finding(step_check);
                 AttentionMatter::GateProtection {
-                    decision_point: DecisionPoint::gate_protection(
-                        self.current_step()?,
-                        &step_check.protected_files,
-                        test_count_finding.as_ref(),
-                    ),
+                    decision_point: if self.checks_the_last_step_before_its_skip() {
+                        DecisionPoint::protected_files_before_a_skip(step, protected_files)
+                    } else {
+                        DecisionPoint::gate_protection(
+                            step,
+                            protected_files,
+                            test_count_finding.as_ref(),
+                        )
+                    },
                     failed_count: test_count_finding.and_then(TestCountFinding::failed_count),
                 }
             }
@@ -2008,12 +2051,17 @@ impl TaskState {
                 let StepPhase::AtBranchNotReady { obstacle, .. } = &visit.phase else {
                     return None;
                 };
+                let step = &self.steps[visit.step];
                 AttentionMatter::BranchNotReady {
-                    decision_point: DecisionPoint::branch_not_ready(
-                        &self.steps[visit.step],
-                        obstacle,
-                        visit.branch_returns.used_up(),
-                    ),
+                    decision_point: if self.checks_the_last_step_before_its_skip() {
+                        DecisionPoint::branch_not_ready_before_a_skip(step, obstacle)
+                    } else {
+                        DecisionPoint::branch_not_ready(
+                            step,
+                            obstacle,
+                            visit.branch_returns.used_up(),
+                        )
+                    },
                     output_of_the_sync: match obstacle {
                         BranchObstacle::NotReady(_) => None,
                         BranchObstacle::NotSynchronized(failed_sync) => failed_sync.output.clone(),
@@ -2226,32 +2274,38 @@ impl TaskState {
             Activity::Entering { step, .. } => {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
             }
-            Activity::OnStep(visit) => match &visit.phase {
-                StepPhase::TurnOrphaned { turn, .. } => Some(self.occurrence_of_turn(
-                    time,
-                    *turn,
-                    self.interruption_of_turn(*turn, None, Vec::new(), time),
-                )),
-                StepPhase::Standing {
-                    cause: Standstill::ProviderPause { until },
-                } if *until <= time => {
-                    Some(self.occurrence_on_current_step(time, EventKind::ProviderPauseEnded))
-                }
-                StepPhase::Passing(_) => {
-                    Some(self.occurrence_on_current_step(time, EventKind::StepPassed))
-                }
-                StepPhase::Returning => Some(self.occurrence_on_current_step(
-                    time,
-                    EventKind::StepReturned {
-                        to: self.steps[visit.step].return_step.clone(),
-                    },
-                )),
-                _ => None,
-            },
+            Activity::OnStep(visit) => self
+                .next_move_of_the_leave(time)
+                .or_else(|| self.next_move_of_the_step(visit, time)),
             Activity::Closing { outcome } => {
                 Some(self.occurrence(time, self.closing_event(*outcome, time)))
             }
             Activity::Closed { .. } => None,
+        }
+    }
+
+    fn next_move_of_the_step(&self, visit: &StepVisit, time: Timestamp) -> Option<Occurrence> {
+        match &visit.phase {
+            StepPhase::TurnOrphaned { turn, .. } => Some(self.occurrence_of_turn(
+                time,
+                *turn,
+                self.interruption_of_turn(*turn, None, Vec::new(), time),
+            )),
+            StepPhase::Standing {
+                cause: Standstill::ProviderPause { until },
+            } if *until <= time => {
+                Some(self.occurrence_on_current_step(time, EventKind::ProviderPauseEnded))
+            }
+            StepPhase::Passing(_) => {
+                Some(self.occurrence_on_current_step(time, EventKind::StepPassed))
+            }
+            StepPhase::Returning => Some(self.occurrence_on_current_step(
+                time,
+                EventKind::StepReturned {
+                    to: self.steps[visit.step].return_step.clone(),
+                },
+            )),
+            _ => None,
         }
     }
 
@@ -2574,42 +2628,54 @@ impl TaskState {
             }
             TaskCommand::Stop => {
                 self.refuse_when_closed()?;
-                match self.visit() {
-                    _ if self.runs_the_base_gate() => self.occurrence_on_current_step(
-                        time,
-                        EventKind::CheckCancelled {
-                            check: CheckKind::BaseGate,
-                        },
-                    ),
-                    _ if self.runs_the_test_count() => self.occurrence_on_current_step(
-                        time,
-                        EventKind::CheckCancelled {
-                            check: CheckKind::TestCount,
-                        },
-                    ),
-                    Some(StepVisit {
-                        phase: StepPhase::TurnRunning { turn, .. },
-                        ..
-                    }) => self.occurrence_of_turn(time, *turn, EventKind::TurnStopped),
-                    Some(StepVisit {
-                        attempt,
-                        phase: StepPhase::GateRunning { .. },
-                        ..
-                    }) => self.occurrence_of_gate_attempt(time, *attempt, EventKind::GateCancelled),
-                    Some(StepVisit {
-                        phase: StepPhase::QuickCheckRunning(quick_check),
-                        ..
-                    }) => self.cancellation_of_quick_check(time, quick_check.turn),
-                    _ if self.runs_the_branch_sync() => {
-                        self.occurrence_on_current_step(time, EventKind::BranchSyncCancelled)
-                    }
-                    _ => return Err(TaskCommandRefusal::NothingToStop { task: self.number }),
-                }
+                self.cancellation_of_the_work_before_the_first_turn(time)
+                    .or_else(|| self.cancellation_of_the_work_of_the_step(time))
+                    .ok_or(TaskCommandRefusal::NothingToStop { task: self.number })?
             }
+            TaskCommand::LeaveStep(leave) => self.request_for_the_leave(leave, time)?,
             TaskCommand::Abandon => {
                 self.refuse_when_closed()?;
                 self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
             }
+        })
+    }
+
+    fn cancellation_of_the_work_before_the_first_turn(
+        &self,
+        time: Timestamp,
+    ) -> Option<Occurrence> {
+        let check = if self.runs_the_base_gate() {
+            CheckKind::BaseGate
+        } else if self.counts_the_tests_before_the_work() {
+            CheckKind::TestCount
+        } else {
+            return None;
+        };
+        Some(self.occurrence_on_current_step(time, EventKind::CheckCancelled { check }))
+    }
+
+    fn cancellation_of_the_work_of_the_step(&self, time: Timestamp) -> Option<Occurrence> {
+        let visit = self.visit()?;
+        Some(match &visit.phase {
+            StepPhase::TurnRunning { turn, .. } => {
+                self.occurrence_of_turn(time, *turn, EventKind::TurnStopped)
+            }
+            StepPhase::GateRunning { .. } => {
+                self.occurrence_of_gate_attempt(time, visit.attempt, EventKind::GateCancelled)
+            }
+            StepPhase::QuickCheckRunning(quick_check) => {
+                self.cancellation_of_quick_check(time, quick_check.turn)
+            }
+            StepPhase::CountingTests { .. } => self.occurrence_on_current_step(
+                time,
+                EventKind::CheckCancelled {
+                    check: CheckKind::TestCount,
+                },
+            ),
+            StepPhase::BranchSyncRunning { .. } => {
+                self.occurrence_on_current_step(time, EventKind::BranchSyncCancelled)
+            }
+            _ => return None,
         })
     }
 
@@ -3023,14 +3089,16 @@ impl TaskState {
     }
 
     fn takes_the_ready_signal_of_the_human(&self) -> bool {
-        matches!(
-            self.phase(),
-            Some(
-                StepPhase::TurnRunning { .. }
-                    | StepPhase::QuickCheckRunning(_)
-                    | StepPhase::Standing { .. }
+        !self.is_leaving_the_step()
+            && matches!(
+                self.phase(),
+                Some(
+                    StepPhase::TurnRunning { .. }
+                        | StepPhase::QuickCheckRunning(_)
+                        | StepPhase::Standing { .. }
+                        | StepPhase::AtAttemptCeiling { .. }
+                )
             )
-        )
     }
 
     fn asked_question(&self, asked: u64) -> Option<&AskedQuestion> {
@@ -3101,10 +3169,14 @@ impl TaskState {
     }
 
     fn runs_the_test_count(&self) -> bool {
-        let counts_before_the_work = self.is_open()
+        self.counts_the_tests_before_the_work()
+            || matches!(self.phase(), Some(StepPhase::CountingTests { .. }))
+    }
+
+    fn counts_the_tests_before_the_work(&self) -> bool {
+        self.is_open()
             && self.copy == CopyState::Ready
-            && matches!(self.base_gate, BaseGate::CountDue { .. });
-        counts_before_the_work || matches!(self.phase(), Some(StepPhase::CountingTests { .. }))
+            && matches!(self.base_gate, BaseGate::CountDue { .. })
     }
 
     fn runs_the_test_count_of(&self, occurrence: &Occurrence) -> bool {

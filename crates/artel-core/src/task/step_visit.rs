@@ -1,12 +1,13 @@
 use artel_proto::StepMode;
 
-use super::HarnessNote;
 use super::branch_returns::BranchReturns;
 use super::failed_engagement::FailedEngagement;
+use super::pending_leave::PendingLeave;
 use super::provider_outage::ProviderOutage;
 use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
+use super::{HarnessNote, Remark};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StepVisit {
@@ -23,11 +24,42 @@ pub(super) struct StepVisit {
     pub(super) provider_outage: Option<ProviderOutage>,
     pub(super) branch_returns: BranchReturns,
     pub(super) approval_in_force: Option<StepCheck>,
+    pub(super) leave: Option<PendingLeave>,
 }
 
 impl StepVisit {
     pub(super) fn drop_the_note_about_the_branch(&mut self) {
         self.notes
             .retain(|note| !matches!(note, HarnessNote::BranchNotReady { .. }));
+    }
+
+    pub(super) fn skipped_steps_the_agent_has_not_heard_of(&self) -> Vec<String> {
+        self.notes
+            .iter()
+            .filter_map(|note| match note {
+                HarnessNote::StepsSkipped { steps } => Some(steps.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    pub(super) fn remarks_the_agent_has_not_read(&self) -> Vec<Remark> {
+        self.notes
+            .iter()
+            .filter_map(|note| match note {
+                HarnessNote::Rework { rework, .. } => Some(rework.remarks.clone()),
+                HarnessNote::ReturnedByTheHuman { remarks, .. } => Some(remarks.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    pub(super) fn words_of_the_interrupted_turn(&self) -> Option<HarnessNote> {
+        self.notes
+            .iter()
+            .find(|note| matches!(note, HarnessNote::WordsOfTheInterruptedTurn { .. }))
+            .cloned()
     }
 }

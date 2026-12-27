@@ -110,6 +110,38 @@ impl DecisionPoint {
         }
     }
 
+    pub(crate) fn protected_files_before_a_skip(
+        step: &TaskStep,
+        protected_files: &[String],
+    ) -> Self {
+        Self::finding_before_a_skip(step, &findings_of_the_check(protected_files, None))
+    }
+
+    pub(crate) fn branch_not_ready_before_a_skip(
+        step: &TaskStep,
+        obstacle: &BranchObstacle,
+    ) -> Self {
+        Self::finding_before_a_skip(step, &findings_about_the_obstacle(obstacle))
+    }
+
+    fn finding_before_a_skip(step: &TaskStep, findings: &str) -> Self {
+        Self {
+            question: format!("{findings}Accept this and skip step `{}`?", step.id),
+            options: vec![
+                DecisionOption::new(DecisionOption::ACCEPT, "Accept this, the step is skipped"),
+                DecisionOption::new(
+                    DecisionOption::REJECT,
+                    "Reject this, the step goes on and the agent has to put it right",
+                ),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "This is the last step, so nothing looks at this after the skip.".to_owned(),
+            ),
+        }
+    }
+
     pub(crate) fn branch_not_ready(
         step: &TaskStep,
         obstacle: &BranchObstacle,
@@ -122,12 +154,12 @@ impl DecisionPoint {
             None => "The step is a dialog, so the harness does not send the agent back by itself."
                 .to_owned(),
         };
-        let findings = match obstacle {
-            BranchObstacle::NotReady(unready_branch) => findings_about_the_branch(unready_branch),
-            BranchObstacle::NotSynchronized(failed_sync) => findings_of_the_sync(failed_sync),
-        };
         Self {
-            question: format!("{findings}Accept this and go on with step `{}`?", step.id),
+            question: format!(
+                "{}Accept this and go on with step `{}`?",
+                findings_about_the_obstacle(obstacle),
+                step.id
+            ),
             options: vec![
                 DecisionOption::new(DecisionOption::ACCEPT, "Accept this, the step goes on"),
                 DecisionOption::new(
@@ -220,6 +252,13 @@ impl DecisionPoint {
                 step.max_returns.unwrap_or(0)
             )),
         }
+    }
+}
+
+fn findings_about_the_obstacle(obstacle: &BranchObstacle) -> String {
+    match obstacle {
+        BranchObstacle::NotReady(unready_branch) => findings_about_the_branch(unready_branch),
+        BranchObstacle::NotSynchronized(failed_sync) => findings_of_the_sync(failed_sync),
     }
 }
 
