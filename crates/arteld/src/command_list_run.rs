@@ -1,25 +1,17 @@
-use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use artel_agents::start_time_of_process;
 use artel_proto::TaskAddress;
-use artel_worktree::CommandOutput;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::command_purpose::CommandPurpose;
 use crate::command_time_limit::CommandTimeLimit;
 use crate::finished_command::FinishedCommand;
-use crate::printed_test_count::printed_test_count;
-use crate::shell_result::ShellResult;
+use crate::shell_command_run::ShellCommandRun;
 use crate::shell_stop::ShellStop;
 use crate::work_report::{WorkNews, WorkReport};
-
-const OWN_PROCESS_GROUP: i32 = 0;
 
 pub struct CommandListRun {
     serial: u64,
@@ -133,73 +125,21 @@ impl CommandListThread {
     }
 
     fn run_command(&self, command: &str, deadline: Option<Instant>) -> FinishedCommand {
-        let started = Instant::now();
-        let ShellResult {
-            exit_code,
-            tests,
-            output,
-        } = self
-            .run_through_shell(command, deadline)
-            .unwrap_or_else(|failure| ShellResult {
-                exit_code: None,
-                tests: None,
-                output: format!("the command could not run: {failure}\n"),
+        let shell_command_run = ShellCommandRun {
+            command,
+            directory: &self.directory,
+            deadline,
+            prints_the_test_count: self.purpose == CommandPurpose::TestCount,
+            stop: &self.stop,
+        };
+        shell_command_run.run(|pid, started_at| {
+            self.report(WorkNews::CommandStarted {
+                command_list: self.serial,
+                purpose: self.purpose,
+                command: command.to_owned(),
+                pid,
+                started_at,
             });
-        FinishedCommand {
-            command: command.to_owned(),
-            exit_code,
-            timed_out: exit_code.is_none() && self.stop.time_is_up(),
-            tests,
-            duration_milliseconds: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            output,
-        }
-    }
-
-    fn run_through_shell(
-        &self,
-        command: &str,
-        deadline: Option<Instant>,
-    ) -> io::Result<ShellResult> {
-        let output = CommandOutput::new()?;
-        let separate_errors = match self.purpose {
-            CommandPurpose::TestCount => Some(CommandOutput::new()?),
-            CommandPurpose::BaseGate
-            | CommandPurpose::Gate { .. }
-            | CommandPurpose::QuickCheck { .. } => None,
-        };
-        let mut running_command = Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(&self.directory)
-            .process_group(OWN_PROCESS_GROUP)
-            .stdin(Stdio::null())
-            .stdout(output.writer()?)
-            .stderr(separate_errors.as_ref().unwrap_or(&output).writer()?)
-            .spawn()?;
-        let pid = running_command.id();
-        self.stop.watch(pid, deadline);
-        self.report(WorkNews::CommandStarted {
-            command_list: self.serial,
-            purpose: self.purpose,
-            command: command.to_owned(),
-            pid,
-            started_at: start_time_of_process(pid),
-        });
-        let exit_status = running_command.wait();
-        self.stop.forget_the_shell();
-        let exit_code = exit_status?.code();
-        let mut output = output.written_so_far()?;
-        let tests = match &separate_errors {
-            Some(_) if exit_code == Some(0) => printed_test_count(&output),
-            _ => None,
-        };
-        if let Some(errors) = separate_errors {
-            output.push_str(&errors.written_so_far()?);
-        }
-        Ok(ShellResult {
-            exit_code,
-            tests,
-            output,
         })
     }
 

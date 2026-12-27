@@ -38,6 +38,7 @@ mod session_command;
 mod session_engagement;
 mod session_request;
 mod shared_config_file;
+mod shell_command_run;
 mod shell_result;
 mod shell_stop;
 mod step_summary;
