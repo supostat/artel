@@ -1,6 +1,7 @@
-use artel_proto::{EventKind, Occurrence};
+use artel_proto::{EventKind, Occurrence, StepLeave};
 use jiff::Timestamp;
 
+use super::super::pending_leave::PendingLeave;
 use super::super::step_phase::StepPhase;
 use super::super::{Effect, TaskCommandRefusal};
 use super::TaskState;
@@ -16,6 +17,16 @@ impl TaskState {
             Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. }
         );
         self.paused && !begins_no_work
+    }
+
+    pub fn skips_its_last_step_after_the_pause(&self) -> bool {
+        self.paused
+            && self.is_on_the_last_step()
+            && self.visit().is_some_and(|visit| match &visit.leave {
+                Some(PendingLeave::Requested(StepLeave::Skip)) => true,
+                Some(PendingLeave::ChecksBeforeTheSkip) => visit.phase.awaited_subject().is_none(),
+                Some(PendingLeave::Requested(StepLeave::Return { .. })) | None => false,
+            })
     }
 
     pub(super) fn request_for_the_pause(

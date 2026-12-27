@@ -253,6 +253,7 @@ fn step_skipped_on_pause_gives_way_to_the_next_one_whose_turn_waits() {
     );
     assert_eq!(current_step_of(&task), Some("implement"));
     assert!(task.state().is_paused());
+    assert!(!task.state().skips_its_last_step_after_the_pause());
     assert!(holds_back_its_only_effect(&task));
 }
 
@@ -261,7 +262,9 @@ fn last_step_skipped_on_pause_closes_the_task_only_after_the_pause() {
     let mut task = task_on_its_last_step();
     task.handle(TaskCommand::Pause);
 
+    let skip_waits_before_it_is_asked = task.state().skips_its_last_step_after_the_pause();
     let events_of_the_skip = task.handle(TaskCommand::LeaveStep(StepLeave::Skip));
+    let skip_waits_on_pause = task.state().skips_its_last_step_after_the_pause();
     let outcome_on_pause = task.state().outcome();
     let events_after_the_pause = task.handle(TaskCommand::Resume);
 
@@ -271,10 +274,44 @@ fn last_step_skipped_on_pause_closes_the_task_only_after_the_pause() {
     );
     assert_eq!(outcome_on_pause, None);
     assert_eq!(
+        (skip_waits_before_it_is_asked, skip_waits_on_pause),
+        (false, true)
+    );
+    assert_eq!(
         kinds(&events_after_the_pause)[..2],
         [EventKind::TaskResumed, EventKind::StepSkipped]
     );
     assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
+    assert!(!task.state().skips_its_last_step_after_the_pause());
+}
+
+#[test]
+fn skip_of_the_last_step_waits_for_the_pause_while_its_running_turn_is_stopped() {
+    let mut task = task_on_its_last_step();
+    let turn = task.start_the_due_turn();
+    task.handle(TaskCommand::Pause);
+
+    task.handle(TaskCommand::LeaveStep(StepLeave::Skip));
+    let skip_waits_while_the_turn_is_stopped = task.state().skips_its_last_step_after_the_pause();
+    task.end_turn(turn);
+
+    assert!(skip_waits_while_the_turn_is_stopped);
+    assert!(task.state().skips_its_last_step_after_the_pause());
+    assert_eq!(task.state().outcome(), None);
+}
+
+#[test]
+fn return_asked_on_pause_is_not_taken_for_a_skip() {
+    let mut task = task_on_its_last_step();
+    task.start_the_due_turn();
+    task.handle(TaskCommand::Pause);
+
+    task.handle(TaskCommand::LeaveStep(StepLeave::Return {
+        to: "plan".to_owned(),
+        remark: None,
+    }));
+
+    assert!(!task.state().skips_its_last_step_after_the_pause());
 }
 
 #[test]

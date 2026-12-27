@@ -210,6 +210,7 @@ impl Daemon {
             title: run.state.title().to_owned(),
             workflow: run.history.workflow().to_owned(),
             paused: run.state.is_paused(),
+            skipped_after_the_pause: run.state.skips_its_last_step_after_the_pause(),
             outcome: run.state.outcome(),
             continues: continued_task.map(|continued_task| continued_task.task),
             saved_work: continued_task.and_then(|continued_task| continued_task.saved_work.clone()),
@@ -598,6 +599,7 @@ fn listed(task: &TaskAddress, run: &TaskRun) -> ListedTask {
         title: run.state.title().to_owned(),
         step: run.state.current_step().map(|step| step.id.clone()),
         paused: run.state.is_paused(),
+        skipped_after_the_pause: run.state.skips_its_last_step_after_the_pause(),
         outcome: run.state.outcome(),
         continues: run
             .history

@@ -215,6 +215,31 @@ fn paused_task_is_marked_in_the_list_and_in_its_own_lines_until_it_is_resumed() 
 }
 
 #[test]
+fn last_step_skipped_on_pause_is_named_as_skipped_after_resume_until_the_task_closes() {
+    let stage = stage_with_a_task("three_turns", ONLY_STEP);
+    stage.events_with_attention(1, "no_ready_signal");
+    printed_by(&stage, &["task", "pause", TASK]);
+
+    let skipped = printed_by(&stage, &["task", "skip", TASK]);
+    let listed_on_pause = printed_by(&stage, &["task", "list"]);
+    let state_on_pause = state_line(&stage);
+    printed_by(&stage, &["task", "resume", TASK]);
+    stage.events_with(1, "task_closed");
+    let listed_after_the_pause = printed_by(&stage, &["task", "list"]);
+
+    assert_eq!(
+        skipped,
+        "web/1\ton step implement, paused, skipped after resume\tAdd the cursor\n"
+    );
+    assert_eq!(listed_on_pause, skipped);
+    assert_eq!(
+        state_on_pause,
+        "state\ton step implement, paused, skipped after resume"
+    );
+    assert_eq!(listed_after_the_pause, "web/1\tdone\tAdd the cursor\n");
+}
+
+#[test]
 fn printed_steps_are_a_file_that_is_taken_back_with_changes() {
     let stage = stage_with_the_plan_skipped();
     let directory = stage.root().join("plans");

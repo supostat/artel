@@ -347,12 +347,17 @@ fn a_listed_task_names_its_step_or_its_outcome_its_pause_and_the_task_it_continu
         title: "Add the cursor".to_owned(),
         step: Some("plan".to_owned()),
         paused: false,
+        skipped_after_the_pause: false,
         outcome: None,
         continues: None,
     };
     let paused = ListedTask {
         paused: true,
         ..running.clone()
+    };
+    let skipped_after_the_pause = ListedTask {
+        skipped_after_the_pause: true,
+        ..paused.clone()
     };
     let closed = ListedTask {
         step: None,
@@ -384,6 +389,22 @@ fn a_listed_task_names_its_step_or_its_outcome_its_pause_and_the_task_it_continu
         serde_json::from_value::<ListedTask>(written_on_pause).unwrap(),
         paused
     );
+    let written_before_the_skip = serde_json::to_value(&skipped_after_the_pause).unwrap();
+    assert_eq!(
+        written_before_the_skip,
+        json!({
+            "project": "demo",
+            "task": 1,
+            "title": "Add the cursor",
+            "step": "plan",
+            "paused": true,
+            "skipped_after_the_pause": true,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<ListedTask>(written_before_the_skip).unwrap(),
+        skipped_after_the_pause
+    );
     assert_eq!(
         serde_json::to_value(&closed).unwrap(),
         json!({"project": "demo", "task": 1, "title": "Add the cursor", "outcome": "abandoned"})
@@ -413,6 +434,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         title: "Add the cursor".to_owned(),
         workflow: "feature".to_owned(),
         paused: true,
+        skipped_after_the_pause: true,
         outcome: None,
         continues: None,
         saved_work: None,
@@ -489,6 +511,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             "title": "Add the cursor",
             "workflow": "feature",
             "paused": true,
+            "skipped_after_the_pause": true,
             "last_turn": 3,
             "copy": {
                 "directory": "/copies/demo-1",
@@ -536,6 +559,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         title: "Add the cursor".to_owned(),
         workflow: "feature".to_owned(),
         paused: false,
+        skipped_after_the_pause: false,
         outcome: Some(TaskOutcome::Done),
         continues: Some(1),
         saved_work: Some(SavedWork {

@@ -851,6 +851,21 @@ fn human_accepts_a_file_left_uncommitted_by_the_skipped_last_step() {
 }
 
 #[test]
+fn skip_on_pause_waits_for_the_human_first_and_only_then_for_the_end_of_the_pause() {
+    let mut task = last_step_on_its_branch("");
+    task.handle(skip());
+    task.finish_the_branch_check(branch_with(&["notes.txt"]));
+    task.handle(TaskCommand::Pause);
+
+    let waits_only_for_the_pause = task.state().skips_its_last_step_after_the_pause();
+    task.answer(task.only_attention_item().number, "accept");
+
+    assert!(!waits_only_for_the_pause);
+    assert!(task.state().skips_its_last_step_after_the_pause());
+    assert_eq!(task.state().outcome(), None);
+}
+
+#[test]
 fn rejected_file_cancels_the_skip_and_the_agent_goes_on_with_the_step() {
     let mut task = last_step_on_its_branch("");
     let turn = task.start_the_due_turn();

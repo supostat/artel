@@ -80,7 +80,9 @@ pub enum TaskCommand {
         #[arg(long, value_name = "TEXT", help = "Remark for the agent of the step")]
         remark: Option<String>,
     },
-    #[command(about = "Pause the task: the running work ends, no new work starts")]
+    #[command(
+        about = "Pause the task: the running work goes on to its end, no new work starts; `stop` interrupts it"
+    )]
     Pause {
         #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
         task: TaskAddress,
