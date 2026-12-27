@@ -1,0 +1,96 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is in feature.txt." } }
+
+[[turn]]
+expect = ["Gate attempt 1 failed", "features.txt"]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The gate looks for a file with another name." } }
+
+[[turn]]
+expect = ["Review the feature."]
+
+[[turn.action]]
+tool_call = { id = "read-1", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The human skipped step `review`", "Describe the feature in README.md."]
+
+[[turn.action]]
+tool_call = { id = "read-2", title = "Read feature.txt", kind = "read" }
+
+[[turn.action]]
+run = "until test -f turn-may-end; do sleep 0.05; done; rm turn-may-end"
+
+[[turn.action]]
+write_file = { path = "README.md", content = "The stream has a cursor.\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Describe the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "README.md describes the cursor." } }
+
+[[turn]]
+expect = ["Add the feature to CHANGELOG.md."]
+
+[[turn.action]]
+tool_call = { id = "read-3", title = "Read README.md", kind = "read" }
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = [
+    "The human returned the task from step `changelog` to step `implement`.",
+    "1. Name the subscriber next to the cursor",
+    "Implement the feature.",
+]
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor of the subscriber\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Name the subscriber'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor names its subscriber." } }
+
+[[turn]]
+expect = ["Review the feature."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The feature is reviewed." } }
+
+[[turn]]
+expect = ["Describe the feature in README.md."]
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "README.md is still right." } }
+
+[[turn]]
+expect = ["Add the feature to CHANGELOG.md."]
+
+[[turn.action]]
+write_file = { path = "CHANGELOG.md", content = "- a cursor for every subscriber\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor to the changelog'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "CHANGELOG.md names the cursor." } }
