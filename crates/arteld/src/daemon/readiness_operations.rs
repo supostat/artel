@@ -247,15 +247,13 @@ impl Daemon {
                 .filter(|(task, run)| task.project == project && run.state.outcome().is_none())
                 .map(|(task, _)| task.task)
                 .collect(),
-            test_count: project_settings
-                .test_count_command()
-                .map(str::to_owned)
-                .into_iter()
-                .collect(),
+            test_count_of_the_config: project_settings.test_count_command().map(str::to_owned),
+            output_tail_lines: project_settings.gate_output_tail(),
             limits: RunLimits {
                 copy_script_milliseconds: milliseconds_of(project_settings.copy_script_timeout()),
                 gate_command_milliseconds: milliseconds_of(project_settings.gate_timeout()),
             },
+            quick_check_limit_milliseconds: milliseconds_of(project_settings.quick_check_timeout()),
             stop,
         })
     }

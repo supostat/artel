@@ -1,0 +1,14 @@
+
+An error occurred while loading ./spec/broken_spec.rb.
+Failure/Error:
+  RSpec.describe Missing do
+  end
+
+NameError:
+  uninitialized constant Missing
+# ./spec/broken_spec.rb:1:in '<top (required)>'
+
+
+Finished in 0.00002 seconds (files took 0.05213 seconds to load)
+0 examples, 0 failures, 1 error occurred outside of examples
+

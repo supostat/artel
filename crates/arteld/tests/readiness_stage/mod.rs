@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::path::PathBuf;
 
 use artel_proto::{
@@ -56,9 +55,7 @@ impl ReadinessStage {
     }
 
     pub fn write_program(&self, name: &str, script: &str) {
-        let program = self.tasks.stage.programs_directory().join(name);
-        write(&program, &format!("#!/bin/sh\n{script}\n"));
-        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        self.tasks.stage.write_program(name, script);
     }
 
     pub fn describe_the_gate(&self, commands: &[&str]) {

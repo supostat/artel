@@ -4,9 +4,10 @@ pub mod raw_connection;
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::Read;
 use std::iter;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -70,6 +71,12 @@ impl DaemonStage {
 
     pub fn programs_directory(&self) -> PathBuf {
         self.root().join("programs")
+    }
+
+    pub fn write_program(&self, name: &str, script: &str) {
+        let program = self.programs_directory().join(name);
+        write(&program, &format!("#!/bin/sh\n{script}\n"));
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
     }
 
     pub fn operator_socket(&self) -> PathBuf {

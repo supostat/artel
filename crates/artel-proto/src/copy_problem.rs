@@ -13,6 +13,9 @@ pub enum CopyProblem {
         copy: CheckedCopy,
         command: String,
     },
+    SetupNotRepeatable {
+        command: String,
+    },
     TeardownFailed {
         copy: CheckedCopy,
         command: String,

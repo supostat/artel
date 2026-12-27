@@ -1,13 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckStage, CheckedCopy, MeasuredCommand, PointState, RunLimits};
-
-const SCRIPTS_OF_THE_COPIES: [(CheckedCopy, CheckStage); 4] = [
-    (CheckedCopy::First, CheckStage::Setup),
-    (CheckedCopy::First, CheckStage::Teardown),
-    (CheckedCopy::Second, CheckStage::Setup),
-    (CheckedCopy::Second, CheckStage::Teardown),
-];
+use crate::{MeasuredCommand, PointState, RunLimits};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimingPoint {
@@ -21,12 +14,12 @@ pub struct TimingPoint {
 
 impl TimingPoint {
     pub fn milliseconds_of_the_longest_copy_script(&self) -> u64 {
-        SCRIPTS_OF_THE_COPIES
-            .into_iter()
-            .map(|(copy, stage)| {
-                self.commands
+        self.commands
+            .chunk_by(|command, next| command.copy == next.copy && command.stage == next.stage)
+            .filter(|script| script[0].stage.is_a_copy_script())
+            .map(|script| {
+                script
                     .iter()
-                    .filter(|command| command.copy == copy && command.stage == stage)
                     .map(|command| command.duration_milliseconds)
                     .sum()
             })
@@ -37,7 +30,7 @@ impl TimingPoint {
     pub fn milliseconds_of_the_longest_gate_command(&self) -> u64 {
         self.commands
             .iter()
-            .filter(|command| !command.stage.is_a_copy_script())
+            .filter(|command| command.stage.has_the_limit_of_the_gate_in_a_task())
             .map(|command| command.duration_milliseconds)
             .max()
             .unwrap_or(0)

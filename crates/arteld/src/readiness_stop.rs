@@ -36,7 +36,11 @@ impl ReadinessStop {
 
     pub fn shell_stop_of(&self, stage: CheckStage) -> &Arc<ShellStop> {
         match stage {
-            CheckStage::Setup | CheckStage::Gate | CheckStage::TestCount => &self.runs,
+            CheckStage::Setup
+            | CheckStage::SetupAlone
+            | CheckStage::Gate
+            | CheckStage::QuickCheck
+            | CheckStage::TestCount => &self.runs,
             CheckStage::Teardown => &self.teardown,
         }
     }

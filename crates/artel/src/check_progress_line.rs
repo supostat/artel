@@ -37,7 +37,9 @@ pub fn copy_text(copy: CheckedCopy) -> &'static str {
 pub fn stage_text(stage: CheckStage) -> &'static str {
     match stage {
         CheckStage::Setup => "setup",
+        CheckStage::SetupAlone => "setup without the first copy",
         CheckStage::Gate => "gate",
+        CheckStage::QuickCheck => "quick check",
         CheckStage::TestCount => "test count",
         CheckStage::Teardown => "teardown",
     }

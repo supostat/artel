@@ -1,0 +1,36 @@
+F..F*.
+
+Pending: (Failures listed here are expected and do not affect your suite's status)
+
+  1) Cart is not written yet
+     # Not yet implemented
+     # ./spec/cart_spec.rb:22
+
+Failures:
+
+  1) Cart adds an item
+     Failure/Error: expect(1 + 1).to eq(3)
+
+       expected: 3
+            got: 2
+
+       (compared using ==)
+     # ./spec/cart_spec.rb:3:in 'block (2 levels) in <top (required)>'
+
+  2) Cart is never negative
+     Failure/Error: expect(number).to eq(1)
+
+       expected: 1
+            got: 2
+
+       (compared using ==)
+     # ./spec/cart_spec.rb:18:in 'block (3 levels) in <top (required)>'
+
+Finished in 0.00712 seconds (files took 0.28619 seconds to load)
+6 examples, 2 failures, 1 pending
+
+Failed examples:
+
+rspec ./spec/cart_spec.rb:2 # Cart adds an item
+rspec './spec/cart_spec.rb[1:5]' # Cart is never negative
+

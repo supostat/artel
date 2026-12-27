@@ -1,10 +1,11 @@
 use artel_proto::{
     BodyReference, CheckKind, CheckStage, CheckedCopy, CheckedProject, CommandKind, CommandSource,
-    CommandsPoint, CopiesPoint, CopyProblem, Event, EventKind, FilesOutsideGitPoint,
+    CommandsPoint, CopiesPoint, CopyProblem, Event, EventKind, FailedTest, FilesOutsideGitPoint,
     FixedStackName, FoundCommand, InstructionDifference, InstructionsPoint, IsolationPoint,
-    MeasuredCommand, NeedOfAFile, NeededFile, Occurrence, Operation, PlannedRuns, PointState,
-    QuickPoints, ReadinessCancellation, ReadinessReport, ReasonNotChecked, Request, RunLimits,
-    RunPoints, RunningReadinessCheck, StackNamePlace, TimingPoint, UnreadableSource,
+    MeasuredCommand, NeedOfAFile, NeededFile, Occurrence, Operation, OutputTail, PlannedRuns,
+    PointState, QuickPoints, ReadinessCancellation, ReadinessReport, ReasonNotChecked, RedCommand,
+    RedCommandVerdict, RepeatabilityPoint, Request, RunLimits, RunPoints, RunningReadinessCheck,
+    StackNamePlace, TimingPoint, UnreadableSource,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -116,18 +117,26 @@ fn points_without_findings() -> QuickPoints {
     }
 }
 
+fn repeatability_without_findings(state: PointState) -> RepeatabilityPoint {
+    RepeatabilityPoint {
+        state,
+        red_commands: Vec::new(),
+    }
+}
+
 fn points_of_runs(isolation: PointState) -> RunPoints {
     RunPoints {
         copies: copies_not_made(ReasonNotChecked::NoCommands),
         timing: timing_without_runs(PointState::NotChecked {
             reason: ReasonNotChecked::NoCommands,
         }),
-        repeatability: PointState::NotChecked {
+        repeatability: repeatability_without_findings(PointState::NotChecked {
             reason: ReasonNotChecked::NoWorkingCopies,
-        },
+        }),
         isolation: IsolationPoint {
             state: isolation,
             stack_name: None,
+            setup_that_passes_only_alone: None,
         },
     }
 }
@@ -281,6 +290,7 @@ fn a_point_that_was_not_checked_says_why() {
                 name: "demo".to_owned(),
                 place: StackNamePlace::EnvFile,
             }),
+            setup_that_passes_only_alone: Some("make up".to_owned()),
         },
         ..points_of_runs(PointState::Ok)
     };
@@ -295,6 +305,7 @@ fn a_point_that_was_not_checked_says_why() {
             "isolation": {
                 "state": "problem",
                 "stack_name": {"name": "demo", "place": {"kind": "env_file"}},
+                "setup_that_passes_only_alone": "make up",
             },
         })
     );
@@ -390,13 +401,22 @@ fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
             "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
         })
     );
-    assert_eq!(
-        kind_fields_after_a_round_trip(EventKind::ReadinessStageStarted {
-            copy: CheckedCopy::Second,
-            stage: CheckStage::TestCount,
-        }),
-        json!({"type": "readiness_stage_started", "copy": "second", "stage": "test_count"})
-    );
+    for (stage, name) in [
+        (CheckStage::Setup, "setup"),
+        (CheckStage::SetupAlone, "setup_alone"),
+        (CheckStage::Gate, "gate"),
+        (CheckStage::QuickCheck, "quick_check"),
+        (CheckStage::TestCount, "test_count"),
+        (CheckStage::Teardown, "teardown"),
+    ] {
+        assert_eq!(
+            kind_fields_after_a_round_trip(EventKind::ReadinessStageStarted {
+                copy: CheckedCopy::Second,
+                stage,
+            }),
+            json!({"type": "readiness_stage_started", "copy": "second", "stage": name})
+        );
+    }
     assert_eq!(
         kind_fields_after_a_round_trip(EventKind::CheckCommandStarted {
             check: CheckKind::Readiness,
@@ -426,6 +446,9 @@ fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
                 CopyProblem::SetupFailed {
                     copy: CheckedCopy::Second,
                     command: "npm ci".to_owned(),
+                },
+                CopyProblem::SetupNotRepeatable {
+                    command: "make up".to_owned(),
                 },
                 CopyProblem::TeardownFailed {
                     copy: CheckedCopy::First,
@@ -465,6 +488,7 @@ fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
             "problems": [
                 {"kind": "not_created", "copy": "first", "failure": "git failed"},
                 {"kind": "setup_failed", "copy": "second", "command": "npm ci"},
+                {"kind": "setup_not_repeatable", "command": "make up"},
                 {"kind": "teardown_failed", "copy": "first", "command": "make down"},
                 {
                     "kind": "not_removed",
@@ -502,6 +526,67 @@ fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
 }
 
 #[test]
+fn the_report_carries_every_red_command_with_its_verdict_tests_and_outputs() {
+    let runs = RunPoints {
+        repeatability: RepeatabilityPoint {
+            state: PointState::Problem,
+            red_commands: vec![
+                RedCommand {
+                    command: "make test".to_owned(),
+                    verdict: RedCommandVerdict::UnstableTests,
+                    failed_tests: vec![FailedTest {
+                        name: "adds".to_owned(),
+                        copies: vec![CheckedCopy::Second],
+                    }],
+                    output_tails: Vec::new(),
+                },
+                RedCommand {
+                    command: "make lint".to_owned(),
+                    verdict: RedCommandVerdict::UnstableCommand {
+                        red_copy: CheckedCopy::First,
+                    },
+                    failed_tests: Vec::new(),
+                    output_tails: vec![OutputTail {
+                        copy: CheckedCopy::First,
+                        text: "one\ntwo".to_owned(),
+                    }],
+                },
+                RedCommand {
+                    command: "make build".to_owned(),
+                    verdict: RedCommandVerdict::AlwaysRed,
+                    failed_tests: Vec::new(),
+                    output_tails: Vec::new(),
+                },
+            ],
+        },
+        ..points_of_runs(PointState::Ok)
+    };
+
+    let fields = kind_fields_after_a_round_trip(EventKind::ReadinessFinished(runs));
+
+    assert_eq!(
+        fields["repeatability"],
+        json!({
+            "state": "problem",
+            "red_commands": [
+                {
+                    "command": "make test",
+                    "verdict": "unstable_tests",
+                    "failed_tests": [{"name": "adds", "copies": ["second"]}],
+                },
+                {
+                    "command": "make lint",
+                    "verdict": "unstable_command",
+                    "red_copy": "first",
+                    "output_tails": [{"copy": "first", "text": "one\ntwo"}],
+                },
+                {"command": "make build", "verdict": "always_red"},
+            ],
+        })
+    );
+}
+
+#[test]
 fn a_copy_script_is_measured_as_a_whole_and_the_gate_by_its_commands() {
     let timing = TimingPoint {
         state: PointState::Ok,
@@ -511,13 +596,31 @@ fn a_copy_script_is_measured_as_a_whole_and_the_gate_by_its_commands() {
             measured(CheckedCopy::First, CheckStage::Setup, "two", 400),
             measured(CheckedCopy::First, CheckStage::Gate, "three", 500),
             measured(CheckedCopy::First, CheckStage::TestCount, "four", 650),
+            measured(CheckedCopy::First, CheckStage::QuickCheck, "five", 900),
             measured(CheckedCopy::Second, CheckStage::Setup, "one", 600),
+            measured(CheckedCopy::Second, CheckStage::SetupAlone, "one", 650),
             measured(CheckedCopy::Second, CheckStage::Gate, "three", 450),
         ],
     };
 
     assert_eq!(timing.milliseconds_of_the_longest_copy_script(), 700);
     assert_eq!(timing.milliseconds_of_the_longest_gate_command(), 650);
+}
+
+#[test]
+fn two_teardowns_of_one_copy_are_two_scripts() {
+    let timing = TimingPoint {
+        state: PointState::Ok,
+        limits: Some(LIMITS),
+        commands: vec![
+            measured(CheckedCopy::Second, CheckStage::Teardown, "down", 500),
+            measured(CheckedCopy::First, CheckStage::Teardown, "down", 400),
+            measured(CheckedCopy::Second, CheckStage::Gate, "test", 100),
+            measured(CheckedCopy::Second, CheckStage::Teardown, "down", 600),
+        ],
+    };
+
+    assert_eq!(timing.milliseconds_of_the_longest_copy_script(), 600);
 }
 
 #[test]
@@ -537,12 +640,13 @@ fn a_report_written_before_the_runs_in_copies_still_reads() {
         EventKind::ReadinessFinished(RunPoints {
             copies: copies_not_made(ReasonNotChecked::NoWorkingCopies),
             timing: timing_without_runs(no_working_copies),
-            repeatability: no_working_copies,
+            repeatability: repeatability_without_findings(no_working_copies),
             isolation: IsolationPoint {
                 state: PointState::NotChecked {
                     reason: ReasonNotChecked::StackNotDescribed,
                 },
                 stack_name: None,
+                setup_that_passes_only_alone: None,
             },
         })
     );

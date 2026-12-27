@@ -1,0 +1,47 @@
+[31mF[0m[32m.[0m[32m.[0m[31mF[0m[33m*[0m[31mF[0m
+
+Pending: (Failures listed here are expected and do not affect your suite's status)
+[33m
+  1) Cart is not written yet[0m
+     [36m# Not yet implemented[0m
+[36m     # ./spec/cart_spec.rb:22
+[0m
+
+Failures:
+
+  1) Cart adds an item
+     [31mFailure/Error: [0m[32mexpect[0m([1;34m1[0m + [1;34m1[0m).to eq([1;34m3[0m)[0m
+     [31m[0m
+     [31m  expected: 3[0m
+     [31m       got: 2[0m
+     [31m[0m
+     [31m  (compared using ==)[0m
+     [36m# ./spec/cart_spec.rb:3:in 'block (2 levels) in <top (required)>'[0m
+
+  2) Cart is never negative
+     [31mFailure/Error: [0m[32mexpect[0m(number).to eq([1;34m1[0m)[0m
+     [31m[0m
+     [31m  expected: 1[0m
+     [31m       got: 2[0m
+     [31m[0m
+     [31m  (compared using ==)[0m
+     [36m# ./spec/cart_spec.rb:18:in 'block (3 levels) in <top (required)>'[0m
+
+  3) Cart when empty has no total
+     [31mFailure/Error: [0m[32mexpect[0m([1;34m0[0m).to eq([1;36mENV[0m[[31m[1;31m"[0m[31mFLAKY[1;31m"[0m[31m[0m] ? [1;34m1[0m : [1;34m0[0m)[0m
+     [31m[0m
+     [31m  expected: 1[0m
+     [31m       got: 0[0m
+     [31m[0m
+     [31m  (compared using ==)[0m
+     [36m# ./spec/cart_spec.rb:12:in 'block (3 levels) in <top (required)>'[0m
+
+Finished in 0.00443 seconds (files took 0.04716 seconds to load)
+[31m6 examples, 3 failures, 1 pending[0m
+
+Failed examples:
+
+[31mrspec ./spec/cart_spec.rb:2[0m [36m# Cart adds an item[0m
+[31mrspec './spec/cart_spec.rb[1:5]'[0m [36m# Cart is never negative[0m
+[31mrspec ./spec/cart_spec.rb:11[0m [36m# Cart when empty has no total[0m
+

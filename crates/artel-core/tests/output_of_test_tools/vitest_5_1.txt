@@ -1,0 +1,76 @@
+
+ RUN  v5.1.2 /samples/node
+
+ ❯ vitest/broken.test.js (0 test)
+ ✓ vitest/price.test.js (1 test) 1ms
+stdout | vitest/cart.test.js > prints
+FAIL is only a word
+
+ ❯ vitest/cart.test.js (6 tests | 2 failed) 6ms
+   ❯ cart (5)
+     × adds an item 3ms
+     ✓ counts items 0ms
+     ✓ when empty (1)
+       ✓ has no total 0ms
+     ✓ takes its time 1ms
+     × is tried again 1ms (retry x2)
+   ✓ prints 0ms
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  vitest/broken.test.js [ vitest/broken.test.js ]
+Error: Cannot find module './missing.js' imported from /samples/node/vitest/broken.test.js
+ ❯ vitest/broken.test.js:1:1
+      1| import { missing } from "./missing.js";
+       | ^
+      2|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  vitest/cart.test.js > cart > adds an item
+AssertionError: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ vitest/cart.test.js:3:44
+      1| import { describe, expect, it, test } from "vitest";
+      2| describe("cart", () => {
+      3|   it("adds an item", () => { expect(1 + 1).toBe(3); });
+       |                                            ^
+      4|   it("counts items", () => { expect(1).toBe(1); });
+      5|   describe("when empty", () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  vitest/cart.test.js > cart > is tried again (initial run, 1st retry, 2nd retry)
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ vitest/cart.test.js:9:56
+      7|   });
+      8|   it("takes its time", { timeout: 50 }, () => new Promise((done) => se…
+      9|   it("is tried again", { retry: 2 }, () => { expect(1).toBe(2); });
+       |                                                        ^
+     10| });
+     11| test("prints", () => { console.log("FAIL is only a word"); });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  2 failed | 1 passed (3)
+      Tests  2 failed | 5 passed (7)
+   Start at  09:45:31
+   Duration  74ms (import 35%, tests 27%, worker 21%, transform 17%, environment 1%)
+

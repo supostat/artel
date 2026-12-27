@@ -74,6 +74,7 @@ timing\tok
 \tlimit\tsetup or teardown of a copy\t30 min
 \tlimit\ta command of the gate\t15 min
 repeatability\tok
+\tremark\ttwo runs of the gate showed no difference, a rare one may stay unseen
 isolation\tnot checked\tconfig.toml has no `setup`, so the stack of the project is not described
 ";
 
@@ -96,6 +97,7 @@ fn stage_with_a_prepared_repository() -> TaskStage {
     stage.commit_into_repository(".gitignore", ".env\n");
     stage.commit_into_repository(".env.example", "TOKEN=\n");
     stage.commit_into_repository("Makefile", MAKEFILE);
+    stage.stage.write_program("make", "exit 0");
     stage.commit_into_repository("CLAUDE.md", "Run `make test`, never `npm test`.\n");
     write(&repository.join(".env"), &format!("TOKEN={SECRET_VALUE}\n"));
     write(&repository.join("notes.txt"), "ideas\n");
@@ -256,11 +258,13 @@ fn the_draft_is_printed_as_it_is_so_that_it_can_become_the_config() {
 
 [worktree]
 # Proposed by `artel project check`:
-# copy = [\".env\"]
+copy = [\".env\"]
 
 [gate]
 # Proposed by `artel project check`:
-# quick = [\"make lint\"]
+quick = [\"make lint\"]
+# Not turned on, a change of these files would wait for your answer:
+# protect = [\"Makefile\"]
 
 # The gate belongs to a step of a workflow template and not to this file:
 # gate = [\"make build\", \"make test\", \"make lint\"]
@@ -370,10 +374,116 @@ timing\tproblem
 \tlimit\ta command of the gate\t<duration>
 \tremark\ta command of the gate took <duration>, more than half of its limit
 repeatability\tproblem
+\tproblem\t`exit 4` is red in both copies
+\tno output\tboth copies
+\tproblem\t`sleep 600` is red in both copies
+\tno output\tboth copies
 isolation\tok
 draft of config.toml: artel project check web --draft
 "
     );
+}
+
+#[test]
+fn an_unstable_gate_is_told_from_a_red_one_by_its_commands_and_tests() {
+    let stage = stage();
+    let name_of_the_copy = "${PWD##*-check-}";
+    let red_libtest = "test result: FAILED. 0 passed; 1 failed;";
+    let red_in_the_first = format!(
+        "[ {name_of_the_copy} = second ] || {{ printf 'failures:\\n    adds\\n\\n{red_libtest}\\n'; exit 1; }}"
+    );
+    let red_with_different_tests = format!(
+        "printf 'failures:\\n    always\\n    in_%s\\n\\n{red_libtest}\\n' {name_of_the_copy}; exit 1"
+    );
+    let red_without_tests = "echo looking; echo wrong; exit 1";
+    let red_in_the_second_without_tests =
+        format!("echo {name_of_the_copy}; [ {name_of_the_copy} = first ]");
+    describe_the_gate(
+        &stage,
+        &[
+            &red_in_the_first,
+            &red_with_different_tests,
+            red_without_tests,
+            &red_in_the_second_without_tests,
+        ],
+    );
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    let check = artel(&stage, &CHECK);
+
+    assert_eq!(check.exit_code, Some(3), "{}", check.errors);
+    let repeatability = &check.output
+        [check.output.find("repeatability\t").unwrap()..check.output.find("isolation\t").unwrap()];
+    assert_eq!(
+        repeatability,
+        format!(
+            "\
+repeatability\tproblem
+\tproblem\t`{red_in_the_first}` is unstable: red in the first copy, green in the second copy
+\tfailed test\tfirst copy\tadds
+\tproblem\t`{red_with_different_tests}` is red in both copies, but not with the same tests
+\tfailed test\tboth copies\talways
+\tfailed test\tfirst copy\tin_first
+\tfailed test\tsecond copy\tin_second
+\tremark\ta run that stops at a failed test does not reach the rest, so a test named for one copy may fail every time
+\tproblem\t`{red_without_tests}` is red in both copies
+\tend of the output\tboth copies
+\t\tlooking
+\t\twrong
+\tproblem\t`{red_in_the_second_without_tests}` is unstable: green in the first copy, red in the second copy
+\tend of the output\tfirst copy
+\t\tfirst
+\tend of the output\tsecond copy
+\t\tsecond
+"
+        )
+    );
+}
+
+#[test]
+fn a_conflict_of_two_copies_is_told_from_a_setup_that_cannot_be_repeated() {
+    let stage = stage();
+    let passes_only_alone = "[ ! -e ../web-check-first ] || [ ${PWD##*-check-} = first ]";
+    let passes_only_once = "[ ${PWD##*-check-} = first ]";
+    describe_the_gate(&stage, &["true"]);
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    stage.write_project_config(&format!("[worktree]\nsetup = [\"{passes_only_alone}\"]\n"));
+    let conflict = artel(&stage, &CHECK);
+    stage.write_project_config(&format!("[worktree]\nsetup = [\"{passes_only_once}\"]\n"));
+    let not_repeatable = artel(&stage, &CHECK);
+
+    for check in [&conflict, &not_repeatable] {
+        assert_eq!(check.exit_code, Some(3), "{}", check.errors);
+        assert!(
+            check
+                .output
+                .contains("\nsecond copy\tsetup without the first copy\n"),
+            "{}",
+            check.output
+        );
+    }
+    for expected in [
+        "working copies\tok\n".to_owned(),
+        format!(
+            "isolation\tproblem\n\tproblem\tsetup of the second copy failed beside the first copy and passed without it: {passes_only_alone}\n"
+        ),
+    ] {
+        assert!(conflict.output.contains(&expected), "{}", conflict.output);
+    }
+    for expected in [
+        format!(
+            "working copies\tproblem\n\tproblem\tsetup passed in the first copy, but failed in the second copy even without the first one: {passes_only_once}\n"
+        ),
+        "repeatability\tnot checked\tsetup of a working copy failed\n".to_owned(),
+        "isolation\tnot checked\tsetup of a working copy failed\n".to_owned(),
+    ] {
+        assert!(
+            not_repeatable.output.contains(&expected),
+            "{}",
+            not_repeatable.output
+        );
+    }
 }
 
 #[test]

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use artel_core::readiness::{
     CommittedFiles, ConfigDraft, FoundCommands, INSTRUCTION_FILES, InstructionFile, ProjectGates,
-    StackNameSources, copies_would_share_the_stack, differences_from_the_checked_commands,
-    secrets_among,
+    RunsOfTheCheck, StackNameSources, copies_would_share_the_stack,
+    differences_from_the_checked_commands, secrets_among,
 };
 use artel_proto::{
     CommandsPoint, FilesOutsideGitPoint, FixedStackName, InstructionsPoint, IsolationPoint,
@@ -34,8 +34,10 @@ pub struct ReadinessCheck {
     pub gates_of_the_templates: ProjectGates,
     pub stack_name_in_the_environment: Option<String>,
     pub open_tasks: Vec<u64>,
-    pub test_count: Vec<String>,
+    pub test_count_of_the_config: Option<String>,
+    pub output_tail_lines: u32,
     pub limits: RunLimits,
+    pub quick_check_limit_milliseconds: u64,
     pub stop: Arc<ReadinessStop>,
 }
 
@@ -76,9 +78,6 @@ impl ReadinessCheck {
         tell(ReadinessNews::PointsFound(Box::new(quick_points)));
         let needed_files = paths_of_the_needed(&findings.files_outside_git);
         let config_draft = findings.draft(&needed_files);
-        let draft = config_draft
-            .text(self.config_of_the_human.as_deref())
-            .map_err(|source| DaemonError::ConfigWithoutADraft { source })?;
         let stack_name = self.name_of_the_shared_stack(&findings);
         let copies = self.copies_with_the_files_of(&config_draft);
         let results = if stack_name.is_some() {
@@ -94,9 +93,19 @@ impl ReadinessCheck {
                 copy_problems: results.copy_problems,
             });
         }
-        let isolation = self.isolation_point(stack_name, results.obstacle);
+        let isolation = self.isolation_point(stack_name, &results);
+        let runs = results.into_points(self.limits, isolation);
+        let runs_of_the_check = RunsOfTheCheck {
+            timing: &runs.timing,
+            quick_check_limit_milliseconds: self.quick_check_limit_milliseconds,
+            copies_got_the_files_of_the_draft: self.config_of_the_human.is_none()
+                && !runs.timing.commands.is_empty(),
+        };
+        let draft = config_draft
+            .text(self.config_of_the_human.as_deref(), &runs_of_the_check)
+            .map_err(|source| DaemonError::ConfigWithoutADraft { source })?;
         Ok(ReadinessNews::Finished {
-            runs: Box::new(results.into_points(self.limits, isolation)),
+            runs: Box::new(runs),
             draft,
         })
     }
@@ -121,6 +130,8 @@ impl ReadinessCheck {
             .iter()
             .map(|found| found.command.clone())
             .collect();
+        let quick_check = self.quick_check_of_the_runs(&findings.found_commands, &gate);
+        let test_count = self.test_count_of_the_runs(&findings.found_commands);
         let readiness_runs = ReadinessRuns {
             copies: CopiesUnderCheck {
                 copies,
@@ -131,7 +142,9 @@ impl ReadinessCheck {
             commit: commit.id(),
             setup: self.setup_of_the_runs(&findings.found_commands),
             gate: &gate,
-            test_count: &self.test_count,
+            quick_check: &quick_check,
+            test_count: &test_count,
+            output_tail_lines: self.output_tail_lines,
         };
         Ok(readiness_runs.run())
     }
@@ -145,6 +158,31 @@ impl ReadinessCheck {
         } else {
             found_commands.setup()
         }
+    }
+
+    fn quick_check_of_the_runs(
+        &self,
+        found_commands: &FoundCommands,
+        gate: &[String],
+    ) -> Vec<String> {
+        if !self.quick_check_of_the_config.is_empty() {
+            return Vec::new();
+        }
+        found_commands
+            .quick()
+            .iter()
+            .filter(|command| !gate.contains(command))
+            .cloned()
+            .collect()
+    }
+
+    fn test_count_of_the_runs(&self, found_commands: &FoundCommands) -> Vec<String> {
+        self.test_count_of_the_config
+            .as_deref()
+            .or(found_commands.test_count())
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
     }
 
     fn copies_with_the_files_of(&self, config_draft: &ConfigDraft) -> ProjectCopies {
@@ -330,15 +368,17 @@ impl ReadinessCheck {
     fn isolation_point(
         &self,
         name_of_the_shared_stack: Option<FixedStackName>,
-        obstacle: Option<ReasonNotChecked>,
+        results: &RunResults,
     ) -> IsolationPoint {
-        let state = if name_of_the_shared_stack.is_some() {
+        let state = if name_of_the_shared_stack.is_some()
+            || results.setup_that_passes_only_alone.is_some()
+        {
             PointState::Problem
         } else if self.copies.setup().is_empty() {
             PointState::NotChecked {
                 reason: ReasonNotChecked::StackNotDescribed,
             }
-        } else if let Some(reason) = obstacle {
+        } else if let Some(reason) = results.obstacle {
             PointState::NotChecked { reason }
         } else {
             PointState::Ok
@@ -346,6 +386,7 @@ impl ReadinessCheck {
         IsolationPoint {
             state,
             stack_name: name_of_the_shared_stack,
+            setup_that_passes_only_alone: results.setup_that_passes_only_alone.clone(),
         }
     }
 }
@@ -369,8 +410,7 @@ fn results_without_copies(findings: &Findings, reason: ReasonNotChecked) -> RunR
     RunResults {
         has_a_gate: !findings.found_commands.gate().is_empty(),
         obstacle: Some(reason),
-        commands: Vec::new(),
-        copy_problems: Vec::new(),
+        ..RunResults::default()
     }
 }
 

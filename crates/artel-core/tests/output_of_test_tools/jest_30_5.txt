@@ -1,0 +1,49 @@
+FAIL jest/broken.test.js
+  ● Test suite failed to run
+
+    Cannot find module './missing.js' from 'broken.test.js'
+
+    > 1 | require("./missing.js");
+        | ^
+      2 |
+
+      at Resolver._throwModNotFoundError (../node_modules/jest-resolve/build/index.js:1031:11)
+      at Object.require (broken.test.js:1:1)
+
+PASS jest/green.test.js
+  ● Console
+
+    console.log
+      ● not a failure
+
+      at Object.log (green.test.js:1:32)
+
+FAIL jest/cart.test.js
+  ● Console
+
+    console.log
+      a line of the test
+
+      at Object.log (cart.test.js:5:46)
+
+  ● cart › adds an item
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: 2
+
+      1 | describe("cart", () => {
+    > 2 |   it("adds an item", () => { expect(1 + 1).toBe(3); });
+        |                                            ^
+      3 |   it("counts items", () => { expect(1).toBe(1); });
+      4 |   describe("when empty", () => {
+      5 |     it("has no total", async () => { console.log("a line of the test"); if (process.env.SLOW) await new Promise((done) => setTimeout(done, 5500)); expect(0).toBe(process.env.FLAKY ? 1 : 0); }, 20000);
+
+      at Object.toBe (cart.test.js:2:44)
+
+Test Suites: 2 failed, 1 passed, 3 total
+Tests:       1 failed, 3 passed, 4 total
+Snapshots:   0 total
+Time:        0.27 s
+Ran all test suites.

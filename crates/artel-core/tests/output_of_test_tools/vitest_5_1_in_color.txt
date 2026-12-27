@@ -1,0 +1,106 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/samples/node[39m
+
+ [31m❯[39m vitest/broken.test.js [2m([22m[2m0 test[22m[2m)[22m
+ [31m❯[39m vitest/price.test.js [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 2[2mms[22m[39m
+[31m   [31m×[31m price > zero[39m[32m 2[2mms[22m[39m
+[90mstdout[2m | vitest/cart.test.js[2m > [22m[2mprints
+[22m[39mFAIL is only a word
+
+ [31m❯[39m vitest/cart.test.js [2m([22m[2m6 tests[22m[2m | [22m[31m3 failed[39m[2m)[22m[32m 6[2mms[22m[39m
+   [31m❯[39m cart [2m(5)[22m
+[31m     [31m×[31m adds an item[39m[32m 3[2mms[22m[39m
+     [32m✓[39m counts items[32m 0[2mms[22m[39m
+     [31m❯[39m when empty [2m(1)[22m
+[31m       [31m×[31m has no total[39m[32m 0[2mms[22m[39m
+     [32m✓[39m takes its time[32m 1[2mms[22m[39m
+[31m     [31m×[31m is tried again[39m[32m 1[2mms[22m[39m[33m (retry x2)[39m
+   [32m✓[39m prints[32m 0[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Suites 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m vitest/broken.test.js[2m [ vitest/broken.test.js ][22m
+[31m[1mError[22m: Cannot find module './missing.js' imported from /samples/node/vitest/broken.test.js[39m
+[36m [2m❯[22m vitest/broken.test.js:[2m1:1[22m[39m
+    [90m  1|[39m [35mimport[39m { missing } [35mfrom[39m [32m"./missing.js"[39m[33m;[39m
+    [90m   |[39m [31m^[39m
+    [90m  2|[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯[22m[39m
+
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 4 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m vitest/cart.test.js[2m > [22mcart[2m > [22madds an item
+[31m[1mAssertionError[22m: expected 2 to be 3 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 3[39m
+[31m+ 2[39m
+
+[36m [2m❯[22m vitest/cart.test.js:[2m3:44[22m[39m
+    [90m  1|[39m [35mimport[39m { describe[33m,[39m expect[33m,[39m it[33m,[39m test } [35mfrom[39m [32m"vitest"[39m[33m;[39m
+    [90m  2|[39m [34mdescribe[39m([32m"cart"[39m[33m,[39m () [33m=>[39m {
+    [90m  3|[39m   [34mit[39m([32m"adds an item"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m [33m+[39m [34m1[39m)[33m.[39m[34mtoBe[39m([34m3[39m)[33m;[39m })[33m;[39m
+    [90m   |[39m                                            [31m^[39m
+    [90m  4|[39m   [34mit[39m([32m"counts items"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m)[33m;[39m })[33m;[39m
+    [90m  5|[39m   [34mdescribe[39m([32m"when empty"[39m[33m,[39m () [33m=>[39m {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m vitest/cart.test.js[2m > [22mcart[2m > [22mwhen empty[2m > [22mhas no total
+[31m[1mAssertionError[22m: expected +0 to be 1 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+[36m [2m❯[22m vitest/cart.test.js:[2m6:42[22m[39m
+    [90m  4|[39m   [34mit[39m([32m"counts items"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m)[33m;[39m })[33m;[39m
+    [90m  5|[39m   [34mdescribe[39m([32m"when empty"[39m[33m,[39m () [33m=>[39m {
+    [90m  6|[39m     it("has no total", () => { expect(0).toBe(process.env.FLAKY ? 1 : …
+    [90m   |[39m                                          [31m^[39m
+    [90m  7|[39m   })[33m;[39m
+    [90m  8|[39m   it("takes its time", { timeout: 50 }, () => new Promise((done) => se…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m vitest/cart.test.js[2m > [22mcart[2m > [22mis tried again[2m (initial run, 1st retry, 2nd retry)[22m
+[31m[1mAssertionError[22m: expected 1 to be 2 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+[36m [2m❯[22m vitest/cart.test.js:[2m9:56[22m[39m
+    [90m  7|[39m   })[33m;[39m
+    [90m  8|[39m   it("takes its time", { timeout: 50 }, () => new Promise((done) => se…
+    [90m  9|[39m   [34mit[39m([32m"is tried again"[39m[33m,[39m { retry[33m:[39m [34m2[39m }[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m2[39m)[33m;[39m })[33m;[39m
+    [90m   |[39m                                                        [31m^[39m
+    [90m 10|[39m })[33m;[39m
+    [90m 11|[39m [34mtest[39m([32m"prints"[39m[33m,[39m () [33m=>[39m { console[33m.[39m[34mlog[39m([32m"FAIL is only a word"[39m)[33m;[39m })[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m vitest/price.test.js[2m > [22mprice > zero
+[31m[1mAssertionError[22m: expected 0 to be greater than 1[39m
+[36m [2m❯[22m vitest/price.test.js:[2m2:40[22m[39m
+    [90m  1|[39m [35mimport[39m { expect[33m,[39m test } [35mfrom[39m [32m"vitest"[39m[33m;[39m
+    [90m  2|[39m test("price > zero", () => { expect(0).toBeGreaterThan(process.env.FLA…
+    [90m   |[39m                                        [31m^[39m
+    [90m  3|[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m3 failed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[31m4 failed[39m[22m[2m | [22m[1m[32m3 passed[39m[22m[90m (7)[39m
+[2m   Start at [22m 09:34:56
+[2m   Duration [22m 68ms[2m (tests 34%, import 31%, worker 19%, transform 16%, environment 1%)[22m
+

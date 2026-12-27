@@ -60,4 +60,14 @@ impl PackageManager {
         };
         format!("{program} run {script}")
     }
+
+    pub(super) fn run_of_an_installed_program(self, command: &str) -> String {
+        let runner = match self {
+            Self::Pnpm => "pnpm exec",
+            Self::YarnClassic | Self::YarnBerry => "yarn run",
+            Self::Bun => "bunx",
+            Self::Npm | Self::NpmWithoutALock => "npx",
+        };
+        format!("{runner} {command}")
+    }
 }

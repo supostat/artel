@@ -5,6 +5,7 @@ use artel_proto::{CheckStage, CheckedCopy, CopyProblem, MeasuredCommand, Planned
 use artel_worktree::{CopyError, ProjectCopies};
 
 use crate::finished_command::FinishedCommand;
+use crate::measured_run::MeasuredRun;
 use crate::readiness_progress::ReadinessNews;
 use crate::readiness_stop::ReadinessStop;
 use crate::shell_command_run::ShellCommandRun;
@@ -40,11 +41,11 @@ impl CopiesUnderCheck<'_> {
         copy: CheckedCopy,
         stage: CheckStage,
         commands: &[String],
-    ) -> Vec<MeasuredCommand> {
+    ) -> Vec<MeasuredRun> {
         let stop = self.stop.shell_stop_of(stage);
-        let mut measured_commands = Vec::new();
+        let mut measured_runs = Vec::new();
         if commands.is_empty() || stop.is_requested() {
-            return measured_commands;
+            return measured_runs;
         }
         (self.tell)(ReadinessNews::StageStarted { copy, stage });
         let stage_started = Instant::now();
@@ -66,19 +67,26 @@ impl CopiesUnderCheck<'_> {
             if stop.is_requested() {
                 break;
             }
-            let measured_command = measured(copy, stage, &finished_command);
-            let ends_the_script = stage.is_a_copy_script() && !measured_command.is_green();
+            let measured_run = MeasuredRun {
+                command: measured(copy, stage, &finished_command),
+                output: finished_command.output.clone(),
+            };
+            let ends_the_script = stage.is_a_copy_script() && !measured_run.command.is_green();
             (self.tell)(ReadinessNews::CommandFinished(finished_command));
-            measured_commands.push(measured_command);
+            measured_runs.push(measured_run);
             if ends_the_script {
                 break;
             }
         }
-        measured_commands
+        measured_runs
     }
 
     pub fn take_down(&self, copy: CheckedCopy) -> TakenDownCopy {
-        let commands = self.run(copy, CheckStage::Teardown, &self.planned.teardown);
+        let commands: Vec<MeasuredCommand> = self
+            .run(copy, CheckStage::Teardown, &self.planned.teardown)
+            .into_iter()
+            .map(|run| run.command)
+            .collect();
         let mut problems = Vec::new();
         if !self.stop.is_abandoned() {
             problems.extend(

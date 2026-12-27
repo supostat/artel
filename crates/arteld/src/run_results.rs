@@ -1,13 +1,18 @@
+use artel_core::readiness::GateRun;
 use artel_proto::{
     CheckStage, CopiesPoint, CopyProblem, IsolationPoint, MeasuredCommand, PointState,
-    ReasonNotChecked, RunLimits, RunPoints, TimingPoint,
+    ReasonNotChecked, RepeatabilityPoint, RunLimits, RunPoints, TimingPoint,
 };
 
+#[derive(Default)]
 pub struct RunResults {
     pub has_a_gate: bool,
     pub obstacle: Option<ReasonNotChecked>,
     pub commands: Vec<MeasuredCommand>,
+    pub gate_of_the_first_copy: Vec<GateRun>,
+    pub gate_of_the_second_copy: Vec<GateRun>,
     pub copy_problems: Vec<CopyProblem>,
+    pub setup_that_passes_only_alone: Option<String>,
 }
 
 impl RunResults {
@@ -17,7 +22,7 @@ impl RunResults {
                 state: self.state_of_the_copies(),
                 problems: self.copy_problems.clone(),
             },
-            repeatability: self.state_of_the_repeatability(),
+            repeatability: self.repeatability(),
             timing: TimingPoint {
                 state: self.state_of_the_timing(),
                 limits: (!self.commands.is_empty()).then_some(limits),
@@ -47,15 +52,19 @@ impl RunResults {
         }
     }
 
-    fn state_of_the_repeatability(&self) -> PointState {
-        if !self.has_a_gate {
+    fn repeatability(&self) -> RepeatabilityPoint {
+        let red_commands =
+            GateRun::red_commands_of(&self.gate_of_the_first_copy, &self.gate_of_the_second_copy);
+        let state = if !self.has_a_gate {
             ok_unless(Some(ReasonNotChecked::NoCommands))
-        } else if self.obstacle.is_some()
-            || self.commands_of_the_gate().all(MeasuredCommand::is_green)
-        {
+        } else if red_commands.is_empty() {
             ok_unless(self.obstacle)
         } else {
             PointState::Problem
+        };
+        RepeatabilityPoint {
+            state,
+            red_commands,
         }
     }
 

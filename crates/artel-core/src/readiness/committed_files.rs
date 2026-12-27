@@ -50,6 +50,10 @@ impl CommittedFiles {
             .any(|file| self.contains(file))
     }
 
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.paths.iter().map(String::as_str)
+    }
+
     pub(super) fn has_files_below(&self, directory: &str) -> bool {
         self.paths.iter().any(|path| {
             path.strip_prefix(directory)

@@ -109,7 +109,7 @@ async fn the_second_copy_is_set_up_beside_the_first_and_its_gate_runs_alone() {
     assert_eq!(report.runs.isolation.state, PointState::Ok);
     assert_eq!(report.runs.timing.state, PointState::Ok);
     assert_eq!(
-        report.runs.repeatability,
+        report.runs.repeatability.state,
         PointState::Problem,
         "a red gate is a problem"
     );
@@ -129,7 +129,7 @@ async fn a_green_gate_gives_a_report_with_the_duration_of_every_command_and_the_
     let report = stage.report_of_a_new_check(&mut client).await;
 
     assert!(!report.runs.have_a_problem());
-    assert_eq!(report.runs.repeatability, PointState::Ok);
+    assert_eq!(report.runs.repeatability.state, PointState::Ok);
     assert_eq!(
         outcomes_of(&report),
         [
@@ -310,7 +310,7 @@ async fn a_teardown_that_would_reach_the_main_stack_keeps_the_copies_from_being_
     );
     assert_eq!(refused.runs.copies.state, no_working_copies);
     assert_eq!(refused.runs.timing.state, no_working_copies);
-    assert_eq!(refused.runs.repeatability, no_working_copies);
+    assert_eq!(refused.runs.repeatability.state, no_working_copies);
     assert!(notes_of_the_refused.is_empty());
     assert!(!events_of_the_refused.contains(&"readiness_runs_planned".to_owned()));
     assert_eq!(without_a_teardown.runs.isolation.state, PointState::Ok);
@@ -421,44 +421,7 @@ async fn a_failed_setup_of_the_first_copy_ends_the_runs_after_its_teardown() {
     );
     let setup_failed = not_checked(ReasonNotChecked::SetupFailed);
     assert_eq!(runs.timing.state, setup_failed);
-    assert_eq!(runs.repeatability, setup_failed);
-    assert_eq!(runs.isolation.state, setup_failed);
-    assert_eq!(stage.traces(), traces_before);
-}
-
-#[tokio::test]
-async fn a_failed_setup_of_the_second_copy_leaves_the_measurements_of_the_first() {
-    let stage = ReadinessStage::new();
-    let shared_directory = stage.tasks.root().join("taken-by-a-copy");
-    stage.describe_the_gate(&["note gate"]);
-    stage.tasks.write_project_config(&format!(
-        "[worktree]\nsetup = [\"mkdir '{0}'\"]\nteardown = [\"note teardown; rm -rf '{0}'\"]\n",
-        shared_directory.display()
-    ));
-    let mut client = client_with_the_project(&stage.tasks).await;
-    let traces_before = stage.traces();
-
-    let runs = stage.report_of_a_new_check(&mut client).await.runs;
-
-    assert_eq!(
-        stage.notes(),
-        [
-            "gate in web-check-first of web-check-first",
-            "teardown in web-check-second of web-check-first web-check-second",
-            "teardown in web-check-first of web-check-first",
-        ]
-    );
-    assert!(
-        matches!(
-            runs.copies.problems.as_slice(),
-            [CopyProblem::SetupFailed { copy: SECOND, .. }]
-        ),
-        "{:?}",
-        runs.copies.problems
-    );
-    assert_eq!(runs.timing.state, PointState::Ok);
-    let setup_failed = not_checked(ReasonNotChecked::SetupFailed);
-    assert_eq!(runs.repeatability, setup_failed);
+    assert_eq!(runs.repeatability.state, setup_failed);
     assert_eq!(runs.isolation.state, setup_failed);
     assert_eq!(stage.traces(), traces_before);
 }
@@ -484,7 +447,7 @@ async fn a_failed_teardown_is_a_problem_and_the_copy_is_removed_all_the_same() {
         })
     );
     assert!(stage.notes().is_empty());
-    assert_eq!(runs.repeatability, PointState::Ok);
+    assert_eq!(runs.repeatability.state, PointState::Ok);
     assert_eq!(stage.traces(), traces_before);
     assert!(stage.copies_on_the_disk().is_empty());
 }

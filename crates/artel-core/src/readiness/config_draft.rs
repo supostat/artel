@@ -4,12 +4,16 @@ use std::ops::Range;
 use artel_proto::CommandSource;
 use toml_edit::{Document, Item, Table, TomlError, Value};
 
-use super::{CommittedFiles, FoundCommands, InstructionFile};
+use super::files_worth_protecting::files_worth_protecting;
+use super::proposed_setting::ProposedSetting;
+use super::{CommittedFiles, FoundCommands, InstructionFile, RunsOfTheCheck};
 
 const TITLE: &str = "\
 # Draft of config.toml, made by `artel project check`.
 # A setting stays a comment until the check has seen it work in a working copy.
 ";
+const WORKTREE_SECTION: &str = "worktree";
+const GATE_SECTION: &str = "gate";
 const COMMENT_ABOVE_THE_SETTINGS: &str = "Proposed by `artel project check`:";
 const COMMENT_BELOW_A_SECTION_IN_ONE_LINE: &str =
     "Proposed by `artel project check`, to put inside the braces above:";
@@ -17,6 +21,8 @@ const COMMENT_ABOVE_THE_GATE: &str =
     "The gate belongs to a step of a workflow template and not to this file:";
 const COMMENT_ABOVE_THE_SECRETS: &str =
     "Files that look like secrets, Artel does not read this section yet:";
+const DOUBT_ABOUT_THE_STACK: &str = "the check never starts a stack by itself";
+const DOUBT_ABOUT_THE_PROTECTION: &str = "a change of these files would wait for your answer";
 const START_OF_THE_STACK: &str = "docker compose up -d";
 const STOP_OF_THE_STACK: &str = "docker compose down";
 
@@ -27,12 +33,6 @@ pub struct ConfigDraft<'findings> {
     pub needed_files: &'findings [String],
     pub instruction_files: &'findings [InstructionFile],
     pub secrets: &'findings [String],
-}
-
-struct ProposedSetting {
-    section: &'static str,
-    key: &'static str,
-    values: Vec<String>,
 }
 
 struct Insertion {
@@ -51,75 +51,126 @@ impl ConfigDraft<'_> {
         files_to_copy
     }
 
-    pub fn text(&self, config_of_the_human: Option<&str>) -> Result<String, TomlError> {
+    pub fn text(
+        &self,
+        config_of_the_human: Option<&str>,
+        runs: &RunsOfTheCheck<'_>,
+    ) -> Result<String, TomlError> {
         let config = config_of_the_human.unwrap_or(TITLE);
         let document = Document::parse(config)?;
         let mut insertions = Vec::new();
         let mut sections_to_append = String::new();
-        for section in ["worktree", "gate"] {
-            let settings: Vec<ProposedSetting> = self
-                .settings_of(section)
-                .into_iter()
-                .filter(|setting| !declares(&document, setting))
-                .collect();
+        for (section, mut settings) in [
+            (WORKTREE_SECTION, self.settings_of_the_copies(runs)),
+            (GATE_SECTION, self.settings_of_the_gate(runs)),
+        ] {
+            settings.retain(|setting| !setting.is_declared_in(&document));
             match document.get(section) {
                 None => {
-                    let comments = comments_missing_in(
+                    let lines = lines_missing_in(
                         config,
                         COMMENT_ABOVE_THE_SETTINGS,
-                        settings.iter().map(ProposedSetting::assignment),
+                        &settings,
+                        ProposedSetting::proposal,
                     );
-                    if !comments.is_empty() {
-                        sections_to_append.push_str(&format!("\n[{section}]\n{comments}"));
+                    if !lines.is_empty() {
+                        sections_to_append.push_str(&format!("\n[{section}]\n{lines}"));
                     }
                 }
                 Some(item) => insertions.push(Insertion {
                     position: start_of_the_line_after(config, end_of(item)),
-                    text: comments_for(item, config, &settings),
+                    text: lines_for(item, config, &settings),
                 }),
             }
         }
         let mut draft = with_insertions(config, insertions);
         end_the_last_line(&mut draft);
         draft.push_str(&sections_to_append);
-        draft.push_str(&self.hints_missing_in(config));
+        draft.push_str(&self.hints_missing_in(config, runs));
         Ok(draft)
     }
 
-    fn settings_of(&self, section: &'static str) -> Vec<ProposedSetting> {
-        let has_a_stack = self.files.has_a_compose_file();
-        let stack_command = |command: &str| has_a_stack.then(|| command.to_owned());
-        let values_by_key = match section {
-            "worktree" => vec![
-                (
-                    "setup",
-                    self.found_commands
-                        .setup()
-                        .iter()
-                        .cloned()
-                        .chain(stack_command(START_OF_THE_STACK))
-                        .collect(),
-                ),
-                (
-                    "teardown",
-                    stack_command(STOP_OF_THE_STACK).into_iter().collect(),
-                ),
-                ("copy", self.files_to_copy()),
-            ],
-            _ => vec![("quick", self.found_commands.quick().to_vec())],
-        };
-        values_by_key
-            .into_iter()
-            .filter(|(_, values): &(_, Vec<String>)| !values.is_empty())
-            .map(|(key, values)| ProposedSetting {
-                section,
-                key,
-                values,
-            })
-            .collect()
+    fn settings_of_the_copies(&self, runs: &RunsOfTheCheck<'_>) -> Vec<ProposedSetting> {
+        let installation = self.found_commands.setup();
+        let files_to_copy = self.files_to_copy();
+        let mut settings = Vec::new();
+        if !installation.is_empty() {
+            settings.push(ProposedSetting {
+                section: WORKTREE_SECTION,
+                key: "setup",
+                value: list_of(installation),
+                doubt: runs.doubt_about_the_setup(installation),
+            });
+        }
+        if !files_to_copy.is_empty() {
+            settings.push(ProposedSetting {
+                section: WORKTREE_SECTION,
+                key: "copy",
+                value: list_of(&files_to_copy),
+                doubt: runs.doubt_about_the_files_to_copy(),
+            });
+        }
+        settings.extend(
+            runs.longer_limit_of_a_copy_script()
+                .map(|limit| ProposedSetting::time_limit(WORKTREE_SECTION, limit)),
+        );
+        if self.files.has_a_compose_file() {
+            settings.extend(self.settings_of_the_stack());
+        }
+        settings
     }
 
-    fn hints_missing_in(&self, config: &str) -> String {
+    fn settings_of_the_stack(&self) -> [ProposedSetting; 2] {
+        let mut setup = self.found_commands.setup().to_vec();
+        setup.push(START_OF_THE_STACK.to_owned());
+        [
+            ("setup", list_of(&setup)),
+            ("teardown", list_of(&[STOP_OF_THE_STACK.to_owned()])),
+        ]
+        .map(|(key, value)| ProposedSetting {
+            section: WORKTREE_SECTION,
+            key,
+            value,
+            doubt: Some(DOUBT_ABOUT_THE_STACK.to_owned()),
+        })
+    }
+
+    fn settings_of_the_gate(&self, runs: &RunsOfTheCheck<'_>) -> Vec<ProposedSetting> {
+        let quick_check = self.found_commands.quick();
+        let files_to_protect = files_worth_protecting(self.files);
+        let mut settings = Vec::new();
+        if !quick_check.is_empty() {
+            settings.push(ProposedSetting {
+                section: GATE_SECTION,
+                key: "quick",
+                value: list_of(quick_check),
+                doubt: runs.doubt_about_the_quick_check(quick_check),
+            });
+        }
+        if let Some(test_count) = self.found_commands.test_count() {
+            settings.push(ProposedSetting {
+                section: GATE_SECTION,
+                key: "count",
+                value: Value::from(test_count),
+                doubt: runs.doubt_about_the_test_count(test_count),
+            });
+        }
+        settings.extend(
+            runs.longer_limit_of_a_gate_command()
+                .map(|limit| ProposedSetting::time_limit(GATE_SECTION, limit)),
+        );
+        if !files_to_protect.is_empty() {
+            settings.push(ProposedSetting {
+                section: GATE_SECTION,
+                key: "protect",
+                value: list_of(&files_to_protect),
+                doubt: Some(DOUBT_ABOUT_THE_PROTECTION.to_owned()),
+            });
+        }
+        settings
+    }
+
+    fn hints_missing_in(&self, config: &str, runs: &RunsOfTheCheck<'_>) -> String {
         let gate: Vec<String> = self
             .found_commands
             .gate()
@@ -129,9 +180,14 @@ impl ConfigDraft<'_> {
             .collect();
         let mut hints = String::new();
         if !gate.is_empty() {
+            let doubts: String = gate
+                .iter()
+                .filter_map(|command| runs.doubt_about_the_gate(command))
+                .map(|doubt| format!("\n# Keep in mind, {doubt}."))
+                .collect();
             hints.push_str(&hint_missing_in(
                 config,
-                COMMENT_ABOVE_THE_GATE,
+                &format!("{COMMENT_ABOVE_THE_GATE}{doubts}"),
                 &format!("gate = {}", list_of(&gate)),
             ));
         }
@@ -146,57 +202,56 @@ impl ConfigDraft<'_> {
     }
 }
 
-impl ProposedSetting {
-    fn assignment(&self) -> String {
-        format!("{} = {}", self.key, list_of(&self.values))
-    }
-
-    fn assignment_with_the_section(&self) -> String {
-        format!("{}.{}", self.section, self.assignment())
-    }
+fn list_of(texts: &[String]) -> Value {
+    Value::from_iter(texts.iter().map(String::as_str))
 }
 
-fn list_of(texts: &[String]) -> String {
-    Value::from_iter(texts.iter().map(String::as_str)).to_string()
-}
-
-fn declares(document: &Table, setting: &ProposedSetting) -> bool {
-    document
-        .get(setting.section)
-        .and_then(Item::as_table_like)
-        .is_some_and(|section| section.contains_key(setting.key))
-}
-
-fn comments_for(section: &Item, config: &str, settings: &[ProposedSetting]) -> String {
+fn lines_for(section: &Item, config: &str, settings: &[ProposedSetting]) -> String {
     let is_written_with_dots = section.as_table().is_some_and(Table::is_dotted);
-    let explanation = if section.is_inline_table() {
-        COMMENT_BELOW_A_SECTION_IN_ONE_LINE
-    } else {
-        COMMENT_ABOVE_THE_SETTINGS
-    };
-    let assignments = settings.iter().map(|setting| {
-        if is_written_with_dots {
-            setting.assignment_with_the_section()
+    let (explanation, line_of): (&str, fn(&ProposedSetting) -> String) =
+        if section.is_inline_table() {
+            (
+                COMMENT_BELOW_A_SECTION_IN_ONE_LINE,
+                ProposedSetting::comment,
+            )
+        } else if is_written_with_dots {
+            (
+                COMMENT_ABOVE_THE_SETTINGS,
+                ProposedSetting::proposal_with_the_section,
+            )
         } else {
-            setting.assignment()
-        }
-    });
-    comments_missing_in(config, explanation, assignments)
+            (COMMENT_ABOVE_THE_SETTINGS, ProposedSetting::proposal)
+        };
+    lines_missing_in(config, explanation, settings, line_of)
 }
 
-fn comments_missing_in(
+fn lines_missing_in(
     config: &str,
     explanation: &str,
-    assignments: impl Iterator<Item = String>,
+    settings: &[ProposedSetting],
+    line_of: fn(&ProposedSetting) -> String,
 ) -> String {
-    let comments: String = assignments
-        .map(|assignment| commented(&assignment))
-        .filter(|comment| !config.contains(comment.as_str()))
-        .collect();
-    if comments.is_empty() {
-        comments
+    let (proven, doubtful): (Vec<&ProposedSetting>, Vec<&ProposedSetting>) =
+        settings.iter().partition(|setting| setting.doubt.is_none());
+    let mut lines = String::new();
+    let mut explained_doubt = None;
+    for setting in proven.into_iter().chain(doubtful) {
+        let line = line_of(setting);
+        let is_a_comment_of_the_config = line.starts_with('#') && config.contains(&line);
+        if is_a_comment_of_the_config {
+            continue;
+        }
+        let doubt = setting.doubt.as_deref();
+        if let Some(doubt) = doubt.filter(|_| doubt != explained_doubt) {
+            lines.push_str(&format!("# Not turned on, {doubt}:\n"));
+            explained_doubt = Some(doubt);
+        }
+        lines.push_str(&line);
+    }
+    if lines.is_empty() {
+        lines
     } else {
-        format!("# {explanation}\n{comments}")
+        format!("# {explanation}\n{lines}")
     }
 }
 

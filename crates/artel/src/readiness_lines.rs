@@ -3,12 +3,14 @@ use std::iter;
 use artel_proto::{
     CheckStage, CommandKind, CommandSource, CommandsPoint, CopiesPoint, CopyProblem,
     FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionsPoint, IsolationPoint,
-    MeasuredCommand, NeedOfAFile, NeededFile, PointState, QuickPoints, ReadinessCancellation,
-    ReasonNotChecked, RunLimits, RunPoints, StackNamePlace, TimingPoint,
+    MeasuredCommand, NeedOfAFile, NeededFile, QuickPoints, ReadinessCancellation, RunLimits,
+    RunPoints, StackNamePlace, TimingPoint,
 };
 
 use crate::check_progress_line::{copy_text, outcome_text, stage_text};
 use crate::duration_text::duration_text;
+use crate::point_line::point_line;
+use crate::repeatability_lines::repeatability_lines;
 
 const PLACE_FOR_FILES: &str = "add it to `copy` or `share` of [worktree] in config.toml";
 
@@ -40,7 +42,7 @@ pub fn quick_points_lines(project: &str, points: &QuickPoints) -> Vec<String> {
 pub fn run_points_lines(points: &RunPoints) -> Vec<String> {
     let mut lines = copies_lines(&points.copies);
     lines.extend(timing_lines(&points.timing));
-    lines.push(point_line("repeatability", points.repeatability));
+    lines.extend(repeatability_lines(&points.repeatability));
     lines.extend(isolation_lines(&points.isolation));
     lines
 }
@@ -56,6 +58,9 @@ pub fn copy_problem_line(problem: &CopyProblem) -> String {
                 copy_text(*copy)
             )
         }
+        CopyProblem::SetupNotRepeatable { command } => format!(
+            "\tproblem\tsetup passed in the first copy, but failed in the second copy even without the first one: {command}"
+        ),
         CopyProblem::TeardownFailed { copy, command } => format!(
             "\tproblem\tteardown of the {} failed: {command}",
             copy_text(*copy)
@@ -78,27 +83,6 @@ pub fn cancellation_text(reason: &ReadinessCancellation) -> String {
             "arteld was restarted or the project was taken out of the config".to_owned()
         }
         ReadinessCancellation::Failed { failure } => failure.clone(),
-    }
-}
-
-fn point_line(name: &str, state: PointState) -> String {
-    match state {
-        PointState::Ok => format!("{name}\tok"),
-        PointState::Problem => format!("{name}\tproblem"),
-        PointState::NotChecked { reason } => {
-            format!("{name}\tnot checked\t{}", reason_text(reason))
-        }
-    }
-}
-
-fn reason_text(reason: ReasonNotChecked) -> &'static str {
-    match reason {
-        ReasonNotChecked::NoCommands => "there are no commands to run",
-        ReasonNotChecked::StackNotDescribed => {
-            "config.toml has no `setup`, so the stack of the project is not described"
-        }
-        ReasonNotChecked::NoWorkingCopies => "the check made no working copies",
-        ReasonNotChecked::SetupFailed => "setup of a working copy failed",
     }
 }
 
@@ -286,6 +270,11 @@ fn limits_lines(point: &TimingPoint, limits: RunLimits) -> Vec<String> {
 fn isolation_lines(point: &IsolationPoint) -> Vec<String> {
     let mut lines = vec![point_line("isolation", point.state)];
     lines.extend(point.stack_name.as_ref().map(stack_name_line));
+    lines.extend(point.setup_that_passes_only_alone.as_ref().map(|command| {
+        format!(
+            "\tproblem\tsetup of the second copy failed beside the first copy and passed without it: {command}"
+        )
+    }));
     lines
 }
 

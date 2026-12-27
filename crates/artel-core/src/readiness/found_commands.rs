@@ -16,6 +16,7 @@ pub struct FoundCommands {
     gate: Vec<FoundCommand>,
     quick: Vec<String>,
     setup: Vec<String>,
+    test_count: Option<String>,
     unreadable_sources: Vec<UnreadableSource>,
     build_files_in_subdirectories: Vec<String>,
 }
@@ -47,6 +48,7 @@ impl FoundCommands {
         let mut found = Self {
             quick: quick_check_of(files, &gate),
             setup: installations_for(files, node_project.as_ref()),
+            test_count: test_count_of(files, node_project.as_ref()),
             gate,
             unreadable_sources,
             build_files_in_subdirectories: Vec::new(),
@@ -67,6 +69,10 @@ impl FoundCommands {
 
     pub fn setup(&self) -> &[String] {
         &self.setup
+    }
+
+    pub fn test_count(&self) -> Option<&str> {
+        self.test_count.as_deref()
     }
 
     pub fn unreadable_sources(&self) -> &[UnreadableSource] {
@@ -182,6 +188,15 @@ fn quick_check_of(files: &CommittedFiles, gate: &[FoundCommand]) -> Vec<String> 
         .map(|linter| linter.command.clone())
         .into_iter()
         .collect()
+}
+
+fn test_count_of(files: &CommittedFiles, node_project: Option<&NodeProject>) -> Option<String> {
+    if rust_project::is_at_the_root_of(files) {
+        return Some(rust_project::test_count(files).to_owned());
+    }
+    ruby_project::test_count(files)
+        .map(str::to_owned)
+        .or_else(|| node_project.and_then(NodeProject::test_count))
 }
 
 fn installations_for(files: &CommittedFiles, node_project: Option<&NodeProject>) -> Vec<String> {

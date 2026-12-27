@@ -144,7 +144,7 @@ async fn the_quick_points_of_a_repository_on_the_disk_are_found_and_a_draft_is_m
     assert!(
         report
             .draft
-            .contains("# copy = [\".env\", \"CLAUDE.md\"]\n"),
+            .contains("\ncopy = [\".env\", \"CLAUDE.md\"]\n"),
         "{}",
         report.draft
     );
@@ -180,7 +180,7 @@ async fn without_commands_there_is_no_gate_to_measure_and_only_a_described_setup
     assert_eq!(only_a_setup.runs.timing.commands.len(), 2);
     for runs in [&nothing_to_run.runs, &only_a_setup.runs] {
         assert_eq!(runs.timing.state, no_commands);
-        assert_eq!(runs.repeatability, no_commands);
+        assert_eq!(runs.repeatability.state, no_commands);
     }
 }
 

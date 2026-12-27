@@ -5,10 +5,12 @@ use super::committed_files::PACKAGE_FILE;
 use super::package_manager::PackageManager;
 
 const STUB_WRITTEN_BY_NPM_INIT: &str = "no test specified";
+const VITEST: &str = "vitest";
 
 pub(super) struct NodeProject {
     package_manager: PackageManager,
     scripts: Map<String, Value>,
+    has_vitest: bool,
 }
 
 impl NodeProject {
@@ -25,11 +27,23 @@ impl NodeProject {
         Ok(Some(Self {
             package_manager: PackageManager::of(files),
             scripts,
+            has_vitest: ["dependencies", "devDependencies"]
+                .iter()
+                .any(|dependencies| package[dependencies].get(VITEST).is_some()),
         }))
     }
 
     pub(super) fn installation(&self) -> &'static str {
         self.package_manager.installation()
+    }
+
+    pub(super) fn test_count(&self) -> Option<String> {
+        self.has_vitest.then(|| {
+            let list = self
+                .package_manager
+                .run_of_an_installed_program("vitest list");
+            format!("{list} | grep -c ' > '")
+        })
     }
 
     pub(super) fn run_of(&self, script: &str) -> Option<String> {

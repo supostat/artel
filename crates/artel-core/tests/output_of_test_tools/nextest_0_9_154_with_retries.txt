@@ -1,0 +1,268 @@
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+[32;1m Nextest run[0m ID [1m72942a91-9515-4e43-91d0-e69afaf98bb5[0m with nextest profile: [1mdefault[0m
+[32;1m    Starting[0m [1m9[0m tests across [1m4[0m binaries ([1m1[0m test [33;1mskipped[0m)
+[35;1m  TRY 1 FAIL[0m [   0.006s] (───) [35;1mshop::cart[0m [34;1mis_empty[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    test is_empty ... FAILED
+
+    failures:
+
+    failures:
+        is_empty
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+    [0m
+[35;1m [0m [35;1mstderr[0m [35;1m───[0m
+
+    [0m[31;1mthread 'is_empty' (1499969) panicked at shop/tests/cart.rs:3:5:[0m
+    [31;1massertion failed: std::env::var_os("FLAKY").is_none()[0m
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[35;1m  TRY 1 FAIL[0m [   0.006s] (───) [35;1mshop::cart[0m [34;1madds_wrong[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    test adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+    [0m
+[35;1m [0m [35;1mstderr[0m [35;1m───[0m
+
+    [0m[31;1mthread 'adds_wrong' (1499971) panicked at shop/tests/cart.rs:8:5:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[35;1m  TRY 1 FAIL[0m [   0.006s] (───) [35;1mtill::cart[0m [34;1madds_wrong[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    test adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+[35;1m [0m [35;1mstderr[0m [35;1m───[0m
+
+    [0m[31;1mthread 'adds_wrong' (1499974) panicked at till/tests/cart.rs:3:5:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[32;1m        PASS[0m [   0.006s] (1/9) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1madds[0m
+[35;1m  TRY 1 FAIL[0m [   0.006s] (───) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1madds_wrong[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    failures:
+        not::a_test
+    test tests::adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        tests::adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+[35;1m [0m [35;1mstderr[0m [35;1m───[0m
+
+    [0m[31;1mthread 'tests::adds_wrong' (1499972) panicked at shop/src/lib.rs:19:9:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[35;1m  TRY 1 ABRT[0m [   0.006s] (───) [35;1mshop::cart[0m [34;1maborts[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test[0m
+
+    (test [31;1maborted[0m with signal [1m6[0m: SIGABRT)
+
+[35;1m  TRY 1 FAIL[0m [   0.006s] (───) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1mrefuses[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    test tests::refuses - should panic ... FAILED
+
+    failures:
+
+    ---- tests::refuses stdout ----
+    [0m[31;1mnote: test did not panic as expected at shop/src/lib.rs:24:8[0m
+
+    failures:
+        tests::refuses
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+
+[35;1m  TRY 1 FAIL[0m [   0.008s] (───) [35;1mtill::cart[0m [34;1mpasses_at_the_second_try[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test
+    test passes_at_the_second_try ... FAILED
+
+    failures:
+
+    failures:
+        passes_at_the_second_try
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+[35;1m [0m [35;1mstderr[0m [35;1m───[0m
+
+    [0m[31;1mthread 'passes_at_the_second_try' (1499979) panicked at till/tests/cart.rs:18:9:[0m
+    [31;1mthe first try[0m
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[31;1m  TRY 2 FAIL[0m [   0.005s] (2/9) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1mrefuses[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test
+    test tests::refuses - should panic ... FAILED
+
+    failures:
+
+    ---- tests::refuses stdout ----
+    [0m[31;1mnote: test did not panic as expected at shop/src/lib.rs:24:8[0m
+
+    failures:
+        tests::refuses
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+
+[31;1m  TRY 2 ABRT[0m [   0.005s] (3/9) [35;1mshop::cart[0m [34;1maborts[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test[0m
+
+    (test [31;1maborted[0m with signal [1m6[0m: SIGABRT)
+
+[31;1m  TRY 2 FAIL[0m [   0.005s] (4/9) [35;1mshop::cart[0m [34;1madds_wrong[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test
+    test adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+    [0m
+[31;1m [0m [31;1mstderr[0m [31;1m───[0m
+
+    [0m[31;1mthread 'adds_wrong' (1499995) panicked at shop/tests/cart.rs:8:5:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[31;1m  TRY 2 FAIL[0m [   0.006s] (5/9) [35;1mshop::cart[0m [34;1mis_empty[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test
+    test is_empty ... FAILED
+
+    failures:
+
+    failures:
+        is_empty
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+    [0m
+[31;1m [0m [31;1mstderr[0m [31;1m───[0m
+
+    [0m[31;1mthread 'is_empty' (1499998) panicked at shop/tests/cart.rs:3:5:[0m
+    [31;1massertion failed: std::env::var_os("FLAKY").is_none()[0m
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[31;1m  TRY 2 FAIL[0m [   0.006s] (6/9) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1madds_wrong[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test
+    failures:
+        not::a_test
+    test tests::adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        tests::adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+[31;1m [0m [31;1mstderr[0m [31;1m───[0m
+
+    [0m[31;1mthread 'tests::adds_wrong' (1500000) panicked at shop/src/lib.rs:19:9:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[31;1m  TRY 2 FAIL[0m [   0.006s] (7/9) [35;1mtill::cart[0m [34;1madds_wrong[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test
+    test adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+    [0m
+[31;1m [0m [31;1mstderr[0m [31;1m───[0m
+
+    [0m[31;1mthread 'adds_wrong' (1499999) panicked at till/tests/cart.rs:3:5:[0m
+    [31;1massertion `left == right` failed[0m
+      left: 2
+     right: 1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace[0m
+
+[33;1m  TRY 2 PASS[0m [   0.005s] (8/9) [35;1mtill::cart[0m [34;1mpasses_at_the_second_try[0m
+[35;1mTRY 1 TRMNTG[0m [>  1.000s] (───) [35;1mtill::cart[0m [34;1mhangs[0m
+[35;1m   TRY 1 TMT[0m [   1.004s] (───) [35;1mtill::cart[0m [34;1mhangs[0m
+[35;1m [0m [35;1mstdout[0m [35;1m───[0m
+
+    running 1 test[0m
+
+    (test [31;1mtimed out[0m)
+
+[31;1mTRY 2 TRMNTG[0m [>  1.000s] (───) [35;1mtill::cart[0m [34;1mhangs[0m
+[31;1m   TRY 2 TMT[0m [   1.005s] (9/9) [35;1mtill::cart[0m [34;1mhangs[0m
+[31;1m [0m [31;1mstdout[0m [31;1m───[0m
+
+    running 1 test[0m
+
+    (test [31;1mtimed out[0m)
+
+────────────
+[31;1m     Summary[0m [   2.012s] [1m9[0m tests run: [1m2[0m [32;1mpassed[0m ([1m1[0m [33;1mflaky[0m), [1m6[0m [31;1mfailed[0m, [1m1[0m [31;1mtimed out[0m, [1m1[0m [33;1mskipped[0m
+[33;1m   FLAKY 2/2[0m [   0.005s] (8/9) [35;1mtill::cart[0m [34;1mpasses_at_the_second_try[0m
+[31;1m  TRY 2 FAIL[0m [   0.005s] (2/9) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1mrefuses[0m
+[31;1m  TRY 2 ABRT[0m [   0.005s] (3/9) [35;1mshop::cart[0m [34;1maborts[0m
+[31;1m  TRY 2 FAIL[0m [   0.005s] (4/9) [35;1mshop::cart[0m [34;1madds_wrong[0m
+[31;1m  TRY 2 FAIL[0m [   0.006s] (5/9) [35;1mshop::cart[0m [34;1mis_empty[0m
+[31;1m  TRY 2 FAIL[0m [   0.006s] (6/9) [35;1mshop[0m [36mtests[0m[36m::[0m[34;1madds_wrong[0m
+[31;1m  TRY 2 FAIL[0m [   0.006s] (7/9) [35;1mtill::cart[0m [34;1madds_wrong[0m
+[31;1m   TRY 2 TMT[0m [   1.005s] (9/9) [35;1mtill::cart[0m [34;1mhangs[0m
+[31;1merror[0m: test run failed

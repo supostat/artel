@@ -1,0 +1,125 @@
+   Compiling till v0.1.0 (/samples/rust/till)
+   Compiling shop v0.1.0 (/samples/rust/shop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src/lib.rs (target/debug/deps/shop-72344a9db306dd7d)
+
+running 3 tests
+test tests::adds ... ok
+test tests::refuses - should panic ... FAILED
+test tests::adds_wrong ... FAILED
+
+failures:
+
+---- tests::refuses stdout ----
+note: test did not panic as expected at shop/src/lib.rs:24:8
+---- tests::adds_wrong stdout ----
+failures:
+    not::a_test
+
+thread 'tests::adds_wrong' (1496641) panicked at shop/src/lib.rs:19:9:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::adds_wrong
+    tests::refuses
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p shop --lib`
+     Running tests/cart.rs (target/debug/deps/cart-32b915ae0988506b)
+
+running 4 tests
+test is_slow ... ignored
+test aborts ... ok
+test is_empty ... ok
+test adds_wrong ... FAILED
+
+failures:
+
+---- adds_wrong stdout ----
+
+thread 'adds_wrong' (1496645) panicked at shop/tests/cart.rs:8:5:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    adds_wrong
+
+test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p shop --test cart`
+     Running unittests src/lib.rs (target/debug/deps/till-5ea10e244c68e279)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cart.rs (target/debug/deps/cart-1b494406a7bac8c1)
+
+running 3 tests
+test hangs ... ok
+test adds_wrong ... FAILED
+test passes_at_the_second_try ... ok
+
+failures:
+
+---- adds_wrong stdout ----
+
+thread 'adds_wrong' (1496650) panicked at till/tests/cart.rs:3:5:
+assertion `left == right` failed
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    adds_wrong
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p till --test cart`
+   Doc-tests shop
+
+running 1 test
+test shop/src/lib.rs - (line 1) ... FAILED
+
+failures:
+
+---- shop/src/lib.rs - (line 1) stdout ----
+Test executable failed (exit status: 101).
+
+stderr:
+
+thread 'main' (1496706) panicked at /tmp/rustdoctestNG3iOC/doctest_bundle_2024.rs:6:1:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+
+failures:
+    shop/src/lib.rs - (line 1)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.13s; merged doctests compilation took 0.13s
+error: doctest failed, to rerun pass `-p shop --doc`
+   Doc-tests till
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 4 targets failed:
+    `-p shop --lib`
+    `-p shop --test cart`
+    `-p till --test cart`
+    `-p shop --doc`

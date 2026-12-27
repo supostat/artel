@@ -23,6 +23,7 @@ mod feed_scope;
 mod finished_command;
 mod hidden_command;
 mod led_readiness_check;
+mod measured_run;
 mod operator_server;
 mod operator_socket;
 mod printed_test_count;
