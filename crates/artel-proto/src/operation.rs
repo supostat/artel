@@ -2,9 +2,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
-    AttentionAnswer, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove, ResponseError,
-    ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate, TaskList,
-    TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
+    AttentionAnswer, CheckedProject, EventsSubscribe, Hello, ProjectAdd, QueueEdit, QueueRemove,
+    ResponseError, ReviewRemark, SessionSend, SessionSetMode, StatsGates, TaskAddress, TaskCreate,
+    TaskList, TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -12,6 +12,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 const HELLO: &str = "hello";
 const PROJECT_ADD: &str = "project.add";
 const PROJECT_LIST: &str = "project.list";
+const PROJECT_CHECK: &str = "project.check";
+const PROJECT_CHECK_STOP: &str = "project.check_stop";
+const PROJECT_READINESS: &str = "project.readiness";
 const AGENT_LIST: &str = "agent.list";
 const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 const TASK_CREATE: &str = "task.create";
@@ -41,6 +44,9 @@ pub enum Operation {
     Hello(Hello),
     ProjectAdd(ProjectAdd),
     ProjectList,
+    ProjectCheck(CheckedProject),
+    ProjectCheckStop(CheckedProject),
+    ProjectReadiness(CheckedProject),
     AgentList,
     EventsSubscribe(EventsSubscribe),
     TaskCreate(TaskCreate),
@@ -72,6 +78,9 @@ impl Operation {
             Self::Hello(_) => HELLO,
             Self::ProjectAdd(_) => PROJECT_ADD,
             Self::ProjectList => PROJECT_LIST,
+            Self::ProjectCheck(_) => PROJECT_CHECK,
+            Self::ProjectCheckStop(_) => PROJECT_CHECK_STOP,
+            Self::ProjectReadiness(_) => PROJECT_READINESS,
             Self::AgentList => AGENT_LIST,
             Self::EventsSubscribe(_) => EVENTS_SUBSCRIBE,
             Self::TaskCreate(_) => TASK_CREATE,
@@ -103,6 +112,9 @@ impl Operation {
             Self::Hello(hello) => serde_json::to_value(hello),
             Self::ProjectAdd(project_add) => serde_json::to_value(project_add),
             Self::ProjectList | Self::AgentList | Self::AttentionList => Ok(Value::Null),
+            Self::ProjectCheck(checked_project)
+            | Self::ProjectCheckStop(checked_project)
+            | Self::ProjectReadiness(checked_project) => serde_json::to_value(checked_project),
             Self::EventsSubscribe(events_subscribe) => serde_json::to_value(events_subscribe),
             Self::TaskCreate(task_create) => serde_json::to_value(task_create),
             Self::TaskReopen(task_reopen) => serde_json::to_value(task_reopen),
@@ -132,6 +144,9 @@ impl Operation {
             HELLO => params_of(method, params).map(Self::Hello),
             PROJECT_ADD => params_of(method, params).map(Self::ProjectAdd),
             PROJECT_LIST => without_params(method, &params).map(|()| Self::ProjectList),
+            PROJECT_CHECK => params_of(method, params).map(Self::ProjectCheck),
+            PROJECT_CHECK_STOP => params_of(method, params).map(Self::ProjectCheckStop),
+            PROJECT_READINESS => params_of(method, params).map(Self::ProjectReadiness),
             AGENT_LIST => without_params(method, &params).map(|()| Self::AgentList),
             EVENTS_SUBSCRIBE => params_of(method, params).map(Self::EventsSubscribe),
             TASK_CREATE => params_of(method, params).map(Self::TaskCreate),

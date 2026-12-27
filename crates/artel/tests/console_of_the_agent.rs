@@ -38,7 +38,10 @@ fn agent_cannot_approve_its_own_step_with_the_console_and_the_human_can() {
     let stage = TaskStage::with_one_agent(arteld(), "self-approval");
     stage.write_workflow("feature", STEP_FOR_THE_HUMAN);
     write_the_script_that_approves_the_step(&stage);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     printed_by(
         &stage,
         &["task", "create", "web", "feature", "Add the cursor"],

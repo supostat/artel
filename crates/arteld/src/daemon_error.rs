@@ -139,6 +139,15 @@ pub enum DaemonError {
         "the branch of task {task} could not be brought up to date with the main branch: {failure}"
     )]
     BranchNotSynchronized { task: TaskAddress, failure: String },
+    #[error("project `{project}` has no readiness report yet: run `artel project check {project}`")]
+    NoReadinessReport { project: String },
+    #[error("no readiness check of project `{project}` runs now")]
+    NoRunningReadinessCheck { project: String },
+    #[error("a draft cannot be made from config.toml of the project: {source}")]
+    ConfigWithoutADraft {
+        #[source]
+        source: toml_edit::TomlError,
+    },
     #[error("an event cannot be written as a frame of the operator channel: {source}")]
     UnwritableFrame {
         #[source]
@@ -186,6 +195,8 @@ impl DaemonError {
                 | Self::EmptyMessage
                 | Self::CopyOfOpenTask { .. }
                 | Self::CopyHoldsUncommittedChanges { .. }
+                | Self::NoReadinessReport { .. }
+                | Self::NoRunningReadinessCheck { .. }
         )
     }
 }

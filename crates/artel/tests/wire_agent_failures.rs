@@ -34,7 +34,10 @@ fi
 const TASK_ON_ITS_STEP: &str = "web/1\ton step implement\tAdd the cursor\n";
 
 fn register_the_project_and_create_the_task(stage: &TaskStage) {
-    printed_by(stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     let created = printed_by(
         stage,
         &["task", "create", "web", "feature", "Add the cursor"],

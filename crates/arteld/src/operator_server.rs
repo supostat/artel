@@ -5,6 +5,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::daemon::Daemon;
 use crate::operator_socket::OperatorSocket;
+use crate::readiness_progress::ReadinessProgress;
 use crate::stop_signals::StopSignals;
 use crate::work_report::WorkReport;
 
@@ -17,6 +18,7 @@ pub async fn serve(
     socket: OperatorSocket,
     mut daemon: Daemon,
     mut received_reports: UnboundedReceiver<WorkReport>,
+    mut received_readiness_progress: UnboundedReceiver<ReadinessProgress>,
     mut stop_signals: StopSignals,
 ) {
     let (from_clients, mut received_from_clients) = mpsc::unbounded_channel();
@@ -39,6 +41,9 @@ pub async fn serve(
             },
             Some(report) = received_reports.recv() => {
                 tokio::task::block_in_place(|| daemon.take_report(report));
+            }
+            Some(progress) = received_readiness_progress.recv() => {
+                tokio::task::block_in_place(|| daemon.take_readiness_progress(progress));
             }
         }
     }

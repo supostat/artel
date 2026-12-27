@@ -11,6 +11,7 @@ use super::{CheckedCommit, CopyError, CopySettings, TaskCopy, UncommittedChanges
 const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
 const PLACE_OF_LOCAL_BRANCHES: &str = "refs/heads/";
 const PLACE_OF_REMOTE_BRANCHES: &str = "refs/remotes/";
+const LOCKS_GIT_CAN_DO_WITHOUT: &str = "GIT_OPTIONAL_LOCKS";
 
 #[derive(Debug, Clone)]
 pub struct ProjectCopies {
@@ -119,6 +120,28 @@ impl ProjectCopies {
 
     pub fn checked_commit(&self) -> Result<CheckedCommit, CopyError> {
         CheckedCommit::at(&self.repository, self.start_point())
+    }
+
+    pub fn count_uncommitted_files_of_the_repository(&self) -> Result<usize, CopyError> {
+        let changes = self
+            .git()
+            .with_variable(LOCKS_GIT_CAN_DO_WITHOUT, "0")
+            .output_of(&[
+                "status",
+                "--porcelain",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+            ])?;
+        Ok(changes.split_terminator('\0').count())
+    }
+
+    pub fn bring_into_a_copy(&self, path: &str) -> bool {
+        self.settings
+            .share()
+            .iter()
+            .chain(self.settings.copy())
+            .any(|brought| Path::new(path).starts_with(brought))
     }
 
     pub fn setup(&self) -> &[String] {

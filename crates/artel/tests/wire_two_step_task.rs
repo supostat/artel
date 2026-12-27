@@ -197,7 +197,10 @@ fn task_of_two_steps_is_led_from_the_terminal_to_done_and_leaves_no_traces_of_th
         fs::read_to_string(repository.join(".git/config")).unwrap();
     let main_before_the_task = git(&repository, &["rev-parse", "main"]);
 
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     stage.write_workflow("feature", PLAN_IN_A_DIALOG_THEN_IMPLEMENT);
     let created = printed_by(
         &stage,

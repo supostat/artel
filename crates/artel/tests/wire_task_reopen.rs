@@ -82,7 +82,10 @@ fn closed_task_goes_on_twice_and_ends_as_one_branch_on_top_of_main() {
     let stage = TaskStage::with_one_agent(arteld(), "task-reopen");
     stage.write_workflow("feature", FEATURE);
     stage.write_workflow("rework", REWORK);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
 
     printed_by(
         &stage,

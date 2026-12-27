@@ -8,12 +8,13 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::{
-    AttentionAnswer, ChosenAnswer, ClientError, DaemonFrame, DaemonGreeting, EventFeed,
-    EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy, ListedGateTally,
+    AttentionAnswer, CheckedProject, ChosenAnswer, ClientError, DaemonFrame, DaemonGreeting,
+    EventFeed, EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy, ListedGateTally,
     ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation, PROTOCOL_VERSION,
-    ProjectAdd, QueueEdit, QueueRemove, Request, Response, Restoration, RestorePoint, ReviewRemark,
-    SessionSend, SessionSetMode, ShownTask, StatsGates, StepMode, Subscription, TaskAddress,
-    TaskCreate, TaskList, TaskReopen, TaskRestore, WorktreeList, WorktreeRemove,
+    ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response, Restoration,
+    RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode, ShownTask,
+    StatsGates, StepMode, Subscription, TaskAddress, TaskCreate, TaskList, TaskReopen, TaskRestore,
+    WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -62,6 +63,36 @@ impl OperatorClient {
 
     pub async fn list_projects(&mut self) -> Result<Vec<ListedProject>, ClientError> {
         self.call(Operation::ProjectList).await
+    }
+
+    pub async fn check_project(
+        &mut self,
+        project: &str,
+    ) -> Result<RunningReadinessCheck, ClientError> {
+        self.call(Operation::ProjectCheck(CheckedProject {
+            project: project.to_owned(),
+        }))
+        .await
+    }
+
+    pub async fn stop_project_check(
+        &mut self,
+        project: &str,
+    ) -> Result<RunningReadinessCheck, ClientError> {
+        self.call(Operation::ProjectCheckStop(CheckedProject {
+            project: project.to_owned(),
+        }))
+        .await
+    }
+
+    pub async fn project_readiness(
+        &mut self,
+        project: &str,
+    ) -> Result<ReadinessReport, ClientError> {
+        self.call(Operation::ProjectReadiness(CheckedProject {
+            project: project.to_owned(),
+        }))
+        .await
     }
 
     pub async fn list_agents(&mut self) -> Result<Vec<ListedAgent>, ClientError> {

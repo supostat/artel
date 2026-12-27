@@ -56,7 +56,10 @@ const EVENTS_OF_THE_COURSE: [&str; 7] = [
 ];
 
 fn register_the_project_and_create_the_task(stage: &TaskStage) {
-    printed_by(stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     printed_by(
         stage,
         &["task", "create", "web", "feature", "Add the cursor"],

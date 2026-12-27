@@ -27,7 +27,11 @@ mod printed_test_count;
 mod processes_of_the_earlier_daemon;
 mod project_repository;
 mod provider_pause;
+mod readiness_check;
+mod readiness_history;
+mod readiness_progress;
 mod reasons_by_agent;
+mod recorded_readiness_report;
 mod saved_checkpoint;
 mod session_briefing;
 mod session_command;
@@ -83,8 +87,21 @@ async fn serve_until_stopped(config_directory: Option<PathBuf>) -> Result<(), Da
         config_directory.unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
     let stop_signals = StopSignals::listen()?;
     let (reports, received_reports) = mpsc::unbounded_channel();
-    let daemon = Daemon::start(&config_directory, &home_directory, reports)?;
+    let (readiness_progress, received_readiness_progress) = mpsc::unbounded_channel();
+    let daemon = Daemon::start(
+        &config_directory,
+        &home_directory,
+        reports,
+        readiness_progress,
+    )?;
     let socket = OperatorSocket::bind(daemon.operator_socket())?;
-    operator_server::serve(socket, daemon, received_reports, stop_signals).await;
+    operator_server::serve(
+        socket,
+        daemon,
+        received_reports,
+        received_readiness_progress,
+        stop_signals,
+    )
+    .await;
     Ok(())
 }

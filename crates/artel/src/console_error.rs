@@ -27,6 +27,8 @@ pub enum ConsoleError {
     NoRestorePoint,
     #[error("no answer is given: pass --option or --text")]
     NoAnswer,
+    #[error("the readiness check of `{project}` gave no report: {reason}")]
+    CheckCancelled { project: String, reason: String },
     #[error("output: {0}")]
     Output(#[from] io::Error),
     #[error("the runtime of the command could not start: {source}")]

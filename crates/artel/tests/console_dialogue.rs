@@ -34,7 +34,10 @@ fi
 
 fn stage_with_a_task(stage: TaskStage, steps: &str) -> TaskStage {
     stage.write_workflow("feature", steps);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     printed_by(
         &stage,
         &["task", "create", "web", "feature", "Add the cursor"],

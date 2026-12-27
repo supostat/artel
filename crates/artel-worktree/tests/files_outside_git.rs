@@ -287,3 +287,15 @@ fn commit_to_check_is_the_base_of_the_task_copies() {
 
     assert_eq!(commit.id(), base);
 }
+
+#[test]
+fn copies_bring_the_named_paths_and_what_lies_below_them() {
+    let copies = DemoRepository::new().copies("copy = [\".env\"]\nshare = [\"config\"]\n");
+
+    for path in [".env", "config", "config/local.toml"] {
+        assert!(copies.bring_into_a_copy(path), "{path}");
+    }
+    for path in [".env.local", "configuration.toml", "app/config/local.toml"] {
+        assert!(!copies.bring_into_a_copy(path), "{path}");
+    }
+}

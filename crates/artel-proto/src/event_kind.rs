@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AttentionReason, CheckKind, CheckedBranch, ContinuedTask, CopyScript, FinishedSync,
-    MessageDelivery, PermissionOption, ProviderFailure, SignalSource, StepMode, SyncMethod,
-    SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    MessageDelivery, PermissionOption, ProviderFailure, QuickPoints, ReadinessCancellation,
+    RunPoints, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
+    WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +254,12 @@ pub enum EventKind {
         reason: String,
     },
     ToolStepDone,
+    ReadinessStarted,
+    ReadinessPointsFound(QuickPoints),
+    ReadinessFinished(RunPoints),
+    ReadinessCancelled {
+        reason: ReadinessCancellation,
+    },
     #[serde(other)]
     Unrecognized,
 }

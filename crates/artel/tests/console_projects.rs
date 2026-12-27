@@ -131,7 +131,10 @@ fn a_project_registered_by_artel_survives_a_restart_of_the_daemon() {
     let repository = stage.repository("demo-repository");
     let expected_list = format!("demo\t{}\n", repository.display());
 
-    let registered = printed_by(&stage, &["project", "add", "demo", "demo-repository"]);
+    let registered = printed_by(
+        &stage,
+        &["project", "add", "demo", "demo-repository", "--no-check"],
+    );
     let listed = printed_by(&stage, &["project", "list"]);
     daemon.stop();
     let _restarted_daemon = stage.start_daemon();
@@ -152,8 +155,14 @@ fn the_feed_prints_the_events_of_the_journals_one_per_line() {
     let repository = stage.repository("demo-repository");
     stage.repository("other-repository");
     let revision_at_the_start = stage.data_revision();
-    printed_by(&stage, &["project", "add", "demo", "demo-repository"]);
-    printed_by(&stage, &["project", "add", "other", "other-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "demo", "demo-repository", "--no-check"],
+    );
+    printed_by(
+        &stage,
+        &["project", "add", "other", "other-repository", "--no-check"],
+    );
     change_the_settings(&stage, "first");
 
     let whole_feed = printed_by(&stage, &["feed"]);
@@ -213,7 +222,10 @@ fn the_followed_feed_keeps_printing_events_as_they_are_written() {
     let stage = stage();
     let _daemon = stage.start_daemon();
     stage.repository("demo-repository");
-    printed_by(&stage, &["project", "add", "demo", "demo-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "demo", "demo-repository", "--no-check"],
+    );
 
     let followed_feed = follow_the_feed(&stage);
     let lines_of_the_journal = [followed_feed.next_line(), followed_feed.next_line()];

@@ -1,4 +1,6 @@
-use artel_proto::{CommandKind, CommandSource, FoundCommand, UnreadableSource};
+use artel_proto::{
+    CommandKind, CommandSource, CommandsPoint, FoundCommand, PointState, UnreadableSource,
+};
 
 use super::committed_files::{JUSTFILES_IN_SEARCH_ORDER, MAKEFILES_IN_SEARCH_ORDER, PACKAGE_FILE};
 use super::node_project::NodeProject;
@@ -7,6 +9,7 @@ use super::{CommittedFiles, ProjectGates, justfile, makefile, ruby_project, rust
 
 const KINDS_IN_THE_ORDER_OF_THE_GATE: [CommandKind; 3] =
     [CommandKind::Build, CommandKind::Tests, CommandKind::Linter];
+const KINDS_A_GATE_SHOULD_HAVE: [CommandKind; 2] = [CommandKind::Tests, CommandKind::Linter];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundCommands {
@@ -72,6 +75,26 @@ impl FoundCommands {
 
     pub fn build_files_in_subdirectories(&self) -> &[String] {
         &self.build_files_in_subdirectories
+    }
+
+    pub fn point(&self) -> CommandsPoint {
+        let has_a_problem = self.lack(CommandKind::Tests) || !self.unreadable_sources.is_empty();
+        CommandsPoint {
+            state: if has_a_problem {
+                PointState::Problem
+            } else {
+                PointState::Ok
+            },
+            gate: self.gate.clone(),
+            quick: self.quick.clone(),
+            setup: self.setup.clone(),
+            missing: KINDS_A_GATE_SHOULD_HAVE
+                .into_iter()
+                .filter(|kind| self.lack(*kind))
+                .collect(),
+            unreadable: self.unreadable_sources.clone(),
+            build_files_in_subdirectories: self.build_files_in_subdirectories.clone(),
+        }
     }
 
     pub fn lack(&self, kind: CommandKind) -> bool {

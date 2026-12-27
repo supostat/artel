@@ -2,6 +2,7 @@ mod branch_check;
 mod branch_sync;
 mod command_lists;
 mod dialogue_operations;
+mod readiness_operations;
 mod step_check;
 mod task_execution;
 mod task_operations;
@@ -38,6 +39,8 @@ use crate::hidden_command::HiddenCommand;
 use crate::operator_socket::OperatorSocket;
 use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
+use crate::readiness_history::ReadinessHistory;
+use crate::readiness_progress::ReadinessProgress;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
 use crate::work_report::WorkReport;
@@ -57,7 +60,10 @@ pub struct Daemon {
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
     tasks: BTreeMap<TaskAddress, TaskRun>,
+    readiness: BTreeMap<String, ReadinessHistory>,
+    running_readiness_checks: BTreeMap<String, u64>,
     reports: UnboundedSender<WorkReport>,
+    readiness_progress: UnboundedSender<ReadinessProgress>,
     bridge_program: PathBuf,
     last_session_serial: u64,
     last_command_list_serial: u64,
@@ -90,6 +96,7 @@ impl Daemon {
         config_directory: &Path,
         home_directory: &Path,
         reports: UnboundedSender<WorkReport>,
+        readiness_progress: UnboundedSender<ReadinessProgress>,
     ) -> Result<Self, DaemonError> {
         let settings = SharedSettings::load(config_directory, home_directory)?;
         let data_directory_to_serve = DataDirectory::at(settings.data_directory());
@@ -117,7 +124,10 @@ impl Daemon {
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            readiness: BTreeMap::new(),
+            running_readiness_checks: BTreeMap::new(),
             reports,
+            readiness_progress,
             bridge_program,
             last_session_serial: 0,
             last_command_list_serial: 0,
@@ -131,6 +141,7 @@ impl Daemon {
         }
         daemon.take_over(journals_of_the_earlier_daemon);
         daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
+        daemon.cancel_the_readiness_checks_nobody_leads()?;
         daemon.record_the_copies_replaced_before_the_stop();
         daemon.drive_every_task();
         Ok(daemon)
@@ -218,6 +229,11 @@ impl Daemon {
             Operation::Hello(hello) => self.greet(connection, &hello),
             Operation::ProjectAdd(project_add) => self.add_project(project_add),
             Operation::ProjectList => Answer::of(self.listed_projects()),
+            Operation::ProjectCheck(checked_project) => self.check_project(checked_project),
+            Operation::ProjectCheckStop(checked_project) => {
+                self.stop_project_check(&checked_project)
+            }
+            Operation::ProjectReadiness(checked_project) => self.show_readiness(&checked_project),
             Operation::AgentList => Answer::of(self.listed_agents()),
             Operation::EventsSubscribe(events_subscribe) => {
                 self.subscribe(connection, events_subscribe)
@@ -299,6 +315,7 @@ impl Daemon {
         if let Some(settings_changed) = settings_changed {
             self.record_in_every_journal(&settings_changed)?;
         }
+        self.cancel_the_readiness_checks_nobody_leads()?;
         self.drive_every_task();
         Answer::of(ListedProject {
             name,
@@ -430,6 +447,10 @@ impl Daemon {
                 .retain(|project, _| settings.project(project).is_some());
             self.tasks
                 .retain(|task, _| settings.project(&task.project).is_some());
+            self.readiness
+                .retain(|project, _| settings.project(project).is_some());
+            self.running_readiness_checks
+                .retain(|project, _| settings.project(project).is_some());
         }
         let anything_changed = shared_config_changed || config_revision != self.config_revision;
         self.config_revision = config_revision;
@@ -447,6 +468,7 @@ impl Daemon {
             return Ok(false);
         };
         self.record_in_every_journal(&settings_changed)?;
+        self.cancel_the_readiness_checks_nobody_leads()?;
         Ok(true)
     }
 
@@ -488,6 +510,10 @@ impl Daemon {
                     self.tasks.insert(address, run);
                 }
             }
+            self.readiness.insert(
+                project.clone(),
+                ReadinessHistory::of(&events_written_earlier),
+            );
             self.journals.insert(project, journal);
         }
     }
@@ -528,6 +554,9 @@ impl Daemon {
             if task.project == event.project {
                 run.apply(&event);
             }
+        }
+        if let Some(readiness) = self.readiness.get_mut(project) {
+            readiness.apply(&event);
         }
         let event_line = DaemonFrame::Event(Box::new(event.clone()))
             .to_line()

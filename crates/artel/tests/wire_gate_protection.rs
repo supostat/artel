@@ -103,7 +103,10 @@ fn outcome_of_the_task(events: &[Event]) -> Option<TaskOutcome> {
 #[test]
 fn task_passes_every_stop_of_the_gate_protection_and_is_done() {
     let stage = stage_with_two_tests();
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     printed_by(
         &stage,
         &["task", "create", "web", "feature", "Add the cursor"],

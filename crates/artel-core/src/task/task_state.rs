@@ -642,6 +642,10 @@ impl TaskState {
             | EventKind::AgentRejected { .. }
             | EventKind::SessionLoaded { .. }
             | EventKind::AgentMessage
+            | EventKind::ReadinessStarted
+            | EventKind::ReadinessPointsFound(_)
+            | EventKind::ReadinessFinished(_)
+            | EventKind::ReadinessCancelled { .. }
             | EventKind::Unrecognized => {}
         }
         self.forget_the_failed_engagement_unless_a_turn_is_due();

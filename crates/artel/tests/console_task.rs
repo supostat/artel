@@ -76,7 +76,10 @@ fn stage_with_a_task(scenario: &str, steps: &str) -> TaskStage {
 
 fn create_a_task_on(stage: &TaskStage, steps: &str) {
     stage.write_workflow("feature", steps);
-    printed_by(stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     let created = printed_by(
         stage,
         &["task", "create", "web", "feature", "Add the cursor"],
@@ -557,7 +560,10 @@ fn task_is_created_on_an_existing_branch_and_a_wrong_name_is_refused_with_the_re
     let stage = TaskStage::with_one_agent(arteld(), "work-committed-at-once");
     git(&stage.repository(), &["branch", "--quiet", "feature/login"]);
     stage.write_workflow("feature", STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
     let create_on = |branch: &str| {
         artel(
             &stage,
@@ -608,7 +614,10 @@ fn commits_made_before_the_task_are_counted_and_named_apart_from_the_new_ones() 
     git(&repository, &["switch", "--quiet", "main"]);
     let author = git(&repository, &["log", "-1", "--format=%an", "feature/login"]);
     stage.write_workflow("feature", STEP_WITHOUT_A_GATE_FOR_THE_FEATURE);
-    printed_by(&stage, &["project", "add", "web", "web-repository"]);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
 
     printed_by(
         &stage,

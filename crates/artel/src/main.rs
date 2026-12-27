@@ -1,6 +1,7 @@
 mod agent_command;
 mod attention_command;
 mod attention_lines;
+mod check_arguments;
 mod command;
 mod command_line;
 mod console_error;
@@ -10,7 +11,9 @@ mod gate_tally_line;
 mod message_lines;
 mod mode_argument;
 mod project_command;
+mod project_operations;
 mod queue_command;
+mod readiness_lines;
 mod review_command;
 mod session_command;
 mod stats_command;
@@ -20,9 +23,8 @@ mod wire_name;
 mod worktree_command;
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::{Write, stdout};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use artel_core::data_directory::DataDirectory;
@@ -43,7 +45,7 @@ use copy_line::copy_line;
 use feed_line::feed_line;
 use gate_tally_line::gate_tally_line;
 use message_lines::message_lines;
-use project_command::ProjectCommand;
+use project_operations::run_project_command;
 use queue_command::QueueCommand;
 use review_command::ReviewCommand;
 use session_command::SessionCommand;
@@ -60,7 +62,7 @@ fn main() -> ExitCode {
         .map_err(|source| ConsoleError::RuntimeNotStarted { source })
         .and_then(|runtime| runtime.block_on(run(command_line)));
     match outcome {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(exit_code) => exit_code,
         Err(error) => {
             eprintln!("artel: {error}");
             ExitCode::FAILURE
@@ -68,7 +70,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
+async fn run(command_line: CommandLine) -> Result<ExitCode, ConsoleError> {
     if let Some(agent) = std::env::var_os(VARIABLE_WITH_THE_NAME_OF_THE_AGENT) {
         return Err(ConsoleError::StartedByAnAgent {
             agent: agent.to_string_lossy().into_owned(),
@@ -82,10 +84,9 @@ async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
     let operator_socket = DataDirectory::at(settings.data_directory()).operator_socket();
     let client = OperatorClient::connect(&operator_socket).await?;
     match command_line.command {
-        Command::Project(ProjectCommand::Add { name, path }) => {
-            add_project(client, &name, &path).await
+        Command::Project(project_command) => {
+            return run_project_command(client, project_command).await;
         }
-        Command::Project(ProjectCommand::List) => list_projects(client).await,
         Command::Agent(AgentCommand::List) => list_agents(client).await,
         Command::Task(task_command) => run_task_command(client, task_command).await,
         Command::Attention(attention_command) => {
@@ -103,31 +104,8 @@ async fn run(command_line: CommandLine) -> Result<(), ConsoleError> {
             after,
             follow,
         } => print_feed(client, project, after, follow).await,
-    }
-}
-
-async fn add_project(
-    mut client: OperatorClient,
-    name: &str,
-    path: &Path,
-) -> Result<(), ConsoleError> {
-    let repository = fs::canonicalize(path).map_err(|source| ConsoleError::ProjectPath {
-        path: path.to_owned(),
-        source,
-    })?;
-    let registered = client.add_project(name, &repository).await?;
-    print_line(&format!(
-        "registered {} at {}",
-        registered.name,
-        registered.path.display()
-    ))
-}
-
-async fn list_projects(mut client: OperatorClient) -> Result<(), ConsoleError> {
-    for project in client.list_projects().await? {
-        print_line(&format!("{}\t{}", project.name, project.path.display()))?;
-    }
-    Ok(())
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn list_agents(mut client: OperatorClient) -> Result<(), ConsoleError> {
