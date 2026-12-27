@@ -4,7 +4,8 @@ mod loaded_settings;
 use artel_core::readiness::{ConfigDraft, InstructionFile, RunsOfTheCheck, secrets_among};
 use artel_core::settings::ProjectSettings;
 use artel_proto::{
-    CheckStage, CheckedCopy, MeasuredCommand, PointState, ReasonNotChecked, RunLimits, TimingPoint,
+    CheckStage, CheckedCopy, MeasuredCommand, MentionedVariable, PointState, ReasonNotChecked,
+    RunLimits, TimingPoint,
 };
 use committed_repository::{committed, found_in, instructions};
 use loaded_settings::loaded;
@@ -116,6 +117,7 @@ fn draft_after(
         needed_files: &needed_files,
         instruction_files,
         secrets: &secrets_among(needed_files.iter().map(String::as_str)),
+        variables_not_passed: &[],
     }
     .text(
         config_of_the_human,
@@ -203,7 +205,7 @@ fn draft_of_a_check_without_runs_turns_nothing_on_and_says_why() {
 # Keep in mind, the check did not run `npm run lint`.
 # gate = [\"npm run test\", \"npm run lint\"]
 
-# Files that look like secrets, Artel does not read this section yet:
+# Files that look like secrets, Artel does not read `secret` of this section yet:
 # [safety]
 # secret = [\".env\"]
 "
@@ -403,7 +405,7 @@ quick = [\"npm run lint\"]
 # The gate belongs to a step of a workflow template and not to this file:
 # gate = [\"npm run test\", \"npm run lint\"]
 
-# Files that look like secrets, Artel does not read this section yet:
+# Files that look like secrets, Artel does not read `secret` of this section yet:
 # [safety]
 # secret = [\".env\"]
 "
@@ -742,4 +744,109 @@ fn repository_without_findings_leaves_the_config_as_it_was() {
     let config = "sync = \"ask\"\n";
 
     assert_eq!(draft_of(&[], &[], &[], Some(config)), config);
+}
+
+fn draft_with_variables(names: &[&str], config_of_the_human: Option<&str>) -> String {
+    let variables_not_passed: Vec<MentionedVariable> = names
+        .iter()
+        .map(|name| MentionedVariable {
+            name: (*name).to_owned(),
+            file: "config/database.yml".to_owned(),
+        })
+        .collect();
+    ConfigDraft {
+        files: &committed(&[]),
+        found_commands: &found_in(&[]),
+        needed_files: &[],
+        instruction_files: &[],
+        secrets: &[".env".to_owned()],
+        variables_not_passed: &variables_not_passed,
+    }
+    .text(
+        config_of_the_human,
+        &RunsOfTheCheck {
+            timing: &TimingPoint {
+                state: PointState::Ok,
+                limits: None,
+                commands: Vec::new(),
+            },
+            quick_check_limit_milliseconds: MINUTE,
+            copies_got_the_files_of_the_draft: false,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn variables_the_check_went_without_are_proposed_in_a_comment() {
+    let draft = draft_with_variables(&["DATABASE_URL", "QUEUE_URL"], None);
+
+    assert_eq!(
+        draft,
+        "\
+# Draft of config.toml, made by `artel project check`.
+# A setting stays a comment until the check has seen it work in a working copy.
+
+[safety]
+# Proposed by `artel project check`:
+# Not turned on, the check went without these variables:
+# env = [\"DATABASE_URL\", \"QUEUE_URL\"]
+
+# Files that look like secrets, Artel does not read `secret` of this section yet:
+# [safety]
+# secret = [\".env\"]
+"
+    );
+    assert!(loaded(&draft).environment_variables().is_empty());
+    assert_eq!(
+        loaded(&with_accepted(&draft, &["env = "])).environment_variables(),
+        ["DATABASE_URL", "QUEUE_URL"]
+    );
+    assert_eq!(
+        draft_with_variables(&["DATABASE_URL", "QUEUE_URL"], Some(&draft)),
+        draft
+    );
+}
+
+#[test]
+fn list_of_the_human_is_not_touched_by_the_draft() {
+    for config in [
+        "[safety]\nenv = [\"CACHE_URL\"] # my own\n",
+        "[safety]\nenv = []\n",
+        "safety = { env = [\"CACHE_URL\"] }\n",
+        "safety.env = [\"CACHE_URL\"]\n",
+    ] {
+        let draft = draft_with_variables(&["DATABASE_URL"], Some(config));
+
+        assert!(draft.starts_with(config), "{draft}");
+        assert!(!draft.contains("DATABASE_URL"), "{draft}");
+    }
+}
+
+#[test]
+fn variables_are_proposed_inside_the_section_the_human_already_has() {
+    let beside_the_section = draft_with_variables(&["DATABASE_URL"], Some("[safety]\n"));
+    let in_one_line = draft_with_variables(&["DATABASE_URL"], Some("safety = {}\n"));
+
+    assert!(
+        beside_the_section.starts_with(
+            "[safety]\n\
+             # Proposed by `artel project check`:\n\
+             # Not turned on, the check went without these variables:\n\
+             # env = [\"DATABASE_URL\"]\n"
+        ),
+        "{beside_the_section}"
+    );
+    assert!(
+        in_one_line.starts_with(
+            "safety = {}\n\
+             # Proposed by `artel project check`, to put inside the braces above:\n\
+             # Not turned on, the check went without these variables:\n\
+             # env = [\"DATABASE_URL\"]\n"
+        ),
+        "{in_one_line}"
+    );
+    for draft in [beside_the_section, in_one_line] {
+        assert!(loaded(&draft).environment_variables().is_empty());
+    }
 }

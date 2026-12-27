@@ -1,12 +1,13 @@
 use artel_agents::SessionEvent;
 use artel_proto::{CheckedBranch, SyncMethod, TaskAddress};
-use artel_worktree::{ScriptOutcome, SyncOutcome};
+use artel_worktree::SyncOutcome;
 use jiff::Timestamp;
 
 use crate::checked_step::CheckedStep;
 use crate::command_purpose::CommandPurpose;
 use crate::copy_preparation::CopyPreparation;
 use crate::finished_command::FinishedCommand;
+use crate::finished_copy_script::FinishedCopyScript;
 use crate::saved_checkpoint::SavedCheckpoint;
 use crate::session_engagement::SessionEngagement;
 
@@ -17,7 +18,7 @@ pub struct WorkReport {
 
 pub enum WorkNews {
     CopyPrepared(CopyPreparation),
-    CopyFolded(Result<ScriptOutcome, String>),
+    CopyFolded(FinishedCopyScript),
     SessionEngaged {
         session: u64,
         engagement: SessionEngagement,

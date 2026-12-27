@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandsPoint, FilesOutsideGitPoint, InstructionsPoint, PointState};
+use crate::{CommandsPoint, EnvironmentPoint, FilesOutsideGitPoint, InstructionsPoint, PointState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuickPoints {
@@ -11,6 +11,8 @@ pub struct QuickPoints {
     pub commands: CommandsPoint,
     pub files_outside_git: FilesOutsideGitPoint,
     pub instructions: InstructionsPoint,
+    #[serde(default = "EnvironmentPoint::of_a_report_without_the_point")]
+    pub environment: EnvironmentPoint,
 }
 
 impl QuickPoints {
@@ -19,6 +21,7 @@ impl QuickPoints {
             self.commands.state,
             self.files_outside_git.state,
             self.instructions.state,
+            self.environment.state,
         ]
         .contains(&PointState::Problem)
     }

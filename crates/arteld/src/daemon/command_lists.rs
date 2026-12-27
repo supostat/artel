@@ -159,13 +159,14 @@ impl Daemon {
         purpose: CommandPurpose,
         finished_command: FinishedCommand,
     ) -> Result<(), DaemonError> {
+        let output = finished_command.output();
         let FinishedCommand {
             command,
             exit_code,
             timed_out,
             tests,
             duration_milliseconds,
-            output,
+            ..
         } = finished_command;
         if self.run(task)?.runs_commands(command_list) {
             let result = match purpose {

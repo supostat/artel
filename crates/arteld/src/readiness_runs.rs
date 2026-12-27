@@ -105,7 +105,8 @@ impl ReadinessRuns<'_> {
         for run in self.copies.run(copy, CheckStage::Gate, self.gate) {
             gate_runs.push(GateRun::new(
                 &run.command,
-                &run.output,
+                &run.printed,
+                run.hint.as_deref(),
                 self.output_tail_lines,
             ));
             results.commands.push(run.command);

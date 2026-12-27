@@ -7,4 +7,5 @@ pub enum ReasonNotChecked {
     StackNotDescribed,
     NoWorkingCopies,
     SetupFailed,
+    ReportWithoutThePoint,
 }

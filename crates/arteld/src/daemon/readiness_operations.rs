@@ -16,7 +16,6 @@ use jiff::Timestamp;
 
 use super::{Answer, Daemon};
 use crate::daemon_error::DaemonError;
-use crate::finished_command::FinishedCommand;
 use crate::led_readiness_check::LedReadinessCheck;
 use crate::readiness_check::ReadinessCheck;
 use crate::readiness_cleanup::ReadinessCleanup;
@@ -185,9 +184,10 @@ impl Daemon {
         stop.cancel(reason.clone());
         let cleanup = ReadinessCleanup {
             copies,
-            environment: ListedEnvironment::of_commands(&planned.environment_variables, |name| {
-                env::var_os(name)
-            }),
+            environment: ListedEnvironment::of_commands(
+                &planned.environment_variables,
+                env::vars_os(),
+            ),
             planned,
             stop: Arc::clone(&stop),
             reason,
@@ -292,24 +292,20 @@ impl Daemon {
                 None,
                 None,
             ),
-            ReadinessNews::CommandFinished(FinishedCommand {
-                command,
-                exit_code,
-                timed_out,
-                tests,
-                duration_milliseconds,
-                output,
-            }) => (
-                EventKind::CheckCommandFinished {
-                    check: CheckKind::Readiness,
-                    command,
-                    exit_code,
-                    timed_out,
-                    tests,
-                },
-                Some(duration_milliseconds),
-                Some(output).filter(|output| !output.is_empty()),
-            ),
+            ReadinessNews::CommandFinished(finished_command) => {
+                let output = finished_command.output();
+                (
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::Readiness,
+                        command: finished_command.command,
+                        exit_code: finished_command.exit_code,
+                        timed_out: finished_command.timed_out,
+                        tests: finished_command.tests,
+                    },
+                    Some(finished_command.duration_milliseconds),
+                    Some(output).filter(|output| !output.is_empty()),
+                )
+            }
             ReadinessNews::Finished { runs, draft } => {
                 (EventKind::ReadinessFinished(*runs), None, Some(draft))
             }

@@ -22,6 +22,7 @@ mod earlier_session;
 mod earlier_task;
 mod feed_scope;
 mod finished_command;
+mod finished_copy_script;
 mod finished_step;
 mod hidden_command;
 mod led_readiness_check;

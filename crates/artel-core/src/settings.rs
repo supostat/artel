@@ -37,5 +37,6 @@ pub use settings_error::SettingsError;
 pub use shared_settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
 pub use stage::Stage;
 
+pub(crate) use named_variables::can_be_named_in_a_list;
 pub(crate) use table_reader::TableReader;
 pub(crate) use time_limit::time_limit_text;

@@ -110,13 +110,7 @@ impl DaemonStage {
     }
 
     pub fn start_daemon_with_only(&self, variables: &[(&str, OsString)]) -> RunningDaemon {
-        let process = self
-            .daemon_command()
-            .env_clear()
-            .envs(variables.iter().cloned())
-            .spawn()
-            .unwrap();
-        self.listening_daemon(process)
+        self.listening_daemon(self.daemon_process_with_only(variables))
     }
 
     fn listening_daemon(&self, mut process: Child) -> RunningDaemon {
@@ -222,22 +216,23 @@ impl DaemonStage {
     }
 
     fn daemon_process(&self) -> Child {
-        self.daemon_command()
-            .env("HOME", self.home_directory())
-            .env("PATH", self.path_with_the_programs())
-            .spawn()
-            .unwrap()
+        self.daemon_process_with_only(&[
+            ("HOME", self.home_directory().into_os_string()),
+            ("PATH", self.path_with_the_programs()),
+        ])
     }
 
-    fn daemon_command(&self) -> Command {
-        let mut command = Command::new(&self.arteld);
-        command
+    fn daemon_process_with_only(&self, variables: &[(&str, OsString)]) -> Child {
+        Command::new(&self.arteld)
             .arg("--config-dir")
             .arg(self.config_directory())
+            .env_clear()
+            .envs(variables.iter().cloned())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        command
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
     }
 }
 

@@ -102,13 +102,16 @@ impl TaskCopy {
         watch: &impl ScriptWatch,
     ) -> Result<ScriptOutcome, CopyError> {
         let mut output = String::new();
+        let mut start_of_the_last_command = 0;
         for command in commands {
             if watch.stop_is_requested() || watch.time_is_up() {
                 return Ok(ScriptOutcome::of_a_stopped_script(
                     watch.time_is_up(),
                     output,
+                    start_of_the_last_command,
                 ));
             }
+            start_of_the_last_command = output.len();
             output.push_str(&format!("$ {command}\n"));
             let EndedCommand {
                 exit_code,
@@ -131,13 +134,22 @@ impl TaskCopy {
                 return Ok(ScriptOutcome::of_a_stopped_script(
                     watch.time_is_up(),
                     output,
+                    start_of_the_last_command,
                 ));
             }
             if exit_code != Some(0) {
-                return Ok(ScriptOutcome::of_a_script_that_ended(exit_code, output));
+                return Ok(ScriptOutcome::of_a_script_that_ended(
+                    exit_code,
+                    output,
+                    start_of_the_last_command,
+                ));
             }
         }
-        Ok(ScriptOutcome::of_a_script_that_ended(Some(0), output))
+        Ok(ScriptOutcome::of_a_script_that_ended(
+            Some(0),
+            output,
+            start_of_the_last_command,
+        ))
     }
 
     pub fn head_commit(&self) -> Result<String, CopyError> {

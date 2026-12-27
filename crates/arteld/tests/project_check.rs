@@ -8,8 +8,9 @@ use std::fs;
 use std::process::Command;
 
 use artel_proto::{
-    CommandKind, CommandSource, Event, EventKind, FixedStackName, NeedOfAFile, NeededFile,
-    OperatorClient, PointState, ReadinessCancellation, ReasonNotChecked, StackNamePlace,
+    CommandKind, CommandSource, EnvironmentPoint, Event, EventKind, FixedStackName,
+    MentionedVariable, NeedOfAFile, NeededFile, OperatorClient, PointState, ReadinessCancellation,
+    ReasonNotChecked, StackNamePlace,
 };
 use daemon_stage::{git, write};
 use held_repository::HeldRepository;
@@ -285,6 +286,78 @@ async fn a_stack_name_of_the_daemon_counts_only_when_the_commands_get_it() {
             place: StackNamePlace::EnvironmentOfTheDaemon,
         })
     );
+}
+
+#[tokio::test]
+async fn variables_that_the_commit_names_but_the_commands_do_not_get_are_remarks_and_a_draft() {
+    let mut stage = stage();
+    stage.stop_daemon();
+    let variables = [
+        ("HOME", stage.stage.home_directory().into_os_string()),
+        ("PATH", stage.stage.path_with_the_programs()),
+        ("DATABASE_URL", OsString::from(SECRET_VALUE)),
+        ("QUEUE_URL", OsString::from(SECRET_VALUE)),
+        ("MAIL_URL", OsString::from(SECRET_VALUE)),
+    ];
+    stage.start_daemon_again_with_only(&variables);
+    stage.commit_into_repository("app/models.py", "url = os.environ['DATABASE_URL']\n");
+    stage.commit_into_repository("config/db.yml", "url: $DATABASE_URL\nqueue: $queue_url\n");
+    stage.commit_into_repository(".gitignore", "QUEUE_URL\n");
+    stage.commit_into_repository(".dockerignore", "MAIL_URL\n");
+    let mut client = client_with_the_project(&stage).await;
+
+    finished_check(&stage, &mut client).await;
+    let without_a_list = soon(client.project_readiness(PROJECT)).await.unwrap();
+    stage.write_project_config("[safety]\nenv = [\"DATABASE_URL\", \"CACHE_URL\"]\n");
+    finished_check(&stage, &mut client).await;
+    let with_a_list = soon(client.project_readiness(PROJECT)).await.unwrap();
+
+    let names =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    assert_eq!(
+        without_a_list.quick.environment,
+        EnvironmentPoint {
+            state: PointState::Ok,
+            passed: names(&["HOME", "PATH"]),
+            named_but_not_set: Vec::new(),
+            not_passed: vec![MentionedVariable {
+                name: "DATABASE_URL".to_owned(),
+                file: "app/models.py".to_owned(),
+            }],
+        }
+    );
+    assert_eq!(
+        with_a_list.quick.environment,
+        EnvironmentPoint {
+            state: PointState::Ok,
+            passed: names(&["DATABASE_URL", "HOME", "PATH"]),
+            named_but_not_set: names(&["CACHE_URL"]),
+            not_passed: Vec::new(),
+        }
+    );
+    assert!(
+        without_a_list
+            .draft
+            .contains("\n[safety]\n# Proposed by `artel project check`:\n# Not turned on, the check went without these variables:\n# env = [\"DATABASE_URL\"]\n"),
+        "{}",
+        without_a_list.draft
+    );
+    assert!(
+        with_a_list
+            .draft
+            .starts_with("[safety]\nenv = [\"DATABASE_URL\", \"CACHE_URL\"]\n")
+            && !with_a_list.draft.contains("# env"),
+        "{}",
+        with_a_list.draft
+    );
+    for report in [&without_a_list, &with_a_list] {
+        assert!(
+            !serde_json::to_string(&report.quick)
+                .unwrap()
+                .contains(SECRET_VALUE)
+        );
+        assert!(!report.draft.contains(SECRET_VALUE));
+    }
 }
 
 #[tokio::test]

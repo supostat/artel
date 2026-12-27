@@ -1,7 +1,7 @@
 use std::iter;
 use std::ops::Range;
 
-use artel_proto::CommandSource;
+use artel_proto::{CommandSource, MentionedVariable};
 use toml_edit::{Document, Item, Table, TomlError, Value};
 
 use super::files_worth_protecting::files_worth_protecting;
@@ -14,15 +14,17 @@ const TITLE: &str = "\
 ";
 const WORKTREE_SECTION: &str = "worktree";
 const GATE_SECTION: &str = "gate";
+const SAFETY_SECTION: &str = "safety";
 const COMMENT_ABOVE_THE_SETTINGS: &str = "Proposed by `artel project check`:";
 const COMMENT_BELOW_A_SECTION_IN_ONE_LINE: &str =
     "Proposed by `artel project check`, to put inside the braces above:";
 const COMMENT_ABOVE_THE_GATE: &str =
     "The gate belongs to a step of a workflow template and not to this file:";
 const COMMENT_ABOVE_THE_SECRETS: &str =
-    "Files that look like secrets, Artel does not read this section yet:";
+    "Files that look like secrets, Artel does not read `secret` of this section yet:";
 const DOUBT_ABOUT_THE_STACK: &str = "the check never starts a stack by itself";
 const DOUBT_ABOUT_THE_PROTECTION: &str = "a change of these files would wait for your answer";
+const DOUBT_ABOUT_THE_VARIABLES: &str = "the check went without these variables";
 const START_OF_THE_STACK: &str = "docker compose up -d";
 const STOP_OF_THE_STACK: &str = "docker compose down";
 
@@ -33,6 +35,7 @@ pub struct ConfigDraft<'findings> {
     pub needed_files: &'findings [String],
     pub instruction_files: &'findings [InstructionFile],
     pub secrets: &'findings [String],
+    pub variables_not_passed: &'findings [MentionedVariable],
 }
 
 struct Insertion {
@@ -63,6 +66,7 @@ impl ConfigDraft<'_> {
         for (section, mut settings) in [
             (WORKTREE_SECTION, self.settings_of_the_copies(runs)),
             (GATE_SECTION, self.settings_of_the_gate(runs)),
+            (SAFETY_SECTION, self.settings_of_the_safety()),
         ] {
             settings.retain(|setting| !setting.is_declared_in(&document));
             match document.get(section) {
@@ -168,6 +172,23 @@ impl ConfigDraft<'_> {
             });
         }
         settings
+    }
+
+    fn settings_of_the_safety(&self) -> Vec<ProposedSetting> {
+        if self.variables_not_passed.is_empty() {
+            return Vec::new();
+        }
+        let names: Vec<String> = self
+            .variables_not_passed
+            .iter()
+            .map(|variable| variable.name.clone())
+            .collect();
+        vec![ProposedSetting {
+            section: SAFETY_SECTION,
+            key: "env",
+            value: list_of(&names),
+            doubt: Some(DOUBT_ABOUT_THE_VARIABLES.to_owned()),
+        }]
     }
 
     fn hints_missing_in(&self, config: &str, runs: &RunsOfTheCheck<'_>) -> String {

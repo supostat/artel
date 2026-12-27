@@ -5,8 +5,9 @@ use artel_proto::{
 };
 
 use super::failed_tests::failed_tests_in;
-use super::text_without_terminal_codes::text_without_terminal_codes;
+use crate::environment::output_with_a_hint;
 use crate::task::last_lines;
+use crate::text_without_terminal_codes::text_without_terminal_codes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRun {
@@ -17,7 +18,12 @@ pub struct GateRun {
 }
 
 impl GateRun {
-    pub fn new(measured: &MeasuredCommand, output: &str, output_tail_lines: u32) -> Self {
+    pub fn new(
+        measured: &MeasuredCommand,
+        output: &str,
+        hint: Option<&str>,
+        output_tail_lines: u32,
+    ) -> Self {
         let went_to_its_end = measured.exit_code.is_some();
         Self {
             command: measured.command.clone(),
@@ -27,7 +33,10 @@ impl GateRun {
             } else {
                 BTreeSet::new()
             },
-            output_tail: last_lines(&text_without_terminal_codes(output), output_tail_lines),
+            output_tail: last_lines(
+                &text_without_terminal_codes(&output_with_a_hint(output, hint)),
+                output_tail_lines,
+            ),
         }
     }
 

@@ -1,15 +1,14 @@
 use artel_core::environment::ListedEnvironment;
 use artel_proto::{SavedWork, ShownCopy, UncommittedWork};
-use artel_worktree::{
-    CopyError, ProjectCopies, ScriptOutcome, ScriptWatch, TaskCopy, UncommittedChanges,
-};
+use artel_worktree::{CopyError, ProjectCopies, ScriptWatch, TaskCopy, UncommittedChanges};
 
 use crate::branch_for_the_copy::BranchForTheCopy;
+use crate::finished_copy_script::FinishedCopyScript;
 
 pub struct CopyPreparation {
     pub replaced_copy_is_gone: bool,
     pub copy_new_to_the_journal: Option<ShownCopy>,
-    pub setup: Result<ScriptOutcome, String>,
+    pub setup: FinishedCopyScript,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,7 +32,7 @@ impl CopyPreparation {
                 return Self {
                     replaced_copy_is_gone: false,
                     copy_new_to_the_journal: None,
-                    setup: Err(format!(
+                    setup: FinishedCopyScript::that_could_not_run(format!(
                         "the working copy of the earlier task could not be removed: {failure}"
                     )),
                 };
@@ -46,16 +45,21 @@ impl CopyPreparation {
                     return Self {
                         replaced_copy_is_gone,
                         copy_new_to_the_journal: None,
-                        setup: Err(format!("the working copy could not be created: {failure}")),
+                        setup: FinishedCopyScript::that_could_not_run(format!(
+                            "the working copy could not be created: {failure}"
+                        )),
                     };
                 }
             };
         Self {
             replaced_copy_is_gone,
             copy_new_to_the_journal,
-            setup: copy
-                .run_script(copies.setup(), environment.variables(), watch)
-                .map_err(|failure| format!("setup could not run: {failure}")),
+            setup: FinishedCopyScript::of(&copy, copies.setup(), environment, watch)
+                .unwrap_or_else(|failure| {
+                    FinishedCopyScript::that_could_not_run(format!(
+                        "setup could not run: {failure}"
+                    ))
+                }),
         }
     }
 }

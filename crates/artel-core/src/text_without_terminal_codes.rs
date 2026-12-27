@@ -1,7 +1,7 @@
 const ESCAPE: char = '\u{1b}';
 const START_OF_A_CONTROL_SEQUENCE: char = '[';
 
-pub(super) fn text_without_terminal_codes(text: &str) -> String {
+pub(crate) fn text_without_terminal_codes(text: &str) -> String {
     let mut plain_text = String::with_capacity(text.len());
     let mut characters = text.chars();
     while let Some(character) = characters.next() {

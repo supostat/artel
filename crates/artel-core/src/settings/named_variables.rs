@@ -30,6 +30,10 @@ pub(super) fn read_named_variables(
     }
 }
 
+pub(crate) fn can_be_named_in_a_list(variable: &str) -> bool {
+    is_a_name_without_a_value(variable) && !is_set_by_the_harness(variable)
+}
+
 fn is_a_name_without_a_value(variable: &str) -> bool {
     !variable.trim().is_empty() && !variable.contains('=')
 }

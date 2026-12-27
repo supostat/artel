@@ -40,13 +40,23 @@ impl ShellCommandRun<'_> {
                 tests: None,
                 output: format!("the command could not run: {failure}\n"),
             });
+        let duration = started.elapsed();
+        let timed_out = exit_code.is_none() && self.stop.time_is_up();
+        let is_stopped_by_the_human = self.stop.is_requested() && !timed_out;
+        let hint = if exit_code == Some(0) || is_stopped_by_the_human {
+            None
+        } else {
+            self.environment
+                .hint_after_a_failure(&format!("{}\n{output}", self.command))
+        };
         FinishedCommand {
             command: self.command.to_owned(),
             exit_code,
-            timed_out: exit_code.is_none() && self.stop.time_is_up(),
+            timed_out,
             tests,
-            duration_milliseconds: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            output,
+            duration_milliseconds: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+            printed: output,
+            hint,
         }
     }
 

@@ -6,4 +6,5 @@ pub mod journal;
 pub mod readiness;
 pub mod settings;
 pub mod task;
+mod text_without_terminal_codes;
 pub mod workflow;

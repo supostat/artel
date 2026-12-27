@@ -71,6 +71,10 @@ fn failed_command_returns_its_output_and_code_and_the_next_one_does_not_run() {
         outcome.output(),
         "$ echo before\nbefore\n$ echo broken >&2; exit 3\nbroken\n"
     );
+    assert_eq!(
+        outcome.last_command_and_its_output(),
+        "$ echo broken >&2; exit 3\nbroken\n"
+    );
     assert!(!copy.directory().join("never.log").exists());
 }
 

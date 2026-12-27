@@ -57,6 +57,8 @@ files outside git\tok
 instructions\tok
 \tfile\tCLAUDE.md
 \tremark\tCLAUDE.md does not reach the working copy of a task: add it to `copy` or `share` of [worktree] in config.toml
+environment\tok
+\tpassed\tHOME, PATH
 ";
 
 const UNSTABLE_TEST: &str = "\
@@ -83,7 +85,7 @@ quick = [\"make lint\"]
 # Keep in mind, `make test` failed in the second copy.
 # gate = [\"make build\", \"make test\", \"make lint\"]
 
-# Files that look like secrets, Artel does not read this section yet:
+# Files that look like secrets, Artel does not read `secret` of this section yet:
 # [safety]
 # secret = [\".env\"]
 ";
@@ -187,6 +189,7 @@ fn a_new_project_is_led_from_its_registration_through_an_unstable_test_to_a_chec
             "commands\tok",
             "files outside git\tok",
             "instructions\tok",
+            "environment\tok",
             "working copies\tok",
             "timing\tok",
             "repeatability\tok",

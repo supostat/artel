@@ -18,7 +18,6 @@ mod runs_of_the_check;
 mod rust_project;
 mod secret_files;
 mod stack_name;
-mod text_without_terminal_codes;
 mod tool_call;
 
 pub use agent_instructions::differences_from_the_checked_commands;

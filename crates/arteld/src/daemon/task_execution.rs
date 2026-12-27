@@ -24,6 +24,7 @@ use crate::changes_of_the_copy::ChangesOfTheCopy;
 use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
+use crate::finished_copy_script::FinishedCopyScript;
 use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
 use crate::saved_checkpoint::SavedCheckpoint;
@@ -119,7 +120,7 @@ impl Daemon {
         let project_settings = self.project_settings(project)?;
         Ok(ListedEnvironment::of_commands(
             project_settings.environment_variables(),
-            |name| env::var_os(name),
+            env::vars_os(),
         ))
     }
 
@@ -293,9 +294,13 @@ impl Daemon {
         thread::spawn(move || {
             let teardown = copy_of_task(&copies, task.task)
                 .and_then(|copy| {
-                    copy.run_script(copies.teardown(), environment.variables(), &watch)
+                    FinishedCopyScript::of(&copy, copies.teardown(), &environment, &watch)
                 })
-                .map_err(|failure| format!("teardown could not run: {failure}"));
+                .unwrap_or_else(|failure| {
+                    FinishedCopyScript::that_could_not_run(format!(
+                        "teardown could not run: {failure}"
+                    ))
+                });
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyFolded(teardown),
@@ -425,24 +430,7 @@ impl Daemon {
                     return Ok(());
                 }
                 run.work = None;
-                let (exit_code, timed_out, output) = match teardown {
-                    Ok(outcome) => (
-                        outcome.exit_code(),
-                        outcome.timed_out(),
-                        outcome.output().to_owned(),
-                    ),
-                    Err(failure) => (None, false, failure),
-                };
-                self.handle(
-                    task,
-                    TaskCommand::RecordCopyScript {
-                        script: CopyScript::Teardown,
-                        exit_code,
-                        timed_out,
-                    },
-                    Some(output.as_bytes()),
-                )?;
-                Ok(())
+                self.record_copy_script(task, CopyScript::Teardown, &teardown)
             }
             WorkNews::SessionEngaged {
                 session,
@@ -542,22 +530,23 @@ impl Daemon {
             )?;
             self.record(&task.project, copy_created, None)?;
         }
-        let (exit_code, timed_out, output) = match preparation.setup {
-            Ok(outcome) => (
-                outcome.exit_code(),
-                outcome.timed_out(),
-                outcome.output().to_owned(),
-            ),
-            Err(failure) => (None, false, failure),
-        };
+        self.record_copy_script(task, CopyScript::Setup, &preparation.setup)
+    }
+
+    fn record_copy_script(
+        &mut self,
+        task: &TaskAddress,
+        script: CopyScript,
+        finished_script: &FinishedCopyScript,
+    ) -> Result<(), DaemonError> {
         self.handle(
             task,
             TaskCommand::RecordCopyScript {
-                script: CopyScript::Setup,
-                exit_code,
-                timed_out,
+                script,
+                exit_code: finished_script.exit_code,
+                timed_out: finished_script.timed_out,
             },
-            Some(output.as_bytes()),
+            Some(finished_script.output.as_bytes()),
         )?;
         Ok(())
     }

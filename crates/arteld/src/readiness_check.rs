@@ -10,9 +10,9 @@ use artel_core::readiness::{
     differences_from_the_checked_commands, secrets_among,
 };
 use artel_proto::{
-    CommandsPoint, FilesOutsideGitPoint, FixedStackName, InstructionsPoint, IsolationPoint,
-    NeedOfAFile, NeededFile, PlannedRuns, PointState, QuickPoints, ReadinessCancellation,
-    ReasonNotChecked, RunLimits,
+    CommandsPoint, EnvironmentPoint, FilesOutsideGitPoint, FixedStackName, InstructionsPoint,
+    IsolationPoint, MentionedVariable, NeedOfAFile, NeededFile, PlannedRuns, PointState,
+    QuickPoints, ReadinessCancellation, ReasonNotChecked, RunLimits,
 };
 use artel_worktree::{CheckedCommit, FilesOutsideGit, ProjectCopies};
 
@@ -49,6 +49,7 @@ struct Findings {
     instruction_files: Vec<InstructionFile>,
     secrets: Vec<String>,
     text_of_the_env_file: Option<String>,
+    variables_not_passed: Vec<MentionedVariable>,
 }
 
 impl ReadinessCheck {
@@ -224,6 +225,7 @@ impl ReadinessCheck {
             files_outside_git,
             secrets,
             text_of_the_env_file: None,
+            variables_not_passed: self.mentioned_variables_not_passed(commit)?,
         };
         if findings.files.contains(ENV_FILE) {
             findings.text_of_the_env_file = commit.text_of(ENV_FILE)?;
@@ -231,6 +233,17 @@ impl ReadinessCheck {
             findings.text_of_the_env_file = self.text_on_the_disk(ENV_FILE)?;
         }
         Ok(findings)
+    }
+
+    fn mentioned_variables_not_passed(
+        &self,
+        commit: &CheckedCommit,
+    ) -> Result<Vec<MentionedVariable>, DaemonError> {
+        Ok(commit
+            .first_files_with_the_words(self.environment.not_passed())?
+            .into_iter()
+            .map(|(name, file)| MentionedVariable { name, file })
+            .collect())
     }
 
     fn instruction_files(
@@ -287,6 +300,7 @@ impl ReadinessCheck {
             open_tasks: self.open_tasks.clone(),
             instructions: self.instructions_point(&findings.instruction_files, &commands),
             files_outside_git: self.files_outside_git_point(findings),
+            environment: self.environment_point(findings),
             commands,
         })
     }
@@ -358,6 +372,15 @@ impl ReadinessCheck {
         }
     }
 
+    fn environment_point(&self, findings: &Findings) -> EnvironmentPoint {
+        EnvironmentPoint {
+            state: PointState::Ok,
+            passed: self.environment.variables().keys().cloned().collect(),
+            named_but_not_set: self.environment.named_but_not_set(),
+            not_passed: findings.variables_not_passed.clone(),
+        }
+    }
+
     fn left_out_of_the_copy(&self, paths: &[String]) -> Vec<String> {
         paths
             .iter()
@@ -417,6 +440,7 @@ impl Findings {
             needed_files,
             instruction_files: &self.instruction_files,
             secrets: &self.secrets,
+            variables_not_passed: &self.variables_not_passed,
         }
     }
 }

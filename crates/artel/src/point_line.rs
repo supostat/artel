@@ -18,5 +18,8 @@ fn reason_text(reason: ReasonNotChecked) -> &'static str {
         }
         ReasonNotChecked::NoWorkingCopies => "the check made no working copies",
         ReasonNotChecked::SetupFailed => "setup of a working copy failed",
+        ReasonNotChecked::ReportWithoutThePoint => {
+            "the report is older than this point, a new check fills it in"
+        }
     }
 }

@@ -2,9 +2,9 @@ use std::iter;
 
 use artel_proto::{
     CheckStage, CommandKind, CommandSource, CommandsPoint, CopiesPoint, CopyProblem,
-    FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionsPoint, IsolationPoint,
-    MeasuredCommand, NeedOfAFile, NeededFile, PlannedRuns, QuickPoints, ReadinessCancellation,
-    RunLimits, RunPoints, StackNamePlace, TimingPoint,
+    EnvironmentPoint, FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionsPoint,
+    IsolationPoint, MeasuredCommand, NeedOfAFile, NeededFile, PlannedRuns, QuickPoints,
+    ReadinessCancellation, RunLimits, RunPoints, StackNamePlace, TimingPoint,
 };
 
 use crate::check_progress_line::{copy_text, outcome_text, stage_text};
@@ -13,6 +13,7 @@ use crate::point_line::point_line;
 use crate::repeatability_lines::repeatability_lines;
 
 const PLACE_FOR_FILES: &str = "add it to `copy` or `share` of [worktree] in config.toml";
+const PLACE_FOR_VARIABLES: &str = "name it in `env` of [safety] in config.toml";
 
 pub fn quick_points_lines(project: &str, points: &QuickPoints) -> Vec<String> {
     let mut lines = vec![format!("commit\t{}", points.commit)];
@@ -36,6 +37,7 @@ pub fn quick_points_lines(project: &str, points: &QuickPoints) -> Vec<String> {
     lines.extend(commands_lines(&points.commands));
     lines.extend(files_outside_git_lines(&points.files_outside_git));
     lines.extend(instructions_lines(&points.instructions));
+    lines.extend(environment_lines(&points.environment));
     lines
 }
 
@@ -223,6 +225,23 @@ fn instructions_lines(point: &InstructionsPoint) -> Vec<String> {
         format!(
             "\tremark\t{} names `{}`, neither the gate nor the quick check runs it",
             difference.file, difference.command
+        )
+    }));
+    lines
+}
+
+fn environment_lines(point: &EnvironmentPoint) -> Vec<String> {
+    let mut lines = vec![point_line("environment", point.state)];
+    if !point.passed.is_empty() {
+        lines.push(format!("\tpassed\t{}", point.passed.join(", ")));
+    }
+    lines.extend(point.named_but_not_set.iter().map(|name| {
+        format!("\tremark\t{name} is named in `env` of [safety], but it is not set in arteld")
+    }));
+    lines.extend(point.not_passed.iter().map(|variable| {
+        format!(
+            "\tremark\t{} mentions {}, which is set in arteld but not passed to commands: {PLACE_FOR_VARIABLES}",
+            variable.file, variable.name
         )
     }));
     lines

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,19 @@ use super::{CopyError, FilesOutsideGit};
 
 const MODE_OF_A_LINK: &str = "120000";
 const TYPE_OF_A_FILE: &str = "blob";
+const SEARCH_IN_TEXTS: [&str; 7] = [
+    "grep",
+    "-I",
+    "--no-color",
+    "--no-line-number",
+    "--no-column",
+    "--null",
+    "--fixed-strings",
+];
+const FILES_LEFT_OUT_OF_THE_SEARCH: [&str; 2] = [
+    ":(exclude,glob)**/.gitignore",
+    ":(exclude,glob)**/.dockerignore",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedCommit {
@@ -74,42 +87,66 @@ impl CheckedCommit {
         Git::in_directory(&self.repository)
     }
 
+    pub fn first_files_with_the_words(
+        &self,
+        words: &[String],
+    ) -> Result<BTreeMap<String, String>, CopyError> {
+        let mut first_file_with = BTreeMap::new();
+        if words.is_empty() {
+            return Ok(first_file_with);
+        }
+        let mut options = vec!["--word-regexp", "--only-matching"];
+        options.extend(words.iter().flat_map(|word| ["-e", word]));
+        self.visit_matches(&options, |file, found| {
+            let is_a_sought_word = words.iter().any(|word| word == found);
+            if is_a_sought_word && !first_file_with.contains_key(found) {
+                first_file_with.insert(found.to_owned(), file.to_owned());
+            }
+            if first_file_with.len() == words.len() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })?;
+        Ok(first_file_with)
+    }
+
     pub(crate) fn find(&self, mentions: &mut Mentions) -> Result<(), CopyError> {
         if mentions.are_all_found() {
             return Ok(());
         }
+        self.visit_matches(&["-e", ""], |file, line| {
+            mentions.look_at(line, file);
+            if mentions.are_all_found() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+    }
+
+    fn visit_matches(
+        &self,
+        options: &[&str],
+        mut visit: impl FnMut(&str, &str) -> ControlFlow<()>,
+    ) -> Result<(), CopyError> {
         let commit_before_the_path = format!("{}:", self.id);
-        self.git().visit_lines_of(
-            &[
-                "grep",
-                "-I",
-                "--no-color",
-                "--no-line-number",
-                "--no-column",
-                "--null",
-                "--fixed-strings",
-                "-e",
-                "",
-                &self.id,
-                "--",
-                ":(exclude,glob)**/.gitignore",
-                ":(exclude,glob)**/.dockerignore",
-            ],
-            |line| {
-                let Some((file, text)) = line
-                    .strip_prefix(&commit_before_the_path)
-                    .and_then(|line| line.split_once('\0'))
-                else {
-                    return ControlFlow::Continue(());
-                };
-                mentions.look_at(text, file);
-                if mentions.are_all_found() {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            },
-        )
+        let arguments = [
+            &SEARCH_IN_TEXTS,
+            options,
+            &[&self.id, "--"],
+            &FILES_LEFT_OUT_OF_THE_SEARCH,
+        ]
+        .concat();
+        self.git().visit_lines_of(&arguments, |line| {
+            match line
+                .strip_prefix(&commit_before_the_path)
+                .and_then(|line| line.split_once('\0'))
+            {
+                Some((file, found)) => visit(file, found),
+                None => ControlFlow::Continue(()),
+            }
+        })
     }
 }
 

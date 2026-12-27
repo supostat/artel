@@ -6,12 +6,15 @@ mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
+use std::ffi::OsString;
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use daemon_stage::{git, write};
 use held_repository::HeldRepository;
+use serde_json::Value;
 use task_console::{artel, arteld, printed_by};
 use task_stage::{TaskStage, events_named, names_of, wait_until};
 
@@ -43,6 +46,8 @@ files outside git\tok
 instructions\tok
 \tfile\tCLAUDE.md
 \tremark\tCLAUDE.md names `npm test`, neither the gate nor the quick check runs it
+environment\tok
+\tpassed\tHOME, PATH
 ";
 
 const PROGRESS_OF_THE_PREPARED_REPOSITORY: &str = "\
@@ -86,6 +91,8 @@ commands\tproblem
 files outside git\tok
 instructions\tok
 \tremark\tthe repository has no instructions for agents
+environment\tok
+\tpassed\tHOME, PATH
 ";
 
 fn stage() -> TaskStage {
@@ -172,6 +179,23 @@ fn console_waiting_for_a_long_command(stage: &TaskStage) -> Child {
     console
 }
 
+fn remove_the_environment_from_the_journal(stage: &TaskStage) {
+    let journal = stage.stage.data_directory().join("projects/web/journal");
+    for day_file in fs::read_dir(journal).unwrap() {
+        let day_file = day_file.unwrap().path();
+        let without_the_point: String = fs::read_to_string(&day_file)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut event: Value = serde_json::from_str(line).unwrap();
+                event.as_object_mut().unwrap().remove("environment");
+                format!("{event}\n")
+            })
+            .collect();
+        write(&day_file, &without_the_point);
+    }
+}
+
 fn readiness_events(stage: &TaskStage) -> Vec<String> {
     names_of(&stage.events())
         .into_iter()
@@ -217,6 +241,56 @@ fn a_repository_without_problems_gets_its_report_and_the_code_zero() {
         ]
     );
     assert!(!report.contains(SECRET_VALUE));
+}
+
+#[test]
+fn variables_that_the_commands_lack_are_remarks_that_do_not_change_the_code() {
+    let mut stage = stage_with_a_prepared_repository();
+    stage.commit_into_repository("config/db.yml", "url: $DATABASE_URL\n");
+    stage.write_project_config("[safety]\nenv = [\"QUEUE_URL\", \"CACHE_URL\"]\n");
+    stage.stop_daemon();
+    let variables = [
+        ("HOME", stage.stage.home_directory().into_os_string()),
+        ("PATH", stage.stage.path_with_the_programs()),
+        ("CACHE_URL", OsString::from(SECRET_VALUE)),
+        ("DATABASE_URL", OsString::from(SECRET_VALUE)),
+    ];
+    stage.start_daemon_again_with_only(&variables);
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    let report = printed_by(&stage, &CHECK);
+
+    assert!(
+        report.contains(
+            "\nenvironment\tok
+\tpassed\tCACHE_URL, HOME, PATH
+\tremark\tQUEUE_URL is named in `env` of [safety], but it is not set in arteld
+\tremark\tconfig/db.yml mentions DATABASE_URL, which is set in arteld but not passed to commands: \
+             name it in `env` of [safety] in config.toml
+first copy\t"
+        ),
+        "{report}"
+    );
+    assert!(!report.contains(SECRET_VALUE));
+}
+
+#[test]
+fn a_report_made_before_the_environment_was_looked_at_is_still_shown() {
+    let mut stage = stage_with_a_prepared_repository();
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+    printed_by(&stage, &CHECK);
+    stage.stop_daemon();
+    remove_the_environment_from_the_journal(&stage);
+    stage.start_daemon_again();
+
+    let last_report = printed_by(&stage, &LAST_REPORT);
+
+    assert!(
+        last_report.contains(
+            "\nenvironment\tnot checked\tthe report is older than this point, a new check fills it in\n"
+        ),
+        "{last_report}"
+    );
 }
 
 #[test]
@@ -295,7 +369,7 @@ quick = [\"make lint\"]
 # The gate belongs to a step of a workflow template and not to this file:
 # gate = [\"make build\", \"make test\", \"make lint\"]
 
-# Files that look like secrets, Artel does not read this section yet:
+# Files that look like secrets, Artel does not read `secret` of this section yet:
 # [safety]
 # secret = [\".env\"]
 "

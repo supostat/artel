@@ -50,6 +50,10 @@ fn names(output: &str) -> Vec<String> {
 }
 
 fn gate_run(exit_code: Option<i32>, output: &str) -> GateRun {
+    gate_run_with_a_hint(exit_code, output, None)
+}
+
+fn gate_run_with_a_hint(exit_code: Option<i32>, output: &str, hint: Option<&str>) -> GateRun {
     GateRun::new(
         &MeasuredCommand {
             copy: FIRST,
@@ -61,6 +65,7 @@ fn gate_run(exit_code: Option<i32>, output: &str) -> GateRun {
             duration_milliseconds: 700,
         },
         output,
+        hint,
         2,
     )
 }
@@ -412,5 +417,38 @@ fn a_run_stopped_at_its_limit_is_not_compared_by_the_tests_it_had_time_to_name()
             FIRST,
             "rspec './spec/cart_spec.rb[1:5]' # Cart is never negative\n"
         )
+    );
+}
+
+#[test]
+fn a_hint_ends_the_shown_output_but_names_no_failed_test() {
+    let hint =
+        Some("failures:\n    named_only_by_the_hint\n\ntest result: FAILED. 0 passed; 1 failed;\n");
+    let without_known_tests = compared(
+        gate_run_with_a_hint(Some(2), "one\ntwo", Some("artel: a hint\n")),
+        gate_run_with_a_hint(Some(2), "one\ntwo\n", Some("artel: a hint\n")),
+    )
+    .unwrap();
+    let with_known_tests = compared(
+        gate_run_with_a_hint(Some(1), RSPEC, hint),
+        gate_run(Some(1), RSPEC),
+    )
+    .unwrap();
+
+    assert_eq!(
+        without_known_tests.output_tails,
+        [
+            output_tail(FIRST, "two\nartel: a hint"),
+            output_tail(SECOND, "two\nartel: a hint"),
+        ]
+    );
+    assert_eq!(with_known_tests.verdict, RedCommandVerdict::AlwaysRed);
+    assert!(
+        with_known_tests
+            .failed_tests
+            .iter()
+            .all(|test| test.copies == [FIRST, SECOND]),
+        "{:?}",
+        with_known_tests.failed_tests
     );
 }

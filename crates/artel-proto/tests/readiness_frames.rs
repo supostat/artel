@@ -1,11 +1,11 @@
 use artel_proto::{
     BodyReference, CheckKind, CheckStage, CheckedCopy, CheckedProject, CommandKind, CommandSource,
-    CommandsPoint, CopiesPoint, CopyProblem, Event, EventKind, FailedTest, FilesOutsideGitPoint,
-    FixedStackName, FoundCommand, InstructionDifference, InstructionsPoint, IsolationPoint,
-    MeasuredCommand, NeedOfAFile, NeededFile, Occurrence, Operation, OutputTail, PlannedRuns,
-    PointState, QuickPoints, ReadinessCancellation, ReadinessReport, ReasonNotChecked, RedCommand,
-    RedCommandVerdict, RepeatabilityPoint, Request, RunLimits, RunPoints, RunningReadinessCheck,
-    StackNamePlace, TimingPoint, UnreadableSource,
+    CommandsPoint, CopiesPoint, CopyProblem, EnvironmentPoint, Event, EventKind, FailedTest,
+    FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionDifference, InstructionsPoint,
+    IsolationPoint, MeasuredCommand, MentionedVariable, NeedOfAFile, NeededFile, Occurrence,
+    Operation, OutputTail, PlannedRuns, PointState, QuickPoints, ReadinessCancellation,
+    ReadinessReport, ReasonNotChecked, RedCommand, RedCommandVerdict, RepeatabilityPoint, Request,
+    RunLimits, RunPoints, RunningReadinessCheck, StackNamePlace, TimingPoint, UnreadableSource,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -84,6 +84,15 @@ fn points_with_every_finding() -> QuickPoints {
                 command: "npm test".to_owned(),
             }],
         },
+        environment: EnvironmentPoint {
+            state: PointState::Ok,
+            passed: texts(&["HOME", "PATH"]),
+            named_but_not_set: texts(&["QUEUE_URL"]),
+            not_passed: vec![MentionedVariable {
+                name: "DATABASE_URL".to_owned(),
+                file: "config/database.yml".to_owned(),
+            }],
+        },
     }
 }
 
@@ -113,6 +122,12 @@ fn points_without_findings() -> QuickPoints {
             files: Vec::new(),
             left_out_of_the_copy: Vec::new(),
             differences: Vec::new(),
+        },
+        environment: EnvironmentPoint {
+            state: PointState::Ok,
+            passed: Vec::new(),
+            named_but_not_set: Vec::new(),
+            not_passed: Vec::new(),
         },
     }
 }
@@ -262,6 +277,12 @@ fn the_found_points_are_typed_findings_next_to_the_state_of_their_point() {
                 "left_out_of_the_copy": ["CLAUDE.md"],
                 "differences": [{"file": "CLAUDE.md", "command": "npm test"}],
             },
+            "environment": {
+                "state": "ok",
+                "passed": ["HOME", "PATH"],
+                "named_but_not_set": ["QUEUE_URL"],
+                "not_passed": [{"name": "DATABASE_URL", "file": "config/database.yml"}],
+            },
         })
     );
 }
@@ -277,8 +298,35 @@ fn points_without_findings_carry_only_their_states() {
             "commands": {"state": "ok"},
             "files_outside_git": {"state": "ok"},
             "instructions": {"state": "ok"},
+            "environment": {"state": "ok"},
         })
     );
+}
+
+#[test]
+fn points_of_a_report_made_before_the_environment_was_looked_at_say_so() {
+    let points: QuickPoints = serde_json::from_value(json!({
+        "commit": "0a1b2c3",
+        "uncommitted_files": 0,
+        "commands": {"state": "ok"},
+        "files_outside_git": {"state": "ok"},
+        "instructions": {"state": "ok"},
+    }))
+    .unwrap();
+
+    assert_eq!(
+        points,
+        QuickPoints {
+            environment: EnvironmentPoint {
+                state: PointState::NotChecked {
+                    reason: ReasonNotChecked::ReportWithoutThePoint,
+                },
+                ..points_without_findings().environment
+            },
+            ..points_without_findings()
+        }
+    );
+    assert!(!points.have_a_problem());
 }
 
 #[test]

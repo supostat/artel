@@ -31,9 +31,7 @@ impl AgentProcess {
         push_guard: &PushGuard,
     ) -> Result<Self, AgentProcessError> {
         let environment =
-            ListedEnvironment::of_agent(agent, variables_named_by_the_project, |name| {
-                env::var_os(name)
-            });
+            ListedEnvironment::of_agent(agent, variables_named_by_the_project, env::vars_os());
         let not_started = |source| AgentProcessError::NotStarted {
             program: agent.program().to_owned(),
             source,

@@ -7,7 +7,7 @@ mod vitest;
 
 use std::collections::BTreeSet;
 
-use super::text_without_terminal_codes::text_without_terminal_codes;
+use crate::text_without_terminal_codes::text_without_terminal_codes;
 
 pub fn failed_tests_in(output: &str) -> BTreeSet<String> {
     let output = text_without_terminal_codes(output);

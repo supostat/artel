@@ -72,7 +72,8 @@ impl CopiesUnderCheck<'_> {
             }
             let measured_run = MeasuredRun {
                 command: measured(copy, stage, &finished_command),
-                output: finished_command.output.clone(),
+                printed: finished_command.printed.clone(),
+                hint: finished_command.hint.clone(),
             };
             let ends_the_script = stage.is_a_copy_script() && !measured_run.command.is_green();
             (self.tell)(ReadinessNews::CommandFinished(finished_command));
