@@ -1,4 +1,10 @@
-use artel_proto::{QuickPoints, RunPoints};
+use artel_proto::{
+    CheckStage, CheckedCopy, CopyProblem, PlannedRuns, QuickPoints, ReadinessCancellation,
+    RunPoints,
+};
+use jiff::Timestamp;
+
+use crate::finished_command::FinishedCommand;
 
 pub struct ReadinessProgress {
     pub project: String,
@@ -8,6 +14,29 @@ pub struct ReadinessProgress {
 
 pub enum ReadinessNews {
     PointsFound(Box<QuickPoints>),
-    Finished { runs: RunPoints, draft: String },
-    Failed { failure: String },
+    RunsPlanned(PlannedRuns),
+    StageStarted {
+        copy: CheckedCopy,
+        stage: CheckStage,
+    },
+    CommandStarted {
+        command: String,
+        pid: u32,
+        started_at: Option<Timestamp>,
+    },
+    CommandFinished(FinishedCommand),
+    Finished {
+        runs: Box<RunPoints>,
+        draft: String,
+    },
+    Cancelled {
+        reason: ReadinessCancellation,
+        copy_problems: Vec<CopyProblem>,
+    },
+}
+
+impl ReadinessNews {
+    pub fn ends_the_check(&self) -> bool {
+        matches!(self, Self::Finished { .. } | Self::Cancelled { .. })
+    }
 }

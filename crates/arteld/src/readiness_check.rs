@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use artel_core::readiness::{
     CommittedFiles, ConfigDraft, FoundCommands, INSTRUCTION_FILES, InstructionFile, ProjectGates,
@@ -9,14 +10,21 @@ use artel_core::readiness::{
 };
 use artel_proto::{
     CommandsPoint, FilesOutsideGitPoint, FixedStackName, InstructionsPoint, IsolationPoint,
-    NeedOfAFile, NeededFile, PointState, QuickPoints, ReasonNotChecked, RunPoints,
+    NeedOfAFile, NeededFile, PlannedRuns, PointState, QuickPoints, ReadinessCancellation,
+    ReasonNotChecked, RunLimits,
 };
 use artel_worktree::{CheckedCommit, FilesOutsideGit, ProjectCopies};
 
+use crate::copies_under_check::CopiesUnderCheck;
 use crate::daemon_error::DaemonError;
 use crate::readiness_progress::ReadinessNews;
+use crate::readiness_runs::ReadinessRuns;
+use crate::readiness_stop::ReadinessStop;
+use crate::run_results::RunResults;
 
 const ENV_FILE: &str = ".env";
+const NAME_OF_THE_FIRST_COPY: &str = "first";
+const NAME_OF_THE_SECOND_COPY: &str = "second";
 
 pub struct ReadinessCheck {
     pub repository: PathBuf,
@@ -26,6 +34,9 @@ pub struct ReadinessCheck {
     pub gates_of_the_templates: ProjectGates,
     pub stack_name_in_the_environment: Option<String>,
     pub open_tasks: Vec<u64>,
+    pub test_count: Vec<String>,
+    pub limits: RunLimits,
+    pub stop: Arc<ReadinessStop>,
 }
 
 struct Findings {
@@ -39,29 +50,110 @@ struct Findings {
 
 impl ReadinessCheck {
     pub fn run(self, tell: impl Fn(ReadinessNews)) {
-        if let Err(failure) = self.search_and_tell(&tell) {
-            tell(ReadinessNews::Failed {
-                failure: failure.to_string(),
+        let last_news = self
+            .last_news(&tell)
+            .unwrap_or_else(|failure| ReadinessNews::Cancelled {
+                reason: ReadinessCancellation::Failed {
+                    failure: failure.to_string(),
+                },
+                copy_problems: Vec::new(),
             });
+        if !self.stop.is_abandoned() {
+            tell(last_news);
         }
     }
 
-    fn search_and_tell(&self, tell: &impl Fn(ReadinessNews)) -> Result<(), DaemonError> {
+    fn last_news(&self, tell: &dyn Fn(ReadinessNews)) -> Result<ReadinessNews, DaemonError> {
         let commit = self.copies.checked_commit()?;
         let findings = self.findings_in(&commit)?;
-        tell(ReadinessNews::PointsFound(Box::new(
-            self.quick_points(&commit, &findings)?,
-        )));
+        let quick_points = self.quick_points(&commit, &findings)?;
+        if let Some(reason) = self.stop.cancellation() {
+            return Ok(ReadinessNews::Cancelled {
+                reason: reason.clone(),
+                copy_problems: Vec::new(),
+            });
+        }
+        tell(ReadinessNews::PointsFound(Box::new(quick_points)));
         let needed_files = paths_of_the_needed(&findings.files_outside_git);
-        let draft = findings
-            .draft(&needed_files)
+        let config_draft = findings.draft(&needed_files);
+        let draft = config_draft
             .text(self.config_of_the_human.as_deref())
             .map_err(|source| DaemonError::ConfigWithoutADraft { source })?;
-        tell(ReadinessNews::Finished {
-            runs: self.points_without_runs(&findings),
+        let stack_name = self.name_of_the_shared_stack(&findings);
+        let copies = self.copies_with_the_files_of(&config_draft);
+        let results = if stack_name.is_some() {
+            results_without_copies(&findings, ReasonNotChecked::NoWorkingCopies)
+        } else if findings.found_commands.gate().is_empty() && self.copies.setup().is_empty() {
+            results_without_copies(&findings, ReasonNotChecked::NoCommands)
+        } else {
+            self.results_of_the_runs(&copies, &commit, &findings, tell)?
+        };
+        if let Some(reason) = self.stop.cancellation() {
+            return Ok(ReadinessNews::Cancelled {
+                reason: reason.clone(),
+                copy_problems: results.copy_problems,
+            });
+        }
+        let isolation = self.isolation_point(stack_name, results.obstacle);
+        Ok(ReadinessNews::Finished {
+            runs: Box::new(results.into_points(self.limits, isolation)),
             draft,
-        });
-        Ok(())
+        })
+    }
+
+    fn results_of_the_runs(
+        &self,
+        copies: &ProjectCopies,
+        commit: &CheckedCommit,
+        findings: &Findings,
+        tell: &dyn Fn(ReadinessNews),
+    ) -> Result<RunResults, DaemonError> {
+        let planned = PlannedRuns {
+            first_copy: directory_as_text(copies, NAME_OF_THE_FIRST_COPY)?,
+            second_copy: directory_as_text(copies, NAME_OF_THE_SECOND_COPY)?,
+            teardown: copies.teardown().to_vec(),
+            limits: self.limits,
+        };
+        tell(ReadinessNews::RunsPlanned(planned.clone()));
+        let gate: Vec<String> = findings
+            .found_commands
+            .gate()
+            .iter()
+            .map(|found| found.command.clone())
+            .collect();
+        let readiness_runs = ReadinessRuns {
+            copies: CopiesUnderCheck {
+                copies,
+                planned: &planned,
+                stop: &self.stop,
+                tell,
+            },
+            commit: commit.id(),
+            setup: self.setup_of_the_runs(&findings.found_commands),
+            gate: &gate,
+            test_count: &self.test_count,
+        };
+        Ok(readiness_runs.run())
+    }
+
+    fn setup_of_the_runs<'check>(
+        &'check self,
+        found_commands: &'check FoundCommands,
+    ) -> &'check [String] {
+        if self.config_of_the_human.is_some() {
+            self.copies.setup()
+        } else {
+            found_commands.setup()
+        }
+    }
+
+    fn copies_with_the_files_of(&self, config_draft: &ConfigDraft) -> ProjectCopies {
+        let copies = self.copies.clone();
+        if self.config_of_the_human.is_some() {
+            copies
+        } else {
+            copies.with_files_to_copy(config_draft.files_to_copy())
+        }
     }
 
     fn findings_in(&self, commit: &CheckedCommit) -> Result<Findings, DaemonError> {
@@ -225,44 +317,35 @@ impl ReadinessCheck {
             .collect()
     }
 
-    fn points_without_runs(&self, findings: &Findings) -> RunPoints {
-        let state_of_the_gate = PointState::NotChecked {
-            reason: if findings.found_commands.gate().is_empty() {
-                ReasonNotChecked::NoCommands
-            } else {
-                ReasonNotChecked::NoWorkingCopies
-            },
-        };
-        RunPoints {
-            timing: state_of_the_gate,
-            repeatability: state_of_the_gate,
-            isolation: self.isolation_point(findings),
-        }
-    }
-
-    fn isolation_point(&self, findings: &Findings) -> IsolationPoint {
-        let stack_name: Option<FixedStackName> = StackNameSources {
+    fn name_of_the_shared_stack(&self, findings: &Findings) -> Option<FixedStackName> {
+        StackNameSources {
             environment_of_the_daemon: self.stack_name_in_the_environment.as_deref(),
             env_file_of_the_copy: findings.text_of_the_env_file.as_deref(),
             files: &findings.files,
         }
-        .fixed_name();
-        let shares_the_stack =
-            copies_would_share_the_stack(stack_name.as_ref(), self.copies.teardown());
-        let state = if shares_the_stack {
+        .fixed_name()
+        .filter(|name| copies_would_share_the_stack(Some(name), self.copies.teardown()))
+    }
+
+    fn isolation_point(
+        &self,
+        name_of_the_shared_stack: Option<FixedStackName>,
+        obstacle: Option<ReasonNotChecked>,
+    ) -> IsolationPoint {
+        let state = if name_of_the_shared_stack.is_some() {
             PointState::Problem
-        } else {
+        } else if self.copies.setup().is_empty() {
             PointState::NotChecked {
-                reason: if self.copies.setup().is_empty() {
-                    ReasonNotChecked::StackNotDescribed
-                } else {
-                    ReasonNotChecked::NoWorkingCopies
-                },
+                reason: ReasonNotChecked::StackNotDescribed,
             }
+        } else if let Some(reason) = obstacle {
+            PointState::NotChecked { reason }
+        } else {
+            PointState::Ok
         };
         IsolationPoint {
             state,
-            stack_name: stack_name.filter(|_| shares_the_stack),
+            stack_name: name_of_the_shared_stack,
         }
     }
 }
@@ -280,6 +363,25 @@ impl Findings {
             secrets: &self.secrets,
         }
     }
+}
+
+fn results_without_copies(findings: &Findings, reason: ReasonNotChecked) -> RunResults {
+    RunResults {
+        has_a_gate: !findings.found_commands.gate().is_empty(),
+        obstacle: Some(reason),
+        commands: Vec::new(),
+        copy_problems: Vec::new(),
+    }
+}
+
+fn directory_as_text(
+    copies: &ProjectCopies,
+    name_of_the_copy: &str,
+) -> Result<String, DaemonError> {
+    Ok(copies
+        .directory_of_the_check(name_of_the_copy)?
+        .display()
+        .to_string())
 }
 
 fn paths_of_the_needed(files_outside_git: &FilesOutsideGit) -> Vec<String> {

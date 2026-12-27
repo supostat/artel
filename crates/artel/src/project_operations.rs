@@ -4,13 +4,18 @@ use std::io::{Write, stdout};
 use std::path::Path;
 use std::process::ExitCode;
 
-use artel_proto::{EventFeed, EventKind, OperatorClient, QuickPoints, RunningReadinessCheck};
+use artel_proto::{
+    EventFeed, EventKind, Occurrence, OperatorClient, QuickPoints, RunningReadinessCheck,
+};
 
 use crate::check_arguments::CheckArguments;
+use crate::check_progress_line::check_progress_line;
 use crate::console_error::ConsoleError;
 use crate::print_line;
 use crate::project_command::ProjectCommand;
-use crate::readiness_lines::{cancellation_text, quick_points_lines, run_points_lines};
+use crate::readiness_lines::{
+    cancellation_text, copy_problem_line, quick_points_lines, run_points_lines,
+};
 
 const EXIT_CODE_OF_A_PROBLEM: u8 = 3;
 
@@ -37,8 +42,10 @@ pub async fn run_project_command(
             Ok(ExitCode::SUCCESS)
         }
         ProjectCommand::Check { project, arguments } => {
-            let CheckArguments { last, draft } = arguments;
-            if draft {
+            let CheckArguments { last, draft, stop } = arguments;
+            if stop {
+                stop_check(client, &project).await
+            } else if draft {
                 print_draft(client, &project).await
             } else if last {
                 print_last_report(client, &project).await
@@ -108,7 +115,11 @@ async fn check_project(
     let quick_points = followed_check.quick_points().await?;
     print_lines(&quick_points_lines(project, &quick_points))?;
     loop {
-        if let EventKind::ReadinessFinished(run_points) = followed_check.next_kind().await? {
+        let occurrence = followed_check.next_occurrence().await?;
+        if let Some(line) = check_progress_line(&occurrence) {
+            print_line(&line)?;
+        }
+        if let EventKind::ReadinessFinished(run_points) = occurrence.kind {
             print_lines(&run_points_lines(&run_points))?;
             print_line(&format!(
                 "draft of config.toml: artel project check {project} --draft"
@@ -116,6 +127,37 @@ async fn check_project(
             return Ok(exit_code_of(
                 quick_points.have_a_problem() || run_points.have_a_problem(),
             ));
+        }
+    }
+}
+
+async fn stop_check(mut client: OperatorClient, project: &str) -> Result<ExitCode, ConsoleError> {
+    let running_check = client.stop_project_check(project).await?;
+    print_line(&format!("stopping the check of {project}"))?;
+    let mut followed_check = FollowedCheck::of(client, project, running_check).await?;
+    loop {
+        match followed_check.feed.next_event().await?.occurrence.kind {
+            EventKind::ReadinessCancelled { copy_problems, .. } => {
+                print_line(&if copy_problems.is_empty() {
+                    format!("the check of {project} is stopped, its working copies are removed")
+                } else {
+                    format!("the check of {project} is stopped")
+                })?;
+                print_lines(
+                    &copy_problems
+                        .iter()
+                        .map(copy_problem_line)
+                        .collect::<Vec<_>>(),
+                )?;
+                return Ok(exit_code_of(!copy_problems.is_empty()));
+            }
+            EventKind::ReadinessFinished(_) => {
+                print_line(&format!(
+                    "the check of {project} ended before it was stopped"
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            _ => {}
         }
     }
 }
@@ -157,20 +199,31 @@ impl FollowedCheck {
 
     async fn quick_points(&mut self) -> Result<QuickPoints, ConsoleError> {
         loop {
-            if let EventKind::ReadinessPointsFound(points) = self.next_kind().await? {
+            if let EventKind::ReadinessPointsFound(points) = self.next_occurrence().await?.kind {
                 return Ok(points);
             }
         }
     }
 
-    async fn next_kind(&mut self) -> Result<EventKind, ConsoleError> {
-        match self.feed.next_event().await?.occurrence.kind {
-            EventKind::ReadinessCancelled { reason } => Err(ConsoleError::CheckCancelled {
-                project: self.project.clone(),
-                reason: cancellation_text(&reason),
-            }),
-            kind => Ok(kind),
-        }
+    async fn next_occurrence(&mut self) -> Result<Occurrence, ConsoleError> {
+        let occurrence = self.feed.next_event().await?.occurrence;
+        let EventKind::ReadinessCancelled {
+            reason,
+            copy_problems,
+        } = &occurrence.kind
+        else {
+            return Ok(occurrence);
+        };
+        print_lines(
+            &copy_problems
+                .iter()
+                .map(copy_problem_line)
+                .collect::<Vec<_>>(),
+        )?;
+        Err(ConsoleError::CheckCancelled {
+            project: self.project.clone(),
+            reason: cancellation_text(reason),
+        })
     }
 }
 

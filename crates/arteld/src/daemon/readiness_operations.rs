@@ -1,19 +1,26 @@
 use std::fs;
 use std::io;
+use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use artel_core::readiness::{ProjectGates, VARIABLE_WITH_THE_STACK_NAME};
 use artel_proto::{
-    CheckedProject, EventKind, Occurrence, ReadinessCancellation, ReadinessReport, ResponseError,
-    RunningReadinessCheck,
+    CheckKind, CheckedProject, EventKind, Occurrence, PlannedRuns, ReadinessCancellation,
+    ReadinessReport, ResponseError, RunLimits, RunningReadinessCheck,
 };
+use artel_worktree::{CopySettings, ProjectCopies};
 use jiff::Timestamp;
 
 use super::{Answer, Daemon};
 use crate::daemon_error::DaemonError;
+use crate::finished_command::FinishedCommand;
+use crate::led_readiness_check::LedReadinessCheck;
 use crate::readiness_check::ReadinessCheck;
+use crate::readiness_cleanup::ReadinessCleanup;
 use crate::readiness_history::ReadinessHistory;
 use crate::readiness_progress::{ReadinessNews, ReadinessProgress};
+use crate::readiness_stop::ReadinessStop;
 
 impl Daemon {
     pub(super) fn check_project(
@@ -22,28 +29,22 @@ impl Daemon {
     ) -> Result<Answer, ResponseError> {
         let CheckedProject { project } = checked_project;
         self.journal(&project)?;
-        if let Some(started_by_event) = self.running_readiness_checks.get(&project) {
+        if let Some(running_check) = self.running_readiness_checks.get(&project) {
+            if running_check.is_ending() {
+                return Err(DaemonError::ReadinessCheckIsEnding { project }.into());
+            }
             return Answer::of(RunningReadinessCheck {
-                started_by_event: *started_by_event,
+                started_by_event: running_check.started_by_event(),
                 was_already_running: true,
             });
         }
-        let check = self.readiness_check_of(&project)?;
+        let stop = Arc::new(ReadinessStop::default());
+        let check = self.readiness_check_of(&project, Arc::clone(&stop))?;
         let started_by_event = self
             .record_kind(&project, EventKind::ReadinessStarted)?
             .sequence_number;
-        self.running_readiness_checks
-            .insert(project.clone(), started_by_event);
-        let progress = self.readiness_progress.clone();
-        thread::spawn(move || {
-            check.run(|news| {
-                let _daemon_may_be_stopping = progress.send(ReadinessProgress {
-                    project: project.clone(),
-                    started_by_event,
-                    news,
-                });
-            });
-        });
+        let tell = self.lead_the_check(&project, started_by_event, stop);
+        thread::spawn(move || check.run(tell));
         Answer::of(RunningReadinessCheck {
             started_by_event,
             was_already_running: false,
@@ -56,20 +57,15 @@ impl Daemon {
     ) -> Result<Answer, ResponseError> {
         let project = &checked_project.project;
         self.journal(project)?;
-        let Some(started_by_event) = self.running_readiness_checks.remove(project) else {
+        let Some(running_check) = self.running_readiness_checks.get(project) else {
             return Err(DaemonError::NoRunningReadinessCheck {
                 project: project.clone(),
             }
             .into());
         };
-        self.record_kind(
-            project,
-            EventKind::ReadinessCancelled {
-                reason: ReadinessCancellation::StoppedByTheHuman,
-            },
-        )?;
+        running_check.cancel(ReadinessCancellation::StoppedByTheHuman);
         Answer::of(RunningReadinessCheck {
-            started_by_event,
+            started_by_event: running_check.started_by_event(),
             was_already_running: true,
         })
     }
@@ -107,39 +103,121 @@ impl Daemon {
             started_by_event,
             news,
         } = progress;
-        if self.running_readiness_checks.get(&project) != Some(&started_by_event) {
+        let is_led = self
+            .running_readiness_checks
+            .get(&project)
+            .is_some_and(|check| check.started_by_event() == started_by_event);
+        if !is_led {
+            return;
+        }
+        if news.ends_the_check() {
+            self.running_readiness_checks.remove(&project);
+        }
+        if !self.journals.contains_key(&project) {
             return;
         }
         if let Err(failure) = self.record_readiness_news(&project, news) {
             eprintln!(
                 "arteld: the readiness check of project {project} was not recorded: {failure}"
             );
-            self.running_readiness_checks.remove(&project);
+            if let Some(check) = self.running_readiness_checks.get(&project) {
+                check.cancel(ReadinessCancellation::Failed {
+                    failure: failure.to_string(),
+                });
+            }
         }
     }
 
     pub(super) fn cancel_the_readiness_checks_nobody_leads(&mut self) -> Result<(), DaemonError> {
-        let projects: Vec<String> = self
+        let left_checks: Vec<(String, u64, Option<PlannedRuns>)> = self
             .readiness
             .iter()
-            .filter(|(project, history)| {
-                history.has_an_unfinished_check()
-                    && !self.running_readiness_checks.contains_key(*project)
+            .filter(|(project, _)| !self.running_readiness_checks.contains_key(*project))
+            .filter_map(|(project, history)| {
+                let check = history.unfinished_check()?;
+                Some((
+                    project.clone(),
+                    check.started_by_event,
+                    check.planned_runs.clone(),
+                ))
             })
-            .map(|(project, _)| project.clone())
             .collect();
-        for project in projects {
-            self.record_kind(
-                &project,
-                EventKind::ReadinessCancelled {
-                    reason: ReadinessCancellation::LeftByTheDaemon,
-                },
-            )?;
+        for (project, started_by_event, planned_runs) in left_checks {
+            match planned_runs {
+                Some(planned) => self.clear_away_the_copies(&project, started_by_event, planned)?,
+                None => {
+                    self.record_kind(
+                        &project,
+                        EventKind::ReadinessCancelled {
+                            reason: ReadinessCancellation::LeftByTheDaemon,
+                            copy_problems: Vec::new(),
+                        },
+                    )?;
+                }
+            }
         }
         Ok(())
     }
 
-    fn readiness_check_of(&self, project: &str) -> Result<ReadinessCheck, DaemonError> {
+    fn clear_away_the_copies(
+        &mut self,
+        project: &str,
+        started_by_event: u64,
+        planned: PlannedRuns,
+    ) -> Result<(), DaemonError> {
+        let Some(registered) = self.settings.project(project) else {
+            return Err(DaemonError::UnknownProject {
+                project: project.to_owned(),
+            });
+        };
+        let copies = ProjectCopies::new(
+            project,
+            registered.path(),
+            self.data_directory
+                .project_directory(project)?
+                .worktrees_directory(),
+            CopySettings::without_a_section()?,
+        );
+        let reason = ReadinessCancellation::LeftByTheDaemon;
+        let stop = Arc::new(ReadinessStop::default());
+        stop.cancel(reason.clone());
+        let cleanup = ReadinessCleanup {
+            copies,
+            planned,
+            stop: Arc::clone(&stop),
+            reason,
+        };
+        let tell = self.lead_the_check(project, started_by_event, stop);
+        thread::spawn(move || cleanup.run(tell));
+        Ok(())
+    }
+
+    fn lead_the_check(
+        &mut self,
+        project: &str,
+        started_by_event: u64,
+        stop: Arc<ReadinessStop>,
+    ) -> impl Fn(ReadinessNews) + Send + use<> {
+        self.running_readiness_checks.insert(
+            project.to_owned(),
+            LedReadinessCheck::new(started_by_event, stop),
+        );
+        let progress = self.readiness_progress.clone();
+        let project = project.to_owned();
+        move |news| {
+            let _daemon_may_be_stopping = progress.send(ReadinessProgress {
+                project: project.clone(),
+                started_by_event,
+                news,
+            });
+        }
+    }
+
+    fn readiness_check_of(
+        &self,
+        project: &str,
+        stop: Arc<ReadinessStop>,
+    ) -> Result<ReadinessCheck, DaemonError> {
         let Some(registered) = self.settings.project(project) else {
             return Err(DaemonError::UnknownProject {
                 project: project.to_owned(),
@@ -169,6 +247,16 @@ impl Daemon {
                 .filter(|(task, run)| task.project == project && run.state.outcome().is_none())
                 .map(|(task, _)| task.task)
                 .collect(),
+            test_count: project_settings
+                .test_count_command()
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
+            limits: RunLimits {
+                copy_script_milliseconds: milliseconds_of(project_settings.copy_script_timeout()),
+                gate_command_milliseconds: milliseconds_of(project_settings.gate_timeout()),
+            },
+            stop,
         })
     }
 
@@ -177,27 +265,75 @@ impl Daemon {
         project: &str,
         news: ReadinessNews,
     ) -> Result<(), DaemonError> {
-        let (kind, draft) = match news {
-            ReadinessNews::PointsFound(points) => (EventKind::ReadinessPointsFound(*points), None),
-            ReadinessNews::Finished { runs, draft } => {
-                (EventKind::ReadinessFinished(runs), Some(draft))
+        let (kind, duration_milliseconds, body) = match news {
+            ReadinessNews::PointsFound(points) => {
+                (EventKind::ReadinessPointsFound(*points), None, None)
             }
-            ReadinessNews::Failed { failure } => (
-                EventKind::ReadinessCancelled {
-                    reason: ReadinessCancellation::Failed { failure },
+            ReadinessNews::RunsPlanned(planned_runs) => {
+                (EventKind::ReadinessRunsPlanned(planned_runs), None, None)
+            }
+            ReadinessNews::StageStarted { copy, stage } => {
+                (EventKind::ReadinessStageStarted { copy, stage }, None, None)
+            }
+            ReadinessNews::CommandStarted {
+                command,
+                pid,
+                started_at,
+            } => (
+                EventKind::CheckCommandStarted {
+                    check: CheckKind::Readiness,
+                    command,
+                    pid,
+                    started_at,
                 },
+                None,
+                None,
+            ),
+            ReadinessNews::CommandFinished(FinishedCommand {
+                command,
+                exit_code,
+                timed_out,
+                tests,
+                duration_milliseconds,
+                output,
+            }) => (
+                EventKind::CheckCommandFinished {
+                    check: CheckKind::Readiness,
+                    command,
+                    exit_code,
+                    timed_out,
+                    tests,
+                },
+                Some(duration_milliseconds),
+                Some(output).filter(|output| !output.is_empty()),
+            ),
+            ReadinessNews::Finished { runs, draft } => {
+                (EventKind::ReadinessFinished(*runs), None, Some(draft))
+            }
+            ReadinessNews::Cancelled {
+                reason,
+                copy_problems,
+            } => (
+                EventKind::ReadinessCancelled {
+                    reason,
+                    copy_problems,
+                },
+                None,
                 None,
             ),
         };
-        let ends_the_check = !matches!(kind, EventKind::ReadinessPointsFound(_));
         self.record(
             project,
-            Occurrence::new(Timestamp::now(), kind),
-            draft.as_deref().map(str::as_bytes),
+            Occurrence {
+                duration_milliseconds,
+                ..Occurrence::new(Timestamp::now(), kind)
+            },
+            body.as_deref().map(str::as_bytes),
         )?;
-        if ends_the_check {
-            self.running_readiness_checks.remove(project);
-        }
         Ok(())
     }
+}
+
+fn milliseconds_of(time_limit: Duration) -> u64 {
+    u64::try_from(time_limit.as_millis()).unwrap_or(u64::MAX)
 }

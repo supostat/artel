@@ -2,8 +2,11 @@
 
 pub mod raw_connection;
 
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
+use std::iter;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -63,6 +66,10 @@ impl DaemonStage {
 
     pub fn data_directory(&self) -> PathBuf {
         self.root().join("data")
+    }
+
+    pub fn programs_directory(&self) -> PathBuf {
+        self.root().join("programs")
     }
 
     pub fn operator_socket(&self) -> PathBuf {
@@ -188,11 +195,18 @@ impl DaemonStage {
             .collect()
     }
 
+    fn path_with_the_programs(&self) -> OsString {
+        let path = env::var_os("PATH").unwrap();
+        env::join_paths(iter::once(self.programs_directory()).chain(env::split_paths(&path)))
+            .unwrap()
+    }
+
     fn daemon_process(&self) -> Child {
         Command::new(&self.arteld)
             .arg("--config-dir")
             .arg(self.config_directory())
             .env("HOME", self.home_directory())
+            .env("PATH", self.path_with_the_programs())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

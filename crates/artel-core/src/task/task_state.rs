@@ -635,6 +635,13 @@ impl TaskState {
             | EventKind::GateStarted { .. }
             | EventKind::CheckCommandStarted { .. }
             | EventKind::CheckCommandFinished { .. }
+            | EventKind::CheckFinished {
+                check: CheckKind::Readiness,
+                ..
+            }
+            | EventKind::CheckCancelled {
+                check: CheckKind::Readiness,
+            }
             | EventKind::AgentStarted { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::PermissionModeSet { .. }
@@ -644,6 +651,8 @@ impl TaskState {
             | EventKind::AgentMessage
             | EventKind::ReadinessStarted
             | EventKind::ReadinessPointsFound(_)
+            | EventKind::ReadinessRunsPlanned(_)
+            | EventKind::ReadinessStageStarted { .. }
             | EventKind::ReadinessFinished(_)
             | EventKind::ReadinessCancelled { .. }
             | EventKind::Unrecognized => {}

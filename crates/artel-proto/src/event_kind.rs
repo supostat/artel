@@ -4,10 +4,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CheckKind, CheckedBranch, ContinuedTask, CopyScript, FinishedSync,
-    MessageDelivery, PermissionOption, ProviderFailure, QuickPoints, ReadinessCancellation,
-    RunPoints, SignalSource, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
-    WrittenRemark,
+    AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ContinuedTask, CopyProblem,
+    CopyScript, FinishedSync, MessageDelivery, PermissionOption, PlannedRuns, ProviderFailure,
+    QuickPoints, ReadinessCancellation, RunPoints, SignalSource, StepMode, SyncMethod, SyncPolicy,
+    TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,9 +256,16 @@ pub enum EventKind {
     ToolStepDone,
     ReadinessStarted,
     ReadinessPointsFound(QuickPoints),
+    ReadinessRunsPlanned(PlannedRuns),
+    ReadinessStageStarted {
+        copy: CheckedCopy,
+        stage: CheckStage,
+    },
     ReadinessFinished(RunPoints),
     ReadinessCancelled {
         reason: ReadinessCancellation,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        copy_problems: Vec<CopyProblem>,
     },
     #[serde(other)]
     Unrecognized,

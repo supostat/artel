@@ -32,6 +32,11 @@ pub enum CopyError {
     },
     #[error("`{path}` of `worktree.{key}` is tracked by the repository")]
     PathTrackedByRepository { key: &'static str, path: String },
+    #[error(
+        "{directory} is a working copy on a branch, the readiness check makes its own copies \
+         without one: move that copy to another place or remove it"
+    )]
+    PlaceOfTheCheckTaken { directory: PathBuf },
     #[error("task {task} has no working copy")]
     NoCopyOfTask { task: u64 },
     #[error("working copy of task {task} has uncommitted changes")]

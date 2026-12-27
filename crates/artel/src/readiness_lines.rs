@@ -1,8 +1,14 @@
+use std::iter;
+
 use artel_proto::{
-    CommandKind, CommandSource, CommandsPoint, FilesOutsideGitPoint, FixedStackName, FoundCommand,
-    InstructionsPoint, IsolationPoint, NeedOfAFile, NeededFile, PointState, QuickPoints,
-    ReadinessCancellation, ReasonNotChecked, RunPoints, StackNamePlace,
+    CheckStage, CommandKind, CommandSource, CommandsPoint, CopiesPoint, CopyProblem,
+    FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionsPoint, IsolationPoint,
+    MeasuredCommand, NeedOfAFile, NeededFile, PointState, QuickPoints, ReadinessCancellation,
+    ReasonNotChecked, RunLimits, RunPoints, StackNamePlace, TimingPoint,
 };
+
+use crate::check_progress_line::{copy_text, outcome_text, stage_text};
+use crate::duration_text::duration_text;
 
 const PLACE_FOR_FILES: &str = "add it to `copy` or `share` of [worktree] in config.toml";
 
@@ -32,12 +38,37 @@ pub fn quick_points_lines(project: &str, points: &QuickPoints) -> Vec<String> {
 }
 
 pub fn run_points_lines(points: &RunPoints) -> Vec<String> {
-    let mut lines = vec![
-        point_line("timing", points.timing),
-        point_line("repeatability", points.repeatability),
-    ];
+    let mut lines = copies_lines(&points.copies);
+    lines.extend(timing_lines(&points.timing));
+    lines.push(point_line("repeatability", points.repeatability));
     lines.extend(isolation_lines(&points.isolation));
     lines
+}
+
+pub fn copy_problem_line(problem: &CopyProblem) -> String {
+    match problem {
+        CopyProblem::NotCreated { copy, failure } => {
+            format!("\tproblem\t{} is not created: {failure}", copy_text(*copy))
+        }
+        CopyProblem::SetupFailed { copy, command } => {
+            format!(
+                "\tproblem\tsetup of the {} failed: {command}",
+                copy_text(*copy)
+            )
+        }
+        CopyProblem::TeardownFailed { copy, command } => format!(
+            "\tproblem\tteardown of the {} failed: {command}",
+            copy_text(*copy)
+        ),
+        CopyProblem::NotRemoved {
+            copy,
+            directory,
+            failure,
+        } => format!(
+            "\tproblem\t{} stays in {directory}: {failure}",
+            copy_text(*copy)
+        ),
+    }
 }
 
 pub fn cancellation_text(reason: &ReadinessCancellation) -> String {
@@ -67,6 +98,7 @@ fn reason_text(reason: ReasonNotChecked) -> &'static str {
             "config.toml has no `setup`, so the stack of the project is not described"
         }
         ReasonNotChecked::NoWorkingCopies => "the check made no working copies",
+        ReasonNotChecked::SetupFailed => "setup of a working copy failed",
     }
 }
 
@@ -189,6 +221,66 @@ fn instructions_lines(point: &InstructionsPoint) -> Vec<String> {
         )
     }));
     lines
+}
+
+fn copies_lines(point: &CopiesPoint) -> Vec<String> {
+    let mut lines = vec![point_line("working copies", point.state)];
+    lines.extend(point.problems.iter().map(copy_problem_line));
+    lines
+}
+
+fn timing_lines(point: &TimingPoint) -> Vec<String> {
+    let mut lines = vec![point_line("timing", point.state)];
+    lines.extend(point.commands.iter().map(measured_command_line));
+    if let Some(limits) = point.limits {
+        lines.extend(limits_lines(point, limits));
+    }
+    lines
+}
+
+fn measured_command_line(measured: &MeasuredCommand) -> String {
+    let prints_no_number =
+        measured.stage == CheckStage::TestCount && measured.is_green() && measured.tests.is_none();
+    let outcome = if prints_no_number {
+        "passed, but printed no number".to_owned()
+    } else {
+        outcome_text(measured.exit_code, measured.timed_out, measured.tests)
+    };
+    format!(
+        "\t{}\t{}\t{}\t{outcome}\t{}",
+        copy_text(measured.copy),
+        stage_text(measured.stage),
+        measured.command,
+        duration_text(measured.duration_milliseconds)
+    )
+}
+
+fn limits_lines(point: &TimingPoint, limits: RunLimits) -> Vec<String> {
+    [
+        (
+            "setup or teardown of a copy",
+            limits.copy_script_milliseconds,
+            point.milliseconds_of_the_longest_copy_script(),
+        ),
+        (
+            "a command of the gate",
+            limits.gate_command_milliseconds,
+            point.milliseconds_of_the_longest_gate_command(),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(limited, limit, longest)| {
+        let limit_line = format!("\tlimit\t{limited}\t{}", duration_text(limit));
+        let is_close = longest > limit / 2;
+        let remark = is_close.then(|| {
+            format!(
+                "\tremark\t{limited} took {}, more than half of its limit",
+                duration_text(longest)
+            )
+        });
+        iter::once(limit_line).chain(remark)
+    })
+    .collect()
 }
 
 fn isolation_lines(point: &IsolationPoint) -> Vec<String> {

@@ -19,6 +19,10 @@ pub struct CopySettings {
 }
 
 impl CopySettings {
+    pub fn without_a_section() -> Result<Self, CopySettingsError> {
+        Self::from_section(&Table::new())
+    }
+
     pub fn from_section(section: &Table) -> Result<Self, CopySettingsError> {
         let mut settings = Self {
             root: None,
@@ -42,6 +46,10 @@ impl CopySettings {
             }
         }
         Ok(settings)
+    }
+
+    pub(crate) fn with_copy(self, copy: Vec<String>) -> Self {
+        Self { copy, ..self }
     }
 
     pub fn setup(&self) -> &[String] {

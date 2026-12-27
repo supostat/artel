@@ -1,9 +1,10 @@
 use artel_proto::{
-    BodyReference, CheckedProject, CommandKind, CommandSource, CommandsPoint, Event, EventKind,
-    FilesOutsideGitPoint, FixedStackName, FoundCommand, InstructionDifference, InstructionsPoint,
-    IsolationPoint, NeedOfAFile, NeededFile, Occurrence, Operation, PointState, QuickPoints,
-    ReadinessCancellation, ReadinessReport, ReasonNotChecked, Request, RunPoints,
-    RunningReadinessCheck, StackNamePlace, UnreadableSource,
+    BodyReference, CheckKind, CheckStage, CheckedCopy, CheckedProject, CommandKind, CommandSource,
+    CommandsPoint, CopiesPoint, CopyProblem, Event, EventKind, FilesOutsideGitPoint,
+    FixedStackName, FoundCommand, InstructionDifference, InstructionsPoint, IsolationPoint,
+    MeasuredCommand, NeedOfAFile, NeededFile, Occurrence, Operation, PlannedRuns, PointState,
+    QuickPoints, ReadinessCancellation, ReadinessReport, ReasonNotChecked, Request, RunLimits,
+    RunPoints, RunningReadinessCheck, StackNamePlace, TimingPoint, UnreadableSource,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -117,9 +118,10 @@ fn points_without_findings() -> QuickPoints {
 
 fn points_of_runs(isolation: PointState) -> RunPoints {
     RunPoints {
-        timing: PointState::NotChecked {
+        copies: copies_not_made(ReasonNotChecked::NoCommands),
+        timing: timing_without_runs(PointState::NotChecked {
             reason: ReasonNotChecked::NoCommands,
-        },
+        }),
         repeatability: PointState::NotChecked {
             reason: ReasonNotChecked::NoWorkingCopies,
         },
@@ -287,6 +289,7 @@ fn a_point_that_was_not_checked_says_why() {
         kind_fields_after_a_round_trip(EventKind::ReadinessFinished(runs)),
         json!({
             "type": "readiness_finished",
+            "copies": {"state": "not_checked", "reason": "no_commands"},
             "timing": {"state": "not_checked", "reason": "no_commands"},
             "repeatability": {"state": "not_checked", "reason": "no_working_copies"},
             "isolation": {
@@ -322,10 +325,227 @@ fn the_start_and_every_reason_of_a_cancellation_are_recorded() {
     );
     for (reason, fields) in reasons_and_fields {
         assert_eq!(
-            kind_fields_after_a_round_trip(EventKind::ReadinessCancelled { reason }),
+            kind_fields_after_a_round_trip(EventKind::ReadinessCancelled {
+                reason,
+                copy_problems: Vec::new(),
+            }),
             json!({"type": "readiness_cancelled", "reason": fields})
         );
     }
+}
+
+fn copies_not_made(reason: ReasonNotChecked) -> CopiesPoint {
+    CopiesPoint {
+        state: PointState::NotChecked { reason },
+        problems: Vec::new(),
+    }
+}
+
+fn timing_without_runs(state: PointState) -> TimingPoint {
+    TimingPoint {
+        state,
+        limits: None,
+        commands: Vec::new(),
+    }
+}
+
+const LIMITS: RunLimits = RunLimits {
+    copy_script_milliseconds: 1_800_000,
+    gate_command_milliseconds: 900_000,
+};
+
+fn measured(
+    copy: CheckedCopy,
+    stage: CheckStage,
+    command: &str,
+    duration_milliseconds: u64,
+) -> MeasuredCommand {
+    MeasuredCommand {
+        copy,
+        stage,
+        command: command.to_owned(),
+        exit_code: Some(0),
+        timed_out: false,
+        tests: None,
+        duration_milliseconds,
+    }
+}
+
+#[test]
+fn the_plan_the_stages_and_the_commands_of_the_runs_are_recorded() {
+    let planned_runs = PlannedRuns {
+        first_copy: "/copies/demo-check-first".to_owned(),
+        second_copy: "/copies/demo-check-second".to_owned(),
+        teardown: texts(&["make down"]),
+        limits: LIMITS,
+    };
+
+    assert_eq!(
+        kind_fields_after_a_round_trip(EventKind::ReadinessRunsPlanned(planned_runs)),
+        json!({
+            "type": "readiness_runs_planned",
+            "first_copy": "/copies/demo-check-first",
+            "second_copy": "/copies/demo-check-second",
+            "teardown": ["make down"],
+            "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
+        })
+    );
+    assert_eq!(
+        kind_fields_after_a_round_trip(EventKind::ReadinessStageStarted {
+            copy: CheckedCopy::Second,
+            stage: CheckStage::TestCount,
+        }),
+        json!({"type": "readiness_stage_started", "copy": "second", "stage": "test_count"})
+    );
+    assert_eq!(
+        kind_fields_after_a_round_trip(EventKind::CheckCommandStarted {
+            check: CheckKind::Readiness,
+            command: "make test".to_owned(),
+            pid: 42,
+            started_at: None,
+        }),
+        json!({
+            "type": "check_command_started",
+            "check": "readiness",
+            "command": "make test",
+            "pid": 42,
+        })
+    );
+}
+
+#[test]
+fn the_report_carries_the_problems_of_the_copies_and_the_measured_commands() {
+    let runs = RunPoints {
+        copies: CopiesPoint {
+            state: PointState::Problem,
+            problems: vec![
+                CopyProblem::NotCreated {
+                    copy: CheckedCopy::First,
+                    failure: "git failed".to_owned(),
+                },
+                CopyProblem::SetupFailed {
+                    copy: CheckedCopy::Second,
+                    command: "npm ci".to_owned(),
+                },
+                CopyProblem::TeardownFailed {
+                    copy: CheckedCopy::First,
+                    command: "make down".to_owned(),
+                },
+                CopyProblem::NotRemoved {
+                    copy: CheckedCopy::First,
+                    directory: "/copies/demo-check-first".to_owned(),
+                    failure: "busy".to_owned(),
+                },
+            ],
+        },
+        timing: TimingPoint {
+            state: PointState::Problem,
+            limits: Some(LIMITS),
+            commands: vec![
+                MeasuredCommand {
+                    exit_code: None,
+                    timed_out: true,
+                    ..measured(CheckedCopy::First, CheckStage::Gate, "make test", 900_050)
+                },
+                MeasuredCommand {
+                    tests: Some(12),
+                    ..measured(CheckedCopy::First, CheckStage::TestCount, "make count", 700)
+                },
+            ],
+        },
+        ..points_of_runs(PointState::Ok)
+    };
+
+    let fields = kind_fields_after_a_round_trip(EventKind::ReadinessFinished(runs));
+
+    assert_eq!(
+        fields["copies"],
+        json!({
+            "state": "problem",
+            "problems": [
+                {"kind": "not_created", "copy": "first", "failure": "git failed"},
+                {"kind": "setup_failed", "copy": "second", "command": "npm ci"},
+                {"kind": "teardown_failed", "copy": "first", "command": "make down"},
+                {
+                    "kind": "not_removed",
+                    "copy": "first",
+                    "directory": "/copies/demo-check-first",
+                    "failure": "busy",
+                },
+            ],
+        })
+    );
+    assert_eq!(
+        fields["timing"],
+        json!({
+            "state": "problem",
+            "limits": {"copy_script": 1_800_000, "gate_command": 900_000},
+            "commands": [
+                {
+                    "copy": "first",
+                    "stage": "gate",
+                    "command": "make test",
+                    "timed_out": true,
+                    "duration": 900_050,
+                },
+                {
+                    "copy": "first",
+                    "stage": "test_count",
+                    "command": "make count",
+                    "exit_code": 0,
+                    "tests": 12,
+                    "duration": 700,
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_copy_script_is_measured_as_a_whole_and_the_gate_by_its_commands() {
+    let timing = TimingPoint {
+        state: PointState::Ok,
+        limits: Some(LIMITS),
+        commands: vec![
+            measured(CheckedCopy::First, CheckStage::Setup, "one", 300),
+            measured(CheckedCopy::First, CheckStage::Setup, "two", 400),
+            measured(CheckedCopy::First, CheckStage::Gate, "three", 500),
+            measured(CheckedCopy::First, CheckStage::TestCount, "four", 650),
+            measured(CheckedCopy::Second, CheckStage::Setup, "one", 600),
+            measured(CheckedCopy::Second, CheckStage::Gate, "three", 450),
+        ],
+    };
+
+    assert_eq!(timing.milliseconds_of_the_longest_copy_script(), 700);
+    assert_eq!(timing.milliseconds_of_the_longest_gate_command(), 650);
+}
+
+#[test]
+fn a_report_written_before_the_runs_in_copies_still_reads() {
+    let written_earlier = r#"{"v":1,"seq":4,"time":"2026-12-27T09:00:00Z","project":"demo","type":"readiness_finished","timing":{"state":"not_checked","reason":"no_working_copies"},"repeatability":{"state":"not_checked","reason":"no_working_copies"},"isolation":{"state":"not_checked","reason":"stack_not_described"},"body":"2026-12-27/4.txt"}"#;
+
+    let kind = serde_json::from_str::<Event>(written_earlier)
+        .unwrap()
+        .occurrence
+        .kind;
+
+    let no_working_copies = PointState::NotChecked {
+        reason: ReasonNotChecked::NoWorkingCopies,
+    };
+    assert_eq!(
+        kind,
+        EventKind::ReadinessFinished(RunPoints {
+            copies: copies_not_made(ReasonNotChecked::NoWorkingCopies),
+            timing: timing_without_runs(no_working_copies),
+            repeatability: no_working_copies,
+            isolation: IsolationPoint {
+                state: PointState::NotChecked {
+                    reason: ReasonNotChecked::StackNotDescribed,
+                },
+                stack_name: None,
+            },
+        })
+    );
 }
 
 #[test]

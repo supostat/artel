@@ -143,6 +143,11 @@ pub enum DaemonError {
     NoReadinessReport { project: String },
     #[error("no readiness check of project `{project}` runs now")]
     NoRunningReadinessCheck { project: String },
+    #[error(
+        "the last readiness check of project `{project}` is being cleared away: \
+         its commands end and its working copies are removed, try again after that"
+    )]
+    ReadinessCheckIsEnding { project: String },
     #[error("a draft cannot be made from config.toml of the project: {source}")]
     ConfigWithoutADraft {
         #[source]
@@ -197,6 +202,7 @@ impl DaemonError {
                 | Self::CopyHoldsUncommittedChanges { .. }
                 | Self::NoReadinessReport { .. }
                 | Self::NoRunningReadinessCheck { .. }
+                | Self::ReadinessCheckIsEnding { .. }
         )
     }
 }

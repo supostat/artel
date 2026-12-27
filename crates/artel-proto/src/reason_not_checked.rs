@@ -6,4 +6,5 @@ pub enum ReasonNotChecked {
     NoCommands,
     StackNotDescribed,
     NoWorkingCopies,
+    SetupFailed,
 }

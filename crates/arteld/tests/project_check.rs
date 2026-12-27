@@ -57,7 +57,7 @@ fn cancellations(stage: &TaskStage) -> Vec<ReadinessCancellation> {
         .events()
         .into_iter()
         .filter_map(|event| match event.occurrence.kind {
-            EventKind::ReadinessCancelled { reason } => Some(reason),
+            EventKind::ReadinessCancelled { reason, .. } => Some(reason),
             _ => None,
         })
         .collect()
@@ -152,33 +152,36 @@ async fn the_quick_points_of_a_repository_on_the_disk_are_found_and_a_draft_is_m
 }
 
 #[tokio::test]
-async fn the_points_that_need_working_copies_are_not_checked_and_say_why() {
+async fn without_commands_there_is_no_gate_to_measure_and_only_a_described_setup_is_tried() {
     let stage = stage();
     let mut client = client_with_the_project(&stage).await;
 
     finished_check(&stage, &mut client).await;
-    let without_commands = soon(client.project_readiness(PROJECT)).await.unwrap();
-    stage.commit_into_repository("Makefile", MAKEFILE);
+    let nothing_to_run = soon(client.project_readiness(PROJECT)).await.unwrap();
     stage.write_project_config("[worktree]\nsetup = [\"true\"]\n");
     finished_check(&stage, &mut client).await;
-    let with_commands = soon(client.project_readiness(PROJECT)).await.unwrap();
+    let only_a_setup = soon(client.project_readiness(PROJECT)).await.unwrap();
 
-    assert_eq!(without_commands.quick.commands.state, PointState::Problem);
+    assert_eq!(nothing_to_run.quick.commands.state, PointState::Problem);
     assert_eq!(
-        without_commands.quick.commands.missing,
+        nothing_to_run.quick.commands.missing,
         [CommandKind::Tests, CommandKind::Linter]
     );
     let no_commands = not_checked(ReasonNotChecked::NoCommands);
-    assert_eq!(without_commands.runs.timing, no_commands);
-    assert_eq!(without_commands.runs.repeatability, no_commands);
+    assert_eq!(nothing_to_run.runs.copies.state, no_commands);
     assert_eq!(
-        without_commands.runs.isolation.state,
+        nothing_to_run.runs.isolation.state,
         not_checked(ReasonNotChecked::StackNotDescribed)
     );
-    let no_working_copies = not_checked(ReasonNotChecked::NoWorkingCopies);
-    assert_eq!(with_commands.runs.timing, no_working_copies);
-    assert_eq!(with_commands.runs.repeatability, no_working_copies);
-    assert_eq!(with_commands.runs.isolation.state, no_working_copies);
+    assert!(nothing_to_run.runs.timing.commands.is_empty());
+    assert_eq!(nothing_to_run.runs.timing.limits, None);
+    assert_eq!(only_a_setup.runs.copies.state, PointState::Ok);
+    assert_eq!(only_a_setup.runs.isolation.state, PointState::Ok);
+    assert_eq!(only_a_setup.runs.timing.commands.len(), 2);
+    for runs in [&nothing_to_run.runs, &only_a_setup.runs] {
+        assert_eq!(runs.timing.state, no_commands);
+        assert_eq!(runs.repeatability, no_commands);
+    }
 }
 
 #[tokio::test]
@@ -396,15 +399,24 @@ async fn a_stopped_check_leaves_the_earlier_report_the_last_one_and_its_own_resu
     held.wait_until_reached();
 
     let stopped = soon(client.stop_project_check(PROJECT)).await.unwrap();
+    let stopped_again = soon(client.stop_project_check(PROJECT)).await.unwrap();
+    let too_early = refusal_of(soon(client.check_project(PROJECT)).await);
+    held.release();
+    wait_for(&stage, 1, "readiness_cancelled");
     let report_after_the_stop = soon(client.project_readiness(PROJECT)).await.unwrap();
     let nothing_to_stop = refusal_of(soon(client.stop_project_check(PROJECT)).await);
-    held.release();
     stage.commit_into_repository("Makefile", MAKEFILE);
     finished_check(&stage, &mut client).await;
     let events = readiness_events(&stage);
     let next_report = soon(client.project_readiness(PROJECT)).await.unwrap();
 
     assert_eq!(stopped.started_by_event, started.started_by_event);
+    assert_eq!(stopped_again, stopped);
+    assert_eq!(
+        too_early,
+        "the last readiness check of project `web` is being cleared away: \
+         its commands end and its working copies are removed, try again after that"
+    );
     assert_eq!(report_after_the_stop, earlier_report);
     assert_eq!(
         nothing_to_stop,
@@ -415,13 +427,13 @@ async fn a_stopped_check_leaves_the_earlier_report_the_last_one_and_its_own_resu
         [ReadinessCancellation::StoppedByTheHuman]
     );
     assert_eq!(
-        names_of(&events)[3..],
+        names_of(&events)[3..8],
         [
             "readiness_started",
             "readiness_cancelled",
             "readiness_started",
             "readiness_points_found",
-            "readiness_finished",
+            "readiness_runs_planned",
         ]
     );
     assert_eq!(
@@ -473,6 +485,8 @@ async fn a_check_of_a_project_taken_out_of_the_config_is_cancelled_when_the_proj
     held.release();
     let unknown_project = refusal_of(soon(client.check_project(PROJECT)).await);
     write(&stage.stage.shared_config_file(), &config_with_the_project);
+    soon(client.list_projects()).await.unwrap();
+    wait_for(&stage, 1, "readiness_cancelled");
     finished_check(&stage, &mut client).await;
 
     assert_eq!(unknown_project, "project `web` is not registered");

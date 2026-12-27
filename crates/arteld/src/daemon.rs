@@ -22,8 +22,8 @@ use artel_core::settings::{AgentDescription, SharedSettings};
 use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
     AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
-    ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, Request, Response,
-    ResponseError, Subscription, TaskAddress,
+    ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, ReadinessCancellation,
+    Request, Response, ResponseError, Subscription, TaskAddress,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -36,6 +36,7 @@ use crate::daemon_error::DaemonError;
 use crate::daemon_lock::DaemonLock;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
+use crate::led_readiness_check::LedReadinessCheck;
 use crate::operator_socket::OperatorSocket;
 use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
@@ -61,7 +62,7 @@ pub struct Daemon {
     connections: BTreeMap<u64, Connection>,
     tasks: BTreeMap<TaskAddress, TaskRun>,
     readiness: BTreeMap<String, ReadinessHistory>,
-    running_readiness_checks: BTreeMap<String, u64>,
+    running_readiness_checks: BTreeMap<String, LedReadinessCheck>,
     reports: UnboundedSender<WorkReport>,
     readiness_progress: UnboundedSender<ReadinessProgress>,
     bridge_program: PathBuf,
@@ -449,8 +450,11 @@ impl Daemon {
                 .retain(|task, _| settings.project(&task.project).is_some());
             self.readiness
                 .retain(|project, _| settings.project(project).is_some());
-            self.running_readiness_checks
-                .retain(|project, _| settings.project(project).is_some());
+            for (project, check) in &self.running_readiness_checks {
+                if settings.project(project).is_none() {
+                    check.cancel(ReadinessCancellation::LeftByTheDaemon);
+                }
+            }
         }
         let anything_changed = shared_config_changed || config_revision != self.config_revision;
         self.config_revision = config_revision;

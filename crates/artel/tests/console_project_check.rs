@@ -13,7 +13,7 @@ use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use daemon_stage::{git, write};
 use held_repository::HeldRepository;
 use task_console::{artel, arteld, printed_by};
-use task_stage::{TaskStage, names_of, wait_until};
+use task_stage::{TaskStage, events_named, names_of, wait_until};
 
 const SECRET_VALUE: &str = "correct-horse-battery-staple";
 
@@ -22,8 +22,11 @@ const REGISTER_WITHOUT_THE_CHECK: [&str; 5] =
 const CHECK: [&str; 3] = ["project", "check", "web"];
 const LAST_REPORT: [&str; 4] = ["project", "check", "web", "--last"];
 const DRAFT: [&str; 4] = ["project", "check", "web", "--draft"];
+const STOP: [&str; 4] = ["project", "check", "web", "--stop"];
 
-const MAKEFILE: &str = "build:\n\tcc main.c\n\ntest:\n\t./run-tests\n\nlint:\n\t./run-linter\n";
+const HIDDEN_DURATION: &str = "<duration>";
+
+const MAKEFILE: &str = "build:\n\t@true\n\ntest:\n\t@true\n\nlint:\n\t@true\n";
 
 const POINTS_OF_THE_PREPARED_REPOSITORY: &str = "\
 \tremark\tthe check does not see uncommitted files: 1
@@ -42,9 +45,35 @@ instructions\tok
 \tremark\tCLAUDE.md names `npm test`, neither the gate nor the quick check runs it
 ";
 
-const POINTS_WITHOUT_RUNS: &str = "\
-timing\tnot checked\tthe check made no working copies
-repeatability\tnot checked\tthe check made no working copies
+const PROGRESS_OF_THE_PREPARED_REPOSITORY: &str = "\
+first copy\tgate
+\trunning\tmake build
+\tpassed\tmake build\t<duration>
+\trunning\tmake test
+\tpassed\tmake test\t<duration>
+\trunning\tmake lint
+\tpassed\tmake lint\t<duration>
+second copy\tgate
+\trunning\tmake build
+\tpassed\tmake build\t<duration>
+\trunning\tmake test
+\tpassed\tmake test\t<duration>
+\trunning\tmake lint
+\tpassed\tmake lint\t<duration>
+";
+
+const RUNS_OF_THE_PREPARED_REPOSITORY: &str = "\
+working copies\tok
+timing\tok
+\tfirst copy\tgate\tmake build\tpassed\t<duration>
+\tfirst copy\tgate\tmake test\tpassed\t<duration>
+\tfirst copy\tgate\tmake lint\tpassed\t<duration>
+\tsecond copy\tgate\tmake build\tpassed\t<duration>
+\tsecond copy\tgate\tmake test\tpassed\t<duration>
+\tsecond copy\tgate\tmake lint\tpassed\t<duration>
+\tlimit\tsetup or teardown of a copy\t30 min
+\tlimit\ta command of the gate\t15 min
+repeatability\tok
 isolation\tnot checked\tconfig.toml has no `setup`, so the stack of the project is not described
 ";
 
@@ -82,6 +111,7 @@ fn checking_console(stage: &TaskStage) -> Child {
         .env_remove(VARIABLE_WITH_THE_NAME_OF_THE_AGENT)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap()
 }
@@ -91,6 +121,52 @@ fn commit_line(stage: &TaskStage) -> String {
         "commit\t{}\n",
         git(&stage.repository(), &["rev-parse", "HEAD"])
     )
+}
+
+fn with_hidden_durations(printed: &str) -> String {
+    printed
+        .split_inclusive(['\t', ',', '\n'])
+        .map(|part| {
+            let separator = part.chars().next_back().unwrap();
+            let words = part.trim_end_matches(separator);
+            let duration = words
+                .rsplit_once(" took ")
+                .map_or(words, |(_, duration)| duration);
+            if is_a_measured_duration(duration) {
+                let beginning = words.strip_suffix(duration).unwrap();
+                format!("{beginning}{HIDDEN_DURATION}{separator}")
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect()
+}
+
+fn is_a_measured_duration(text: &str) -> bool {
+    text.strip_suffix(" ms")
+        .or_else(|| text.strip_suffix(" s"))
+        .is_some_and(|number| number.parse::<f64>().is_ok())
+}
+
+fn describe_the_gate(stage: &TaskStage, commands: &[&str]) {
+    stage.stage.write_into_data_directory(
+        "projects/web/workflows/checked.toml",
+        &format!(
+            "name = \"checked\"\n\n[[step]]\nid = \"implement\"\ninstruction = \"Implement.\"\ngate = {commands:?}\n"
+        ),
+    );
+}
+
+fn console_waiting_for_a_long_command(stage: &TaskStage) -> Child {
+    describe_the_gate(stage, &["sleep 600"]);
+    printed_by(stage, &REGISTER_WITHOUT_THE_CHECK);
+    let mut console = checking_console(stage);
+    let mut printed_lines = BufReader::new(console.stdout.as_mut().unwrap()).lines();
+    assert!(
+        printed_lines.any(|line| line.unwrap() == "\trunning\tsleep 600"),
+        "the console ended before the command began"
+    );
+    console
 }
 
 fn readiness_events(stage: &TaskStage) -> Vec<String> {
@@ -108,25 +184,32 @@ fn a_repository_without_problems_gets_its_report_and_the_code_zero() {
     let report = printed_by(&stage, &CHECK);
     let last_report = printed_by(&stage, &LAST_REPORT);
 
-    let points = format!(
-        "{}{POINTS_OF_THE_PREPARED_REPOSITORY}{POINTS_WITHOUT_RUNS}",
-        commit_line(&stage)
-    );
+    let quick_points = format!("{}{POINTS_OF_THE_PREPARED_REPOSITORY}", commit_line(&stage));
     assert_eq!(
-        report,
-        format!("checking web\n{points}draft of config.toml: artel project check web --draft\n")
+        with_hidden_durations(&report),
+        format!(
+            "checking web\n{quick_points}{PROGRESS_OF_THE_PREPARED_REPOSITORY}\
+             {RUNS_OF_THE_PREPARED_REPOSITORY}\
+             draft of config.toml: artel project check web --draft\n"
+        )
     );
     let (time_of_the_report, last_points) = last_report.split_once('\n').unwrap();
     assert!(
         time_of_the_report.starts_with("checked web at 20"),
         "{time_of_the_report}"
     );
-    assert_eq!(last_points, points);
+    assert_eq!(
+        with_hidden_durations(last_points),
+        format!("{quick_points}{RUNS_OF_THE_PREPARED_REPOSITORY}")
+    );
     assert_eq!(
         readiness_events(&stage),
         [
             "readiness_started",
             "readiness_points_found",
+            "readiness_runs_planned",
+            "readiness_stage_started",
+            "readiness_stage_started",
             "readiness_finished"
         ]
     );
@@ -229,17 +312,168 @@ fn without_a_report_the_code_is_one_and_the_reason_is_named() {
 }
 
 #[test]
-fn the_last_report_and_the_draft_are_not_asked_for_together() {
+fn a_red_command_a_fired_limit_and_a_failed_teardown_are_named_where_they_happened() {
+    let stage = stage();
+    describe_the_gate(&stage, &["exit 4", "sleep 600"]);
+    stage.write_project_config(
+        "[worktree]\nsetup = [\"true\"]\nteardown = [\"exit 5\"]\ntimeout = \"90s\"\n\n[gate]\ntimeout = \"1s\"\ncount = \"echo many\"\n",
+    );
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    let check = artel(&stage, &CHECK);
+
+    assert_eq!(check.exit_code, Some(3), "{}", check.errors);
+    let printed = with_hidden_durations(&check.output);
+    let runs = &printed[printed.find("first copy\tsetup\n").unwrap()..];
+    assert_eq!(
+        runs,
+        "\
+first copy\tsetup
+\trunning\ttrue
+\tpassed\ttrue\t<duration>
+first copy\tgate
+\trunning\texit 4
+\tfailed, exit code 4\texit 4\t<duration>
+\trunning\tsleep 600
+\tstopped at its time limit\tsleep 600\t<duration>
+first copy\ttest count
+\trunning\techo many
+\tpassed\techo many\t<duration>
+second copy\tsetup
+\trunning\ttrue
+\tpassed\ttrue\t<duration>
+first copy\tteardown
+\trunning\texit 5
+\tfailed, exit code 5\texit 5\t<duration>
+second copy\tgate
+\trunning\texit 4
+\tfailed, exit code 4\texit 4\t<duration>
+\trunning\tsleep 600
+\tstopped at its time limit\tsleep 600\t<duration>
+second copy\tteardown
+\trunning\texit 5
+\tfailed, exit code 5\texit 5\t<duration>
+working copies\tproblem
+\tproblem\tteardown of the first copy failed: exit 5
+\tproblem\tteardown of the second copy failed: exit 5
+timing\tproblem
+\tfirst copy\tsetup\ttrue\tpassed\t<duration>
+\tfirst copy\tgate\texit 4\tfailed, exit code 4\t<duration>
+\tfirst copy\tgate\tsleep 600\tstopped at its time limit\t<duration>
+\tfirst copy\ttest count\techo many\tpassed, but printed no number\t<duration>
+\tsecond copy\tsetup\ttrue\tpassed\t<duration>
+\tfirst copy\tteardown\texit 5\tfailed, exit code 5\t<duration>
+\tsecond copy\tgate\texit 4\tfailed, exit code 4\t<duration>
+\tsecond copy\tgate\tsleep 600\tstopped at its time limit\t<duration>
+\tsecond copy\tteardown\texit 5\tfailed, exit code 5\t<duration>
+\tlimit\tsetup or teardown of a copy\t1 min 30 s
+\tlimit\ta command of the gate\t<duration>
+\tremark\ta command of the gate took <duration>, more than half of its limit
+repeatability\tproblem
+isolation\tok
+draft of config.toml: artel project check web --draft
+"
+    );
+}
+
+#[test]
+fn the_printed_durations_are_the_measured_ones() {
+    let stage = stage();
+    describe_the_gate(&stage, &["sleep 0.2", "sleep 1.2"]);
+    stage.write_project_config("[gate]\ncount = \"echo 7\"\n");
+    printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
+
+    let report = artel(&stage, &CHECK).output;
+
+    let measured: Vec<u64> = events_named(&stage.events(), "check_command_finished")
+        .into_iter()
+        .map(|event| event.occurrence.duration_milliseconds.unwrap())
+        .collect();
+    let [short, long, count, ..] = measured[..] else {
+        panic!("not all commands ran: {measured:?}");
+    };
+    for expected_line in [
+        format!("\tpassed\tsleep 0.2\t{short} ms\n"),
+        format!(
+            "\tpassed\tsleep 1.2\t{}.{} s\n",
+            long / 1_000,
+            long % 1_000 / 100
+        ),
+        format!("\tpassed, 7 tests\techo 7\t{count} ms\n"),
+        format!("\tfirst copy\ttest count\techo 7\tpassed, 7 tests\t{count} ms\n"),
+    ] {
+        assert!(report.contains(&expected_line), "{expected_line}{report}");
+    }
+    assert!(!report.contains("more than half"));
+}
+
+#[test]
+fn a_stop_ends_the_check_and_the_console_that_follows_it() {
+    let stage = stage();
+    let following_console = console_waiting_for_a_long_command(&stage);
+
+    let stopped = artel(&stage, &STOP);
+    let followed = following_console.wait_with_output().unwrap();
+    let nothing_to_stop = artel(&stage, &STOP);
+
+    assert_eq!(stopped.exit_code, Some(0), "{}", stopped.errors);
+    assert_eq!(
+        stopped.output,
+        "stopping the check of web\nthe check of web is stopped, its working copies are removed\n"
+    );
+    assert_eq!(followed.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(followed.stderr).unwrap(),
+        "artel: the readiness check of `web` gave no report: it was stopped\n"
+    );
+    assert_eq!(nothing_to_stop.exit_code, Some(1));
+    assert_eq!(
+        nothing_to_stop.errors,
+        "artel: arteld refused: no readiness check of project `web` runs now\n"
+    );
+}
+
+#[test]
+fn a_stop_that_could_not_tear_a_copy_down_gives_the_code_three() {
+    let stage = stage();
+    stage.write_project_config("[worktree]\nteardown = [\"exit 5\"]\n");
+    let following_console = console_waiting_for_a_long_command(&stage);
+
+    let stopped = artel(&stage, &STOP);
+    let followed = following_console.wait_with_output().unwrap();
+
+    let problem = "\tproblem\tteardown of the first copy failed: exit 5\n";
+    assert_eq!(stopped.exit_code, Some(3), "{}", stopped.errors);
+    assert_eq!(
+        stopped.output,
+        format!("stopping the check of web\nthe check of web is stopped\n{problem}")
+    );
+    assert_eq!(followed.status.code(), Some(1));
+    assert!(
+        String::from_utf8(followed.stdout)
+            .unwrap()
+            .ends_with(problem)
+    );
+}
+
+#[test]
+fn the_last_report_the_draft_and_the_stop_are_not_asked_for_together() {
     let stage = stage();
 
-    let printed = artel(&stage, &["project", "check", "web", "--last", "--draft"]);
+    for (one, another) in [
+        ("--last", "--draft"),
+        ("--last", "--stop"),
+        ("--draft", "--stop"),
+    ] {
+        let printed = artel(&stage, &["project", "check", "web", one, another]);
 
-    assert_eq!(printed.exit_code, Some(2));
-    assert!(
-        printed.errors.contains("--last") && printed.errors.contains("--draft"),
-        "{}",
-        printed.errors
-    );
+        assert_eq!(printed.exit_code, Some(2));
+        assert!(
+            printed.errors.contains(one) && printed.errors.contains(another),
+            "{}",
+            printed.errors
+        );
+    }
 }
 
 #[test]

@@ -12,6 +12,7 @@ const BRANCH_OF_THE_MAIN_COPY: &str = "HEAD";
 const PLACE_OF_LOCAL_BRANCHES: &str = "refs/heads/";
 const PLACE_OF_REMOTE_BRANCHES: &str = "refs/remotes/";
 const LOCKS_GIT_CAN_DO_WITHOUT: &str = "GIT_OPTIONAL_LOCKS";
+const DETACHED_WORKTREE: &str = "detached";
 
 #[derive(Debug, Clone)]
 pub struct ProjectCopies {
@@ -38,6 +39,66 @@ impl ProjectCopies {
             root,
             settings,
         }
+    }
+
+    pub fn with_files_to_copy(self, files: Vec<String>) -> Self {
+        Self {
+            settings: self.settings.with_copy(files),
+            ..self
+        }
+    }
+
+    pub fn directory_of_the_check(&self, name_of_the_copy: &str) -> Result<PathBuf, CopyError> {
+        Ok(resolved(&self.root)?.join(format!("{}-check-{name_of_the_copy}", self.project)))
+    }
+
+    pub fn create_for_the_check(&self, directory: &Path, commit: &str) -> Result<(), CopyError> {
+        self.prepared_root(commit)?;
+        if self.holds_a_copy_of_the_check(directory)? {
+            self.remove_after_the_check(directory)?;
+        }
+        self.git().output_of(&[
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("--quiet"),
+            OsStr::new("--detach"),
+            OsStr::new("--"),
+            directory.as_os_str(),
+            OsStr::new(commit),
+        ])?;
+        self.bring_paths_outside_git(directory)
+    }
+
+    pub fn holds_a_copy_of_the_check(&self, directory: &Path) -> Result<bool, CopyError> {
+        match self.worktree_at(directory)? {
+            None => Ok(false),
+            Some(worktree) if worktree.lines().any(|line| line == DETACHED_WORKTREE) => Ok(true),
+            Some(_) => Err(CopyError::PlaceOfTheCheckTaken {
+                directory: directory.to_owned(),
+            }),
+        }
+    }
+
+    pub fn remove_after_the_check(&self, directory: &Path) -> Result<(), CopyError> {
+        if self.worktree_at(directory)?.is_none() {
+            return Ok(());
+        }
+        let removal_even_of_a_locked_copy = [
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            OsStr::new("--force"),
+            OsStr::new("--"),
+            directory.as_os_str(),
+        ];
+        let removed_by_git = self.git().output_of(&removal_even_of_a_locked_copy);
+        let is_still_on_the_disk = directory.try_exists().map_err(CopyError::io(directory))?;
+        if removed_by_git.is_err() && is_still_on_the_disk {
+            fs::remove_dir_all(directory).map_err(CopyError::io(directory))?;
+            self.git().output_of(&removal_even_of_a_locked_copy)?;
+            return Ok(());
+        }
+        removed_by_git.map(|_| ())
     }
 
     pub fn create(&self, task: u64, title: &str) -> Result<TaskCopy, CopyError> {
@@ -253,6 +314,19 @@ impl ProjectCopies {
         task: u64,
         commit_of_the_copy: &str,
     ) -> Result<PathBuf, CopyError> {
+        let root = self.prepared_root(commit_of_the_copy)?;
+        Ok(root.join(format!("{}-{task}", self.project)))
+    }
+
+    fn worktree_at(&self, directory: &Path) -> Result<Option<String>, CopyError> {
+        let worktrees = self.git().output_of(&["worktree", "list", "--porcelain"])?;
+        Ok(worktrees
+            .split("\n\n")
+            .find(|worktree| directory_of(worktree) == Some(directory))
+            .map(str::to_owned))
+    }
+
+    fn prepared_root(&self, commit_of_the_copy: &str) -> Result<PathBuf, CopyError> {
         let repository = self.resolved_repository()?;
         let root = resolved(&self.root)?;
         if root.starts_with(&repository) {
@@ -265,23 +339,28 @@ impl ProjectCopies {
             self.refuse_unusable(key, paths, &repository, commit_of_the_copy)?;
         }
         fs::create_dir_all(&root).map_err(CopyError::io(&root))?;
-        Ok(root.join(format!("{}-{task}", self.project)))
+        Ok(root)
     }
 
     fn with_paths_outside_git(&self, copy: TaskCopy) -> Result<TaskCopy, CopyError> {
+        self.bring_paths_outside_git(copy.directory())?;
+        self.exclude_paths_git_does_not_ignore(&copy)?;
+        Ok(copy)
+    }
+
+    fn bring_paths_outside_git(&self, directory_of_the_copy: &Path) -> Result<(), CopyError> {
         let repository = self.resolved_repository()?;
         for path in self.settings.share() {
-            let link = copy.directory().join(path);
+            let link = directory_of_the_copy.join(path);
             create_parent_of(&link)?;
             symlink(repository.join(path), &link).map_err(CopyError::io(&link))?;
         }
         for path in self.settings.copy() {
-            let destination = copy.directory().join(path);
+            let destination = directory_of_the_copy.join(path);
             create_parent_of(&destination)?;
             copy_recursively(&repository.join(path), &destination)?;
         }
-        self.exclude_paths_git_does_not_ignore(&copy)?;
-        Ok(copy)
+        Ok(())
     }
 
     fn refuse_unusable(
@@ -336,11 +415,7 @@ impl ProjectCopies {
     }
 
     fn copy_described_by(&self, worktree: &str, root: &Path) -> Option<TaskCopy> {
-        let directory = Path::new(
-            worktree
-                .lines()
-                .find_map(|line| line.strip_prefix("worktree "))?,
-        );
+        let directory = directory_of(worktree)?;
         if directory.parent() != Some(root) {
             return None;
         }
@@ -356,6 +431,13 @@ impl ProjectCopies {
             .map(str::to_owned);
         Some(TaskCopy::new(task, directory.to_owned(), branch))
     }
+}
+
+fn directory_of(worktree: &str) -> Option<&Path> {
+    worktree
+        .lines()
+        .find_map(|line| line.strip_prefix("worktree "))
+        .map(Path::new)
 }
 
 fn name_without_its_place(reference: &str) -> Option<&str> {
