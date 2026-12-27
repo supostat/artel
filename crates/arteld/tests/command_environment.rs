@@ -1,13 +1,16 @@
 mod daemon_stage;
+mod recorded_environments;
 mod task_client;
 mod task_stage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs;
 
 use artel_proto::{Event, EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 use daemon_stage::write;
+use recorded_environments::{
+    recorded_environments, write_the_program_that_records_its_environment,
+};
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
@@ -16,7 +19,6 @@ const VALUE_OF_THE_LISTED_VARIABLE: &str = "db of the human";
 const VARIABLE_OF_THE_AGENT: &str = "ANTHROPIC_API_KEY";
 const VALUE_OF_THE_VARIABLE_OF_THE_AGENT: &str = "key of the agent";
 const VARIABLE_OUT_OF_THE_LIST: &str = "AWS_SECRET_ACCESS_KEY";
-const VARIABLES_OF_THE_SHELL_ITSELF: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
 const EVERY_COMMAND_RECORDS_ITS_ENVIRONMENT: &str = r#"
 [safety]
@@ -109,13 +111,7 @@ fn variables_of_the_daemon(stage: &TaskStage) -> Vec<(&'static str, OsString)> {
 
 fn stage_with(scenario: &str) -> TaskStage {
     let mut stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), scenario);
-    stage.stage.write_program(
-        "record-environment",
-        &format!(
-            "env > \"$(mktemp '{}/environments-'\"$1\"'.XXXXXX')\"",
-            stage.root().display()
-        ),
-    );
+    write_the_program_that_records_its_environment(&stage);
     stage.start_the_agent_by_shell(&format!(
         "record-environment agent; exec {}",
         stage.shell_command_playing(scenario)
@@ -139,27 +135,6 @@ fn listed_environment(stage: &TaskStage) -> BTreeMap<String, String> {
         .filter(|(name, _)| ![VARIABLE_OF_THE_AGENT, VARIABLE_OUT_OF_THE_LIST].contains(name))
         .map(|(name, value)| (name.to_owned(), value.into_string().unwrap()))
         .collect()
-}
-
-fn recorded_environments(stage: &TaskStage) -> Vec<(String, BTreeMap<String, String>)> {
-    let mut environments: Vec<(String, BTreeMap<String, String>)> = fs::read_dir(stage.root())
-        .unwrap()
-        .filter_map(|entry| {
-            let entry = entry.unwrap();
-            let file_name = entry.file_name().into_string().unwrap();
-            let (command, _) = file_name.strip_prefix("environments-")?.split_once('.')?;
-            let variables = fs::read_to_string(entry.path())
-                .unwrap()
-                .lines()
-                .map(|line| line.split_once('=').unwrap())
-                .filter(|(name, _)| !VARIABLES_OF_THE_SHELL_ITSELF.contains(name))
-                .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                .collect();
-            Some((command.to_owned(), variables))
-        })
-        .collect();
-    environments.sort();
-    environments
 }
 
 fn environments_of_commands(stage: &TaskStage) -> Vec<(String, BTreeMap<String, String>)> {
