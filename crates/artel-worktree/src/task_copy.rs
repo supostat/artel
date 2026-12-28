@@ -241,14 +241,47 @@ impl TaskCopy {
         restoring_event: u64,
         branch_of_the_task: &str,
     ) -> Result<String, CopyError> {
+        self.refuse_a_restore(checkpoint, branch_of_the_task)?;
+        let commit_before_the_restore =
+            self.save_checkpoint_before_restore(restoring_event, branch_of_the_task)?;
+        self.return_files_to(checkpoint, branch_of_the_task)?;
+        Ok(commit_before_the_restore)
+    }
+
+    pub fn refuse_a_restore(
+        &self,
+        checkpoint: Checkpoint,
+        branch_of_the_task: &str,
+    ) -> Result<(), CopyError> {
         let reference = checkpoint.reference(self.task);
         if !self.git().has_reference(&reference)? {
             return Err(CopyError::CheckpointNotFound { reference });
         }
-        self.refuse_a_branch_open_elsewhere(branch_of_the_task)?;
+        self.refuse_a_branch_open_elsewhere(branch_of_the_task)
+    }
+
+    pub fn save_checkpoint_before_restore_once(
+        &self,
+        restoring_event: u64,
+        branch_of_the_task: &str,
+    ) -> Result<String, CopyError> {
+        let reference = Checkpoint::BeforeRestore {
+            event: restoring_event,
+        }
+        .reference(self.task);
+        if self.git().has_reference(&reference)? {
+            return self.git().output_of(&["rev-parse", &reference]);
+        }
+        self.save_checkpoint_before_restore(restoring_event, branch_of_the_task)
+    }
+
+    pub fn return_files_to(
+        &self,
+        checkpoint: Checkpoint,
+        branch_of_the_task: &str,
+    ) -> Result<(), CopyError> {
+        let reference = checkpoint.reference(self.task);
         let branch_reference = LocalBranch::named(branch_of_the_task).reference();
-        let commit_before_the_restore =
-            self.save_checkpoint_before_restore(restoring_event, &branch_reference)?;
         if let Some(unfinished_operation) = UnfinishedOperation::found_in(&self.git())? {
             unfinished_operation.forget_in(&self.git_of_the_checkpoint_author())?;
         }
@@ -261,7 +294,7 @@ impl TaskCopy {
         let commit_under_the_checkpoint = format!("{reference}^");
         self.git()
             .output_of(&["reset", "--quiet", "--mixed", &commit_under_the_checkpoint])?;
-        Ok(commit_before_the_restore)
+        Ok(())
     }
 
     pub fn refuse_files_that_cannot_be_carried_over(&self, branch: &str) -> Result<(), CopyError> {
@@ -361,15 +394,16 @@ impl TaskCopy {
     fn save_checkpoint_before_restore(
         &self,
         restoring_event: u64,
-        branch_reference: &str,
+        branch_of_the_task: &str,
     ) -> Result<String, CopyError> {
+        let branch_reference = LocalBranch::named(branch_of_the_task).reference();
         let checkpoint = Checkpoint::BeforeRestore {
             event: restoring_event,
         };
-        if !self.git().has_reference(branch_reference)? {
+        if !self.git().has_reference(&branch_reference)? {
             return self.save_checkpoint(checkpoint);
         }
-        let last_commit_of_the_branch = self.git().output_of(&["rev-parse", branch_reference])?;
+        let last_commit_of_the_branch = self.git().output_of(&["rev-parse", &branch_reference])?;
         if last_commit_of_the_branch == self.head_commit()? {
             return self.save_checkpoint(checkpoint);
         }

@@ -118,6 +118,29 @@ impl Daemon {
         )
     }
 
+    pub(super) fn return_stack_state(
+        &mut self,
+        task: &TaskAddress,
+        restore: u64,
+        state: u64,
+    ) -> Result<(), DaemonError> {
+        let project_settings = self.project_settings(&task.project)?;
+        let Some(stack_state_commands) = project_settings.stack_state_commands() else {
+            self.handle(
+                task,
+                TaskCommand::RecordStackRestoreFinished { passed: false },
+                None,
+            )?;
+            return Ok(());
+        };
+        self.run_commands(
+            task,
+            CommandPurpose::StackRestore { restore, state },
+            stack_state_commands.restore().to_vec(),
+            CommandTimeLimit::OfTheWholeList(project_settings.copy_script_timeout()),
+        )
+    }
+
     fn run_commands(
         &mut self,
         task: &TaskAddress,
@@ -143,6 +166,8 @@ impl Daemon {
         let commands_to_run = match purpose {
             CommandPurpose::StackSnapshot { number } => commands_to_run
                 .that_save_the_stack_in(project_directory.stack_state(task.task, number)),
+            CommandPurpose::StackRestore { state, .. } => commands_to_run
+                .that_return_the_stack_from(&project_directory.stack_state(task.task, state)),
             CommandPurpose::BaseGate
             | CommandPurpose::Condition { .. }
             | CommandPurpose::Gate { .. }
@@ -229,6 +254,12 @@ impl Daemon {
                     timed_out,
                     duration_milliseconds,
                 },
+                CommandPurpose::StackRestore { .. } => TaskCommand::RecordStackRestoreCommand {
+                    command,
+                    exit_code,
+                    timed_out,
+                    duration_milliseconds,
+                },
                 CommandPurpose::Gate { attempt } => TaskCommand::RecordGateCommand {
                     attempt,
                     command,
@@ -295,6 +326,9 @@ impl Daemon {
                 CommandPurpose::Condition { .. } => TaskCommand::RecordConditionFinished { passed },
                 CommandPurpose::StackSnapshot { .. } => {
                     TaskCommand::RecordStackSnapshotFinished { passed }
+                }
+                CommandPurpose::StackRestore { .. } => {
+                    TaskCommand::RecordStackRestoreFinished { passed }
                 }
                 CommandPurpose::Gate { attempt } => {
                     TaskCommand::RecordGateFinished { attempt, passed }

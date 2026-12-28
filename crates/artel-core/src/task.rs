@@ -36,6 +36,8 @@ mod session;
 mod session_opening;
 mod skipped_step;
 mod stack_commands_failure;
+mod stack_return;
+mod stack_return_stage;
 mod standstill;
 mod step_agent;
 mod step_check;
@@ -56,6 +58,7 @@ mod turn_failure;
 mod turn_prompt;
 mod turn_signal;
 mod unready_branch;
+mod unreturned_stack;
 mod words_of_the_human;
 
 pub use branch_obstacle::BranchObstacle;

@@ -166,7 +166,7 @@ impl Daemon {
         })
     }
 
-    fn record_what_follows_from_the_journal(
+    pub(super) fn record_what_follows_from_the_journal(
         &mut self,
         task: &TaskAddress,
     ) -> Result<(), DaemonError> {
@@ -184,7 +184,7 @@ impl Daemon {
         }
     }
 
-    fn drive(&mut self, task: &TaskAddress) {
+    pub(super) fn drive(&mut self, task: &TaskAddress) {
         if let Err(failure) = self.start_the_work_the_task_waits_for(task) {
             self.stall(task, failure.to_string());
         }
@@ -216,6 +216,10 @@ impl Daemon {
                 self.check_condition(task, step, commands)
             }
             Some(Effect::SaveStackState { number }) => self.save_stack_state(task, number),
+            Some(Effect::ReturnFiles { number, to }) => self.return_files(task, number, to),
+            Some(Effect::ReturnStackState { number, state }) => {
+                self.return_stack_state(task, number, state)
+            }
             Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
@@ -511,6 +515,14 @@ impl Daemon {
                 after_event,
                 checked_step,
             } => self.take_checked_step(task, after_event, checked_step),
+            WorkNews::PreviousFilesKept { restore, commit } => {
+                self.take_kept_previous_files(task, restore, commit)
+            }
+            WorkNews::FilesReturned {
+                restore,
+                to,
+                returned,
+            } => self.take_returned_files(task, restore, to, returned),
             WorkNews::ProviderPauseWaitedOut { until } => {
                 let run = self.run_mut(task)?;
                 if run

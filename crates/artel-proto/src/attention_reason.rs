@@ -20,6 +20,8 @@ pub enum AttentionReason {
     BaseGateRed,
     ConditionUnknown,
     StackSnapshotFailed,
+    RestoreHeld,
+    StackRestoreFailed,
     BranchNotReady,
     BranchBehind,
 }

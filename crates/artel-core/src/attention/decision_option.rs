@@ -12,6 +12,7 @@ impl DecisionOption {
     pub const REBASE: &'static str = "rebase";
     pub const MERGE: &'static str = "merge";
     pub const RETRY: &'static str = "retry";
+    pub const CANCEL: &'static str = "cancel";
     pub const ABANDON: &'static str = "abandon";
 
     pub(crate) fn new(id: &str, label: impl Into<String>) -> Self {

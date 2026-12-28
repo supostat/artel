@@ -1,10 +1,10 @@
 use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
-    ConditionState, GateState, ListedAttention, ListedTask, Operation, RemovedCopy, Request,
-    Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch, ShownCondition, ShownCopy,
-    ShownGate, ShownRefusal, ShownStep, ShownTask, StepMode, StepProgress, TaskAddress,
-    TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep,
-    UncommittedWork, WrittenRemark,
+    ConditionState, GateState, ListedAttention, ListedTask, Operation, ReasonToLeaveTheStack,
+    RemovedCopy, Request, Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch,
+    ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStep, ShownTask, StackFate,
+    StackMoment, StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList,
+    TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -823,20 +823,67 @@ fn a_listed_attention_item_carries_its_question_options_and_output() {
     );
 }
 
-#[test]
-fn a_restoration_names_both_restore_points_and_the_saving_event() {
-    let restoration = Restoration {
+fn restoration_with(stack: Option<StackFate>) -> Restoration {
+    Restoration {
         restored: "refs/checkpoints/1/2".to_owned(),
         saved_before_the_restore: "refs/checkpoints/1/before-restore-41".to_owned(),
         saving_event: 41,
-    };
+        stack,
+    }
+}
 
+#[test]
+fn a_restoration_names_both_restore_points_and_the_saving_event() {
+    let restoration = restoration_with(None);
+    let json = json!({
+        "restored": "refs/checkpoints/1/2",
+        "saved_before_the_restore": "refs/checkpoints/1/before-restore-41",
+        "saving_event": 41,
+    });
+
+    assert_eq!(serde_json::to_value(&restoration).unwrap(), json);
     assert_eq!(
-        serde_json::to_value(&restoration).unwrap(),
-        json!({
-            "restored": "refs/checkpoints/1/2",
-            "saved_before_the_restore": "refs/checkpoints/1/before-restore-41",
-            "saving_event": 41,
-        })
+        serde_json::from_value::<Restoration>(json).unwrap(),
+        restoration
     );
+}
+
+#[test]
+fn a_restoration_tells_the_fate_of_the_stack() {
+    for (stack, written) in [
+        (
+            StackFate::Returning {
+                to: StackMoment::StartOfStep("implement".to_owned()),
+            },
+            json!({ "fate": "returning", "to": { "start_of_step": "implement" } }),
+        ),
+        (
+            StackFate::Returning {
+                to: StackMoment::BeforeRestore(30),
+            },
+            json!({ "fate": "returning", "to": { "before_restore": 30 } }),
+        ),
+        (
+            StackFate::LeftAsItWas {
+                reason: ReasonToLeaveTheStack::NeverSavedByTheTask,
+            },
+            json!({ "fate": "left_as_it_was", "reason": "never_saved_by_the_task" }),
+        ),
+        (
+            StackFate::LeftAsItWas {
+                reason: ReasonToLeaveTheStack::NotSavedForThePoint,
+            },
+            json!({ "fate": "left_as_it_was", "reason": "not_saved_for_the_point" }),
+        ),
+    ] {
+        let restoration = restoration_with(Some(stack));
+
+        let json = serde_json::to_value(&restoration).unwrap();
+
+        assert_eq!(json["stack"], written);
+        assert_eq!(
+            serde_json::from_value::<Restoration>(json).unwrap(),
+            restoration
+        );
+    }
 }

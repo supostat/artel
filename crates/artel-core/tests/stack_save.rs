@@ -6,7 +6,8 @@ use artel_core::task::{
 };
 use artel_proto::{
     AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch, Event, EventKind,
-    MessageDelivery, Occurrence, StepLeave, TaskOutcome,
+    MessageDelivery, Occurrence, ReasonToLeaveTheStack, RestorePoint, StackMoment, StepLeave,
+    TaskOutcome,
 };
 use task_in_journal::{DemoProject, TASK_NUMBER, TaskInJournal, kinds, owned, session_for};
 
@@ -774,20 +775,27 @@ fn every_turn_remembers_the_state_its_stack_came_from() {
 
     let of_the_first_step = SavedStackState {
         number: entry_of_the_first_step,
-        step: "implement".to_owned(),
+        moment: StackMoment::StartOfStep("implement".to_owned()),
     };
     let of_the_second_step = SavedStackState {
         number: entry_of_the_second_step,
-        step: "polish".to_owned(),
+        moment: StackMoment::StartOfStep("polish".to_owned()),
     };
     for (turn, state) in [
         (first, &of_the_first_step),
         (first + 1, &of_the_first_step),
         (third, &of_the_second_step),
     ] {
-        assert_eq!(task.state().stack_state_before_turn(turn), Some(state));
+        assert_eq!(
+            task.state().stack_state_at(RestorePoint::BeforeTurn(turn)),
+            Ok(state)
+        );
     }
-    assert_eq!(task.state().stack_state_before_turn(third + 1), None);
+    assert_eq!(
+        task.state()
+            .stack_state_at(RestorePoint::BeforeTurn(third + 1)),
+        Err(ReasonToLeaveTheStack::NotSavedForThePoint)
+    );
 }
 
 #[test]
@@ -801,8 +809,15 @@ fn state_of_the_stack_is_unknown_to_the_turns_of_a_step_that_did_not_save_it() {
     let turn = task.start_the_due_turn();
 
     assert_eq!(current_step_of(&task), Some("polish"));
-    assert_eq!(task.state().stack_state_before_turn(turn), None);
-    assert!(task.state().stack_state_before_turn(turn - 1).is_some());
+    assert_eq!(
+        task.state().stack_state_at(RestorePoint::BeforeTurn(turn)),
+        Err(ReasonToLeaveTheStack::NotSavedForThePoint)
+    );
+    assert!(
+        task.state()
+            .stack_state_at(RestorePoint::BeforeTurn(turn - 1))
+            .is_ok()
+    );
 }
 
 #[test]

@@ -3,17 +3,14 @@ use artel_core::attention::{
 };
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{
-    FailedCommand, NewTask, Remark, RemarkPlace, TaskCommand, TaskCommandRefusal, TaskState,
-    last_lines,
+    FailedCommand, NewTask, Remark, RemarkPlace, TaskCommand, TaskState, last_lines,
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
-    AttentionOption, BodyReference, ChosenAnswer, EventKind, ListedAttention, ListedTask,
-    ResponseError, Restoration, RestorePoint, ReviewRemark, ShownGate, ShownStep, ShownTask,
-    StepLeave, TaskAddress, TaskCreate, TaskList, TaskOutcome, TaskRestore, TaskReturnToStep,
-    WrittenRemark,
+    AttentionOption, BodyReference, ChosenAnswer, ListedAttention, ListedTask, ResponseError,
+    ReviewRemark, ShownGate, ShownStep, ShownTask, StepLeave, TaskAddress, TaskCreate, TaskList,
+    TaskOutcome, TaskReturnToStep, WrittenRemark,
 };
-use artel_worktree::Checkpoint;
 use jiff::Timestamp;
 
 use super::{Answer, Daemon};
@@ -299,67 +296,6 @@ impl Daemon {
         self.command_of_the_human(&task, TaskCommand::AddRemark(Remark { text, place }))
     }
 
-    pub(super) fn restore_task(
-        &mut self,
-        task_restore: &TaskRestore,
-    ) -> Result<Answer, ResponseError> {
-        let task = TaskAddress {
-            project: task_restore.project.clone(),
-            task: task_restore.task,
-        };
-        let run = self.run(&task)?;
-        if run.state.outcome().is_some() {
-            return Err(
-                DaemonError::from(TaskCommandRefusal::TaskClosed { task: task.task }).into(),
-            );
-        }
-        if run.has_a_turn_or_work_in_progress() {
-            return Err(DaemonError::TaskIsBusy { task }.into());
-        }
-        let Some(branch_of_the_task) = run.history.copy().map(|copy| copy.branch.clone()) else {
-            return Err(DaemonError::NoWorkingCopy { task }.into());
-        };
-        let Some(copy) = self
-            .copies_of(&task.project)?
-            .of_task(task.task)
-            .map_err(DaemonError::from)?
-        else {
-            return Err(DaemonError::NoWorkingCopy { task }.into());
-        };
-        let restored_checkpoint = match task_restore.to {
-            RestorePoint::BeforeTurn(turn) => Checkpoint::BeforeTurn { turn },
-            RestorePoint::BeforeRestore(event) => Checkpoint::BeforeRestore { event },
-        };
-        let saving_event = self.journal(&task.project)?.last_sequence_number() + 1;
-        let commit_before_the_restore = copy
-            .restore(restored_checkpoint, saving_event, &branch_of_the_task)
-            .map_err(DaemonError::from)?;
-        let restoration = Restoration {
-            restored: restored_checkpoint.reference(task.task),
-            saved_before_the_restore: Checkpoint::BeforeRestore {
-                event: saving_event,
-            }
-            .reference(task.task),
-            saving_event,
-        };
-        let checkpoint_saved = self.occurrence_of_task(
-            &task,
-            EventKind::CheckpointSaved {
-                reference: restoration.saved_before_the_restore.clone(),
-                commit: Some(commit_before_the_restore),
-            },
-        )?;
-        self.record(&task.project, checkpoint_saved, None)?;
-        let checkpoint_restored = self.occurrence_of_task(
-            &task,
-            EventKind::CheckpointRestored {
-                reference: restoration.restored.clone(),
-            },
-        )?;
-        self.record(&task.project, checkpoint_restored, None)?;
-        Answer::of(restoration)
-    }
-
     pub(super) fn list_attention(&self) -> Result<Answer, ResponseError> {
         let mut listed_attention = Vec::new();
         for (task, run) in &self.tasks {
@@ -429,6 +365,14 @@ impl Daemon {
                 output,
             }
             | AttentionMatter::StackSnapshotFailed {
+                decision_point,
+                output,
+            }
+            | AttentionMatter::RestoreHeld {
+                decision_point,
+                output,
+            }
+            | AttentionMatter::StackRestoreFailed {
                 decision_point,
                 output,
             } => {

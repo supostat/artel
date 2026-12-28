@@ -1,8 +1,8 @@
 use artel_proto::{
     AcceptedWork, Approval, AttentionReason, BranchCommit, BranchLag, CheckKind, CheckedBranch,
     ContinuedTask, CopyScript, Event, EventKind, FinishedSync, Occurrence, ProviderFailure,
-    SavedWork, SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome,
-    TaskStep, UncommittedWork, WrittenRemark,
+    RestorePoint, SavedWork, SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish,
+    TaskOutcome, TaskStep, UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -614,6 +614,28 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
             },
             json!({ "type": "check_cancelled", "check": "stack_snapshot" }),
         ),
+        (
+            EventKind::CheckCommandFinished {
+                check: CheckKind::StackRestore,
+                command: "make load".to_owned(),
+                exit_code: None,
+                timed_out: true,
+                tests: None,
+            },
+            json!({
+                "type": "check_command_finished",
+                "check": "stack_restore",
+                "command": "make load",
+                "timed_out": true,
+            }),
+        ),
+        (
+            EventKind::CheckFinished {
+                check: CheckKind::StackRestore,
+                passed: false,
+            },
+            json!({ "type": "check_finished", "check": "stack_restore", "passed": false }),
+        ),
     ];
 
     for (kind, fields) in kinds_and_fields {
@@ -779,6 +801,22 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
                 "type": "checkpoint_restored",
                 "reference": "refs/checkpoints/7/before-restore-41",
             }),
+        ),
+        (
+            EventKind::RestoreRequested {
+                to: RestorePoint::BeforeTurn(3),
+            },
+            json!({ "type": "restore_requested", "to": { "before_turn": 3 } }),
+        ),
+        (
+            EventKind::RestoreRequested {
+                to: RestorePoint::BeforeRestore(41),
+            },
+            json!({ "type": "restore_requested", "to": { "before_restore": 41 } }),
+        ),
+        (
+            EventKind::RestoreCancelled,
+            json!({ "type": "restore_cancelled" }),
         ),
         (
             EventKind::GateStarted {

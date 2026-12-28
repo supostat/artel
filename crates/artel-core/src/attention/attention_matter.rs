@@ -33,6 +33,14 @@ pub enum AttentionMatter {
         decision_point: DecisionPoint,
         output: Option<BodyReference>,
     },
+    RestoreHeld {
+        decision_point: DecisionPoint,
+        output: Option<BodyReference>,
+    },
+    StackRestoreFailed {
+        decision_point: DecisionPoint,
+        output: Option<BodyReference>,
+    },
     BranchNotReady {
         decision_point: DecisionPoint,
         output_of_the_sync: Option<BodyReference>,
@@ -80,6 +88,8 @@ impl AttentionMatter {
             Self::BaseGateRed { .. } => AttentionReason::BaseGateRed,
             Self::ConditionUnknown { .. } => AttentionReason::ConditionUnknown,
             Self::StackSnapshotFailed { .. } => AttentionReason::StackSnapshotFailed,
+            Self::RestoreHeld { .. } => AttentionReason::RestoreHeld,
+            Self::StackRestoreFailed { .. } => AttentionReason::StackRestoreFailed,
             Self::BranchNotReady { .. } => AttentionReason::BranchNotReady,
             Self::BranchBehind(_) => AttentionReason::BranchBehind,
             Self::PermissionRequest(_) => AttentionReason::Permission,
@@ -104,6 +114,8 @@ impl AttentionMatter {
             | Self::BaseGateRed { decision_point, .. }
             | Self::ConditionUnknown { decision_point, .. }
             | Self::StackSnapshotFailed { decision_point, .. }
+            | Self::RestoreHeld { decision_point, .. }
+            | Self::StackRestoreFailed { decision_point, .. }
             | Self::BranchNotReady { decision_point, .. }
             | Self::BranchBehind(decision_point) => Some(decision_point),
             Self::PermissionRequest(_)

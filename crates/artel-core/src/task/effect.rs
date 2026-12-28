@@ -1,4 +1,4 @@
-use artel_proto::SyncMethod;
+use artel_proto::{RestorePoint, SyncMethod};
 use jiff::Timestamp;
 
 use super::{SessionOpening, TurnPrompt};
@@ -18,6 +18,14 @@ pub enum Effect {
     },
     SaveStackState {
         number: u64,
+    },
+    ReturnFiles {
+        number: u64,
+        to: RestorePoint,
+    },
+    ReturnStackState {
+        number: u64,
+        state: u64,
     },
     OpenSession(SessionOpening),
     StartTurn {

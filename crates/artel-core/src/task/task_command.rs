@@ -1,5 +1,6 @@
 use artel_proto::{
-    CheckedBranch, CopyScript, FinishedSync, MessageDelivery, ProviderFailure, StepLeave, StepMode,
+    CheckedBranch, CopyScript, FinishedSync, MessageDelivery, ProviderFailure, RestorePoint,
+    StepLeave, StepMode,
 };
 use serde_json::Value;
 
@@ -92,6 +93,19 @@ pub enum TaskCommand {
     RecordStackSnapshotFinished {
         passed: bool,
     },
+    RequestRestore {
+        to: RestorePoint,
+    },
+    RecordFilesNotReturned,
+    RecordStackRestoreCommand {
+        command: String,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        duration_milliseconds: u64,
+    },
+    RecordStackRestoreFinished {
+        passed: bool,
+    },
     RecordQuickCheckCommand {
         turn: u64,
         command: String,
@@ -145,4 +159,17 @@ pub enum TaskCommand {
     Resume,
     Stop,
     Abandon,
+}
+
+impl TaskCommand {
+    pub(super) fn waits_for_the_end_of_a_restore(&self) -> bool {
+        matches!(
+            self,
+            Self::SignalReady(ReadySignal::FromHuman)
+                | Self::ApproveStep
+                | Self::RejectStep
+                | Self::LeaveStep(_)
+                | Self::ChangeSteps(_)
+        )
+    }
 }

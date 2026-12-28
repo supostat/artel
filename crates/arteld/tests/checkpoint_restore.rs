@@ -5,7 +5,10 @@ mod task_stage;
 use std::fs;
 use std::path::Path;
 
-use artel_proto::{EventKind, OperatorClient, Restoration, RestorePoint, TaskAddress};
+use artel_proto::{
+    EventKind, OperatorClient, ReasonToLeaveTheStack, Restoration, RestorePoint, StackFate,
+    TaskAddress,
+};
 use daemon_stage::git;
 use task_client::{client_with_the_project, created_task, refusal_of, soon};
 use task_stage::{TaskStage, events_named, names_of};
@@ -132,6 +135,9 @@ async fn restore_to_a_turn_returns_the_files_and_the_branch_and_the_point_before
             restored: "refs/checkpoints/1/2".to_owned(),
             saved_before_the_restore: format!("refs/checkpoints/1/before-restore-{saving_event}"),
             saving_event,
+            stack: Some(StackFate::LeftAsItWas {
+                reason: ReasonToLeaveTheStack::NeverSavedByTheTask,
+            }),
         }
     );
     assert_eq!(

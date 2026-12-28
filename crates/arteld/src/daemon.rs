@@ -10,6 +10,7 @@ mod step_plans;
 mod task_execution;
 mod task_operations;
 mod task_reopening;
+mod task_restore;
 mod unfinished_work;
 
 use std::collections::BTreeMap;

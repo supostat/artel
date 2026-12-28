@@ -1,4 +1,4 @@
-use artel_proto::{BranchLag, TaskStep};
+use artel_proto::{BranchLag, RestorePoint, TaskStep};
 
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
@@ -134,6 +134,71 @@ impl DecisionPoint {
             recommended: None,
             rationale: Some(
                 "Without it a restore to a turn of this step returns only the files.".to_owned(),
+            ),
+        }
+    }
+
+    pub(crate) fn stack_not_saved_before_a_restore(
+        to: RestorePoint,
+        failure: &StackCommandsFailure,
+    ) -> Self {
+        Self {
+            question: format!(
+                "The restore to {} is held, nothing has changed yet: \
+                 the stack as it is now was not saved: {}. \
+                 If you go on without it, nothing will bring the present stack back. \
+                 Save it again, go on without it or cancel the restore?",
+                name_of(to),
+                failure.cause()
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::RETRY, "Save the stack again and go on"),
+                DecisionOption::new(DecisionOption::CONTINUE, "Go on without saving the stack"),
+                DecisionOption::new(DecisionOption::CANCEL, "Cancel the restore"),
+            ],
+            recommended: None,
+            rationale: None,
+        }
+    }
+
+    pub(crate) fn files_not_returned(to: RestorePoint, previous_files: Option<&str>) -> Self {
+        let whereabouts_of_the_files = match previous_files {
+            Some(reference) => format!("The files as they were are kept in `{reference}`."),
+            None => "The files were not touched.".to_owned(),
+        };
+        Self {
+            question: format!(
+                "The restore to {} is held: git could not return the files. \
+                 {whereabouts_of_the_files} Try again or cancel the restore?",
+                name_of(to)
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::RETRY, "Return the files again"),
+                DecisionOption::new(DecisionOption::CANCEL, "Cancel the restore"),
+            ],
+            recommended: None,
+            rationale: Some("The stack has not been touched.".to_owned()),
+        }
+    }
+
+    pub(crate) fn stack_not_returned(to: RestorePoint, failure: &StackCommandsFailure) -> Self {
+        Self {
+            question: format!(
+                "The files are back at {}, but the stack is not: {}. \
+                 Return the stack again, leave it as it is or abandon the task?",
+                name_of(to),
+                failure.cause()
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::RETRY, "Return the stack again"),
+                DecisionOption::new(DecisionOption::CONTINUE, "Leave the stack as it is"),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "The commands may have changed a part of the stack. \
+                 `artel task restore` to another point is possible too."
+                    .to_owned(),
             ),
         }
     }
@@ -304,6 +369,13 @@ impl DecisionPoint {
                 step.max_returns.unwrap_or(0)
             )),
         }
+    }
+}
+
+fn name_of(restore_point: RestorePoint) -> String {
+    match restore_point {
+        RestorePoint::BeforeTurn(turn) => format!("the point before turn {turn}"),
+        RestorePoint::BeforeRestore(restore) => format!("the point before restore {restore}"),
     }
 }
 

@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ContinuedTask, CopyProblem,
     CopyScript, FinishedSync, MessageDelivery, PermissionOption, PlannedRuns, ProviderFailure,
-    QuickPoints, ReadinessCancellation, RunPoints, SignalSource, StepLeave, StepMode, SyncMethod,
-    SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    QuickPoints, ReadinessCancellation, RestorePoint, RunPoints, SignalSource, StepLeave, StepMode,
+    SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +107,10 @@ pub enum EventKind {
     CheckpointRestored {
         reference: String,
     },
+    RestoreRequested {
+        to: RestorePoint,
+    },
+    RestoreCancelled,
     AgentStarted {
         pid: u32,
         started_at: Timestamp,

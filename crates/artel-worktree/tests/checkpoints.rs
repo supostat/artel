@@ -311,6 +311,71 @@ fn restore_first_saves_the_current_state_and_the_commit_of_the_agent_comes_back_
 }
 
 #[test]
+fn repeated_restore_keeps_the_files_saved_before_it_and_returns_the_same_ones() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    let saved_before_the_restore = work
+        .copy
+        .save_checkpoint_before_restore_once(41, BRANCH)
+        .unwrap();
+    work.copy
+        .return_files_to(BEFORE_FIRST_TURN, BRANCH)
+        .unwrap();
+
+    let saved_before_the_repeated_one = work
+        .copy
+        .save_checkpoint_before_restore_once(41, BRANCH)
+        .unwrap();
+    work.copy
+        .return_files_to(BEFORE_FIRST_TURN, BRANCH)
+        .unwrap();
+
+    assert_eq!(saved_before_the_repeated_one, saved_before_the_restore);
+    assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_under_the_copy);
+    work.copy
+        .restore(Checkpoint::BeforeRestore { event: 41 }, 45, BRANCH)
+        .unwrap();
+    assert_eq!(commit_under(&work.copy, "HEAD"), work.commit_of_the_agent);
+    assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
+}
+
+#[test]
+fn refusals_of_a_restore_are_known_before_anything_is_touched() {
+    let repository = DemoRepository::with_paths_outside_git();
+    let work = work_of_the_agent_after_the_first_checkpoint(&repository);
+    let directory = work.copy.directory();
+    let possible = work.copy.refuse_a_restore(BEFORE_FIRST_TURN, BRANCH);
+    let without_the_point = work
+        .copy
+        .refuse_a_restore(Checkpoint::BeforeTurn { turn: 9 }, BRANCH);
+    git(directory, &["switch", "--quiet", "--create", "side"]);
+    git(&repository.main_copy(), &["switch", "--quiet", BRANCH]);
+    let with_the_branch_elsewhere = work.copy.refuse_a_restore(BEFORE_FIRST_TURN, BRANCH);
+
+    assert!(possible.is_ok(), "{possible:?}");
+    assert!(
+        matches!(without_the_point, Err(CopyError::CheckpointNotFound { .. })),
+        "{without_the_point:?}"
+    );
+    assert!(
+        matches!(
+            with_the_branch_elsewhere,
+            Err(CopyError::BranchOpenElsewhere { .. })
+        ),
+        "{with_the_branch_elsewhere:?}"
+    );
+    assert_eq!(read(&directory.join("scratch.txt")), "left uncommitted\n");
+    assert_eq!(
+        git(
+            directory,
+            &["for-each-ref", "--format=%(refname)", "refs/checkpoints"],
+        ),
+        REFERENCE_BEFORE_FIRST_TURN
+    );
+}
+
+#[test]
 fn restore_to_a_checkpoint_that_was_not_saved_is_refused_and_changes_nothing() {
     let repository = DemoRepository::with_paths_outside_git();
     let work = work_of_the_agent_after_the_first_checkpoint(&repository);

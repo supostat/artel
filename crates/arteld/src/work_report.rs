@@ -1,5 +1,5 @@
 use artel_agents::SessionEvent;
-use artel_proto::{CheckedBranch, SyncMethod, TaskAddress};
+use artel_proto::{CheckedBranch, RestorePoint, SyncMethod, TaskAddress};
 use artel_worktree::SyncOutcome;
 use jiff::Timestamp;
 
@@ -61,6 +61,15 @@ pub enum WorkNews {
     StepChecked {
         after_event: u64,
         checked_step: Result<CheckedStep, String>,
+    },
+    PreviousFilesKept {
+        restore: u64,
+        commit: String,
+    },
+    FilesReturned {
+        restore: u64,
+        to: RestorePoint,
+        returned: Result<(), String>,
     },
     ProviderPauseWaitedOut {
         until: Timestamp,

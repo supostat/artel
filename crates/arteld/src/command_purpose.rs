@@ -5,6 +5,7 @@ pub enum CommandPurpose {
     BaseGate,
     Condition { step: String },
     StackSnapshot { number: u64 },
+    StackRestore { restore: u64, state: u64 },
     Gate { attempt: u64 },
     QuickCheck { turn: u64 },
     TestCount,
@@ -16,6 +17,7 @@ impl CommandPurpose {
             Self::BaseGate => Some(CheckKind::BaseGate),
             Self::Condition { .. } => Some(CheckKind::Condition),
             Self::StackSnapshot { .. } => Some(CheckKind::StackSnapshot),
+            Self::StackRestore { .. } => Some(CheckKind::StackRestore),
             Self::Gate { .. } => None,
             Self::QuickCheck { .. } => Some(CheckKind::Quick),
             Self::TestCount => Some(CheckKind::TestCount),
@@ -27,6 +29,7 @@ impl CommandPurpose {
             Self::BaseGate
             | Self::Condition { .. }
             | Self::StackSnapshot { .. }
+            | Self::StackRestore { .. }
             | Self::TestCount => occurrence,
             Self::Gate { attempt } => Occurrence {
                 attempt: Some(*attempt),

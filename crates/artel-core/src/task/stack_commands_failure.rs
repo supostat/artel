@@ -10,6 +10,17 @@ pub(crate) enum StackCommandsFailure {
 }
 
 impl StackCommandsFailure {
+    pub(super) fn of_the_list(
+        passed: bool,
+        failed_command: Option<&FailedCommand>,
+    ) -> Option<Self> {
+        match failed_command {
+            Some(failed_command) => Some(Self::Command(failed_command.clone())),
+            None if passed => None,
+            None => Some(Self::NotInTheSettings),
+        }
+    }
+
     pub(crate) fn cause(&self) -> String {
         match self {
             Self::Command(failed_command) => failed_command.failure(),

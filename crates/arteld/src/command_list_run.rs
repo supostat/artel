@@ -99,6 +99,7 @@ impl CommandListThread {
                 CommandPurpose::BaseGate
                 | CommandPurpose::Condition { .. }
                 | CommandPurpose::StackSnapshot { .. }
+                | CommandPurpose::StackRestore { .. }
                 | CommandPurpose::Gate { .. }
                 | CommandPurpose::QuickCheck { .. } => finished_command.exit_code == Some(0),
             };
@@ -112,6 +113,7 @@ impl CommandListThread {
             match self.purpose {
                 CommandPurpose::Condition { .. }
                 | CommandPurpose::StackSnapshot { .. }
+                | CommandPurpose::StackRestore { .. }
                 | CommandPurpose::Gate { .. }
                     if !is_green =>
                 {
@@ -128,6 +130,7 @@ impl CommandListThread {
                 CommandPurpose::BaseGate
                 | CommandPurpose::Condition { .. }
                 | CommandPurpose::StackSnapshot { .. }
+                | CommandPurpose::StackRestore { .. }
                 | CommandPurpose::Gate { .. }
                 | CommandPurpose::QuickCheck { .. }
                 | CommandPurpose::TestCount => {}

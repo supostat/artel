@@ -16,7 +16,7 @@ impl TaskState {
             effect,
             Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. }
         );
-        self.paused && !begins_no_work
+        self.paused && !begins_no_work && !self.holds_the_step_for_a_restore()
     }
 
     pub fn skips_its_last_step_after_the_pause(&self) -> bool {

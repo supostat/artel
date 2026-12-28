@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use artel_agents::Launcher;
 use artel_core::environment::ListedEnvironment;
@@ -19,6 +19,13 @@ impl CommandsToRun {
         Self {
             environment: self.environment.with_the_stack_state_in(&folder),
             folder_to_fill: Some(folder),
+            ..self
+        }
+    }
+
+    pub fn that_return_the_stack_from(self, folder: &Path) -> Self {
+        Self {
+            environment: self.environment.with_the_stack_state_in(folder),
             ..self
         }
     }

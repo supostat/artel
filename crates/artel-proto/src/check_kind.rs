@@ -8,5 +8,6 @@ pub enum CheckKind {
     TestCount,
     Condition,
     StackSnapshot,
+    StackRestore,
     Readiness,
 }

@@ -44,6 +44,7 @@ pub enum Work {
     CheckingStep {
         after_event: u64,
     },
+    ReturningFiles,
     FoldingCopy {
         _teardown_ends_when_dropped: CopyScriptRun,
     },
@@ -110,7 +111,8 @@ impl TaskRun {
                     | Work::FoldingCopy { .. }
                     | Work::RemovingCopy { .. }
                     | Work::SynchronizingBranch(_)
-                    | Work::UndoingSync,
+                    | Work::UndoingSync
+                    | Work::ReturningFiles,
                 ),
                 _,
             ) => true,
@@ -135,6 +137,16 @@ impl TaskRun {
                 Some(Work::RunningCommands(command_list)),
                 Some(Effect::SaveStackState { number }),
             ) => command_list.purpose() == &CommandPurpose::StackSnapshot { number: *number },
+            (
+                Some(Work::RunningCommands(command_list)),
+                Some(Effect::ReturnStackState { number, state }),
+            ) => {
+                command_list.purpose()
+                    == &CommandPurpose::StackRestore {
+                        restore: *number,
+                        state: *state,
+                    }
+            }
             (Some(Work::RunningCommands(command_list)), Some(Effect::RunGate { attempt, .. })) => {
                 command_list.purpose() == &CommandPurpose::Gate { attempt: *attempt }
             }

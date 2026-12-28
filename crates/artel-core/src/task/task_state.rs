@@ -3,6 +3,7 @@ mod branch_sync;
 mod change_of_steps;
 mod leaving_a_step;
 mod pause;
+mod stack_return;
 mod stack_snapshot;
 mod step_condition;
 
@@ -10,8 +11,8 @@ use std::collections::BTreeMap;
 
 use artel_proto::{
     AcceptedWork, AttentionReason, BodyReference, CheckKind, ContinuedTask, CopyScript, Event,
-    EventKind, Occurrence, ProviderFailure, SignalSource, StepMode, SyncMethod, SyncPolicy,
-    TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    EventKind, Occurrence, ProviderFailure, RestorePoint, SignalSource, StepMode, SyncMethod,
+    SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
 };
 use jiff::Timestamp;
 
@@ -29,6 +30,7 @@ use super::open_attention::OpenAttention;
 use super::provider_outage::ProviderOutage;
 use super::quick_check::QuickCheck;
 use super::session::Session;
+use super::stack_return::StackReturn;
 use super::standstill::Standstill;
 use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
@@ -42,6 +44,7 @@ use super::test_count_moment::TestCountMoment;
 use super::turn_course::TurnCourse;
 use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
+use super::unreturned_stack::UnreturnedStack;
 use super::{
     BranchObstacle, Continuation, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer,
     QueuedMessage, ReadySignal, Remark, Rework, SavedStackState, SessionOpening, TaskCommand,
@@ -78,7 +81,9 @@ pub struct TaskState {
     base_gate: BaseGate,
     has_a_stack_state: bool,
     stack_state: Option<SavedStackState>,
-    stack_states_of_turns: BTreeMap<u64, SavedStackState>,
+    stack_states_of_points: BTreeMap<RestorePoint, SavedStackState>,
+    stack_return: Option<StackReturn>,
+    unreturned_stack: Option<UnreturnedStack>,
     session: Option<Session>,
     last_turn: u64,
     activity: Activity,
@@ -227,6 +232,9 @@ impl TaskState {
             (Activity::Entering { .. } | Activity::OnStep(_), CopyState::Unprepared) => {
                 vec![Effect::PrepareCopy]
             }
+            (Activity::OnStep(_), CopyState::Ready) if self.holds_the_step_for_a_restore() => {
+                self.effects_of_the_restore()
+            }
             (Activity::OnStep(visit), CopyState::Ready) => match self.base_gate {
                 BaseGate::Due { .. } => vec![Effect::RunBaseGate {
                     commands: self.base_gate_commands.clone(),
@@ -355,7 +363,9 @@ impl TaskState {
             test_count_command,
             has_a_stack_state,
             stack_state: None,
-            stack_states_of_turns: BTreeMap::new(),
+            stack_states_of_points: BTreeMap::new(),
+            stack_return: None,
+            unreturned_stack: None,
             session: None,
             last_turn: 0,
             activity,
@@ -630,6 +640,30 @@ impl TaskState {
                 check: CheckKind::StackSnapshot,
             } => self.cancel_stack_snapshot(occurrence),
             EventKind::CheckCommandFinished {
+                check: CheckKind::StackRestore,
+                command,
+                exit_code,
+                timed_out,
+                ..
+            } if *exit_code != Some(0) => self.fail_stack_restore_command(
+                FailedCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: *timed_out,
+                    output: body.cloned(),
+                },
+                occurrence,
+            ),
+            EventKind::CheckFinished {
+                check: CheckKind::StackRestore,
+                passed,
+            } => self.finish_stack_restore(*passed, occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::StackRestore,
+            } => self.cancel_stack_restore(occurrence),
+            EventKind::RestoreRequested { to } => self.begin_the_restore(*to, sequence_number),
+            EventKind::RestoreCancelled => self.end_the_cancelled_restore(),
+            EventKind::CheckCommandFinished {
                 check: CheckKind::TestCount,
                 command,
                 exit_code,
@@ -654,10 +688,13 @@ impl TaskState {
             EventKind::CheckCancelled {
                 check: CheckKind::TestCount,
             } => self.cancel_test_count(occurrence),
-            EventKind::CheckpointSaved {
-                commit: Some(commit),
-                ..
-            } => self.set_the_first_comparison_point(commit),
+            EventKind::CheckpointSaved { reference, commit } => {
+                self.keep_the_previous_files_at(reference);
+                if let Some(commit) = commit {
+                    self.set_the_first_comparison_point(commit);
+                }
+            }
+            EventKind::CheckpointRestored { .. } => self.go_on_from_the_returned_files(),
             EventKind::BranchChecked(checked_branch) => {
                 self.finish_branch_check(checked_branch, occurrence);
             }
@@ -687,6 +724,9 @@ impl TaskState {
             EventKind::StepApproved => self.approve_step(),
             EventKind::StepRejected => self.reject_step(),
             EventKind::AttentionRaised { reason } => {
+                if *reason == AttentionReason::RestoreHeld {
+                    self.stand_at_the_unreturned_files(body);
+                }
                 self.raise_attention(*reason, sequence_number);
             }
             EventKind::AttentionResolved {
@@ -709,8 +749,6 @@ impl TaskState {
             | EventKind::TaskCreated { .. }
             | EventKind::CopyRemoved { .. }
             | EventKind::CopyKept { .. }
-            | EventKind::CheckpointSaved { .. }
-            | EventKind::CheckpointRestored { .. }
             | EventKind::BranchSyncStarted { .. }
             | EventKind::GateStarted { .. }
             | EventKind::CheckCommandStarted { .. }
@@ -745,6 +783,7 @@ impl TaskState {
 
     fn lose_the_processes_of_the_previous_daemon(&mut self) {
         self.session = None;
+        self.run_the_cut_commands_of_the_restore_again();
         match &mut self.base_gate {
             BaseGate::Due { red_commands } => red_commands.clear(),
             BaseGate::CountDue { test_count, .. } => *test_count = None,
@@ -914,6 +953,7 @@ impl TaskState {
         self.agent_milliseconds = self.agent_milliseconds_until(closed_at);
         self.activity = Activity::Closed { outcome };
         self.paused = false;
+        self.forget_the_restore();
         self.attentions.clear();
         self.questions.clear();
         self.permission_requests.clear();
@@ -1189,8 +1229,8 @@ impl TaskState {
         self.red_commands_of_the_last_quick_check.clear();
         self.messages.send_all_with(next_turn);
         if let Some(stack_state) = &self.stack_state {
-            self.stack_states_of_turns
-                .insert(next_turn, stack_state.clone());
+            self.stack_states_of_points
+                .insert(RestorePoint::BeforeTurn(next_turn), stack_state.clone());
         }
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.notes.clear();
@@ -1798,6 +1838,21 @@ impl TaskState {
             (AttentionSubject::StackSnapshotFailed, Some(DecisionOption::RETRY)) => {
                 self.save_the_stack_again();
             }
+            (AttentionSubject::RestoreHeld, Some(DecisionOption::RETRY)) => {
+                self.repeat_the_held_restore();
+            }
+            (AttentionSubject::RestoreHeld, Some(DecisionOption::CONTINUE)) => {
+                self.go_on_without_saving_the_stack();
+            }
+            (AttentionSubject::RestoreHeld, Some(DecisionOption::CANCEL)) => {
+                self.cancel_the_restore();
+            }
+            (AttentionSubject::StackRestoreFailed { .. }, Some(DecisionOption::RETRY)) => {
+                self.return_the_stack_again();
+            }
+            (AttentionSubject::StackRestoreFailed { .. }, Some(DecisionOption::CONTINUE)) => {
+                self.leave_the_stack_as_it_is();
+            }
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
             }
@@ -1832,6 +1887,7 @@ impl TaskState {
                 | AttentionSubject::BaseGateRed
                 | AttentionSubject::ConditionUnknown
                 | AttentionSubject::StackSnapshotFailed
+                | AttentionSubject::StackRestoreFailed { .. }
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind,
                 Some(DecisionOption::ABANDON),
@@ -2079,6 +2135,14 @@ impl TaskState {
         if matches!(self.base_gate, BaseGate::Red { .. }) {
             awaited.push(AttentionSubject::BaseGateRed);
         }
+        if self.restore_waits_for_the_human() {
+            awaited.push(AttentionSubject::RestoreHeld);
+        }
+        if let Some(UnreturnedStack { stack_return, .. }) = &self.unreturned_stack {
+            awaited.push(AttentionSubject::StackRestoreFailed {
+                restore: stack_return.number,
+            });
+        }
         if self.is_asked_to_leave_the_step_at_once() {
             return awaited;
         }
@@ -2249,6 +2313,8 @@ impl TaskState {
                     output: failure.output(),
                 }
             }
+            AttentionSubject::RestoreHeld => self.matter_of_the_held_restore()?,
+            AttentionSubject::StackRestoreFailed { .. } => self.matter_of_the_unreturned_stack()?,
             AttentionSubject::AttemptCeiling => {
                 let visit = self.visit()?;
                 let StepPhase::AtAttemptCeiling { failed_command } = &visit.phase else {
@@ -2432,6 +2498,9 @@ impl TaskState {
             Activity::Entering { step, .. } => {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
             }
+            Activity::OnStep(_) if self.holds_the_step_for_a_restore() => {
+                self.next_move_of_the_restore(time)
+            }
             Activity::OnStep(_) if self.closes_only_after_the_pause() => None,
             Activity::OnStep(visit) => self
                 .next_move_of_the_leave(time)
@@ -2496,6 +2565,9 @@ impl TaskState {
         command: TaskCommand,
         time: Timestamp,
     ) -> Result<Option<Occurrence>, TaskCommandRefusal> {
+        if self.holds_the_step_for_a_restore() && command.waits_for_the_end_of_a_restore() {
+            return Err(TaskCommandRefusal::RestoreIsNotOver { task: self.number });
+        }
         Ok(Some(match command {
             TaskCommand::RecordCopyScript {
                 script,
@@ -2702,6 +2774,38 @@ impl TaskState {
                         passed,
                     },
                 ),
+            TaskCommand::RequestRestore { to } => self.request_for_the_restore(to, time)?,
+            TaskCommand::RecordFilesNotReturned => self.occurrence_on_current_step(
+                time,
+                EventKind::AttentionRaised {
+                    reason: AttentionReason::RestoreHeld,
+                },
+            ),
+            TaskCommand::RecordStackRestoreCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+            } => Occurrence {
+                duration_milliseconds: Some(duration_milliseconds),
+                ..self.occurrence_of_stack_restore(
+                    time,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::StackRestore,
+                        command,
+                        exit_code,
+                        timed_out,
+                        tests: None,
+                    },
+                )
+            },
+            TaskCommand::RecordStackRestoreFinished { passed } => self.occurrence_of_stack_restore(
+                time,
+                EventKind::CheckFinished {
+                    check: CheckKind::StackRestore,
+                    passed,
+                },
+            ),
             TaskCommand::RecordQuickCheckCommand {
                 turn,
                 command,
@@ -2838,8 +2942,7 @@ impl TaskState {
             }
             TaskCommand::Stop => {
                 self.refuse_when_closed()?;
-                self.cancellation_of_the_work_before_the_first_turn(time)
-                    .or_else(|| self.cancellation_of_the_work_of_the_step(time))
+                self.cancellation_of_the_present_work(time)
                     .ok_or(TaskCommandRefusal::NothingToStop { task: self.number })?
             }
             TaskCommand::LeaveStep(leave) => self.request_for_the_leave(leave, time)?,
@@ -2851,6 +2954,14 @@ impl TaskState {
                 self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
             }
         }))
+    }
+
+    fn cancellation_of_the_present_work(&self, time: Timestamp) -> Option<Occurrence> {
+        if self.holds_the_step_for_a_restore() {
+            return self.cancellation_of_the_restore(time);
+        }
+        self.cancellation_of_the_work_before_the_first_turn(time)
+            .or_else(|| self.cancellation_of_the_work_of_the_step(time))
     }
 
     fn cancellation_of_the_work_before_the_first_turn(
@@ -2965,11 +3076,27 @@ impl TaskState {
         time + outage.map_or_else(ProviderOutage::first_pause, ProviderOutage::next_pause)
     }
 
+    fn refuse_an_answer_that_waits_for_the_end_of_the_restore(
+        &self,
+        subject: &AttentionSubject,
+    ) -> Result<(), TaskCommandRefusal> {
+        let is_about_the_restore = match subject {
+            AttentionSubject::RestoreHeld => true,
+            AttentionSubject::StackRestoreFailed { .. } => self.stack_return.is_none(),
+            _ => false,
+        };
+        if self.holds_the_step_for_a_restore() && !is_about_the_restore {
+            return Err(TaskCommandRefusal::RestoreIsNotOver { task: self.number });
+        }
+        Ok(())
+    }
+
     fn event_of_answer(
         &self,
         open_attention: &OpenAttention,
         answer: AttentionAnswer,
     ) -> Result<EventKind, TaskCommandRefusal> {
+        self.refuse_an_answer_that_waits_for_the_end_of_the_restore(&open_attention.subject)?;
         let raised = open_attention.raised_by;
         let resolved_by_choice = |choice: String| EventKind::AttentionResolved {
             raised,
@@ -2997,7 +3124,8 @@ impl TaskState {
             (
                 AttentionSubject::BaseGateRed
                 | AttentionSubject::ConditionUnknown
-                | AttentionSubject::StackSnapshotFailed,
+                | AttentionSubject::StackSnapshotFailed
+                | AttentionSubject::StackRestoreFailed { .. },
                 AttentionAnswer::Option(option),
             ) if [
                 DecisionOption::CONTINUE,
@@ -3005,6 +3133,11 @@ impl TaskState {
                 DecisionOption::ABANDON,
             ]
             .contains(&option.as_str()) =>
+            {
+                resolved_by_choice(option)
+            }
+            (AttentionSubject::RestoreHeld, AttentionAnswer::Option(option))
+                if self.held_restore_offers(&option) =>
             {
                 resolved_by_choice(option)
             }
@@ -3077,6 +3210,8 @@ impl TaskState {
                 | AttentionSubject::BaseGateRed
                 | AttentionSubject::ConditionUnknown
                 | AttentionSubject::StackSnapshotFailed
+                | AttentionSubject::RestoreHeld
+                | AttentionSubject::StackRestoreFailed { .. }
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind
                 | AttentionSubject::AgentQuestion { .. }

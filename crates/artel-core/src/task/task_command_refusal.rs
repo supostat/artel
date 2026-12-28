@@ -65,6 +65,13 @@ pub enum TaskCommandRefusal {
     TaskIsPausedAlready { task: u64 },
     #[error("task {task} is not paused")]
     TaskIsNotPaused { task: u64 },
+    #[error(
+        "a restore of task {task} is not over: wait for its end, stop it with \
+         `artel task stop` or answer its item in the attention queue"
+    )]
+    RestoreIsNotOver { task: u64 },
+    #[error("the stack of task {task} was not saved for this restore point")]
+    StackNotSavedForThePoint { task: u64 },
     #[error("task {task} runs neither a turn nor a gate now")]
     NothingToStop { task: u64 },
 }

@@ -156,6 +156,17 @@ impl TaskInJournal {
         recorded
     }
 
+    pub fn let_happen(&mut self, kind: EventKind) -> Vec<Event> {
+        let happened = Occurrence {
+            task: Some(TASK_NUMBER),
+            ..Occurrence::new(self.next_moment(), kind)
+        };
+        let mut recorded = self.record(vec![happened], None);
+        let consequences = self.state.consequences(self.now);
+        recorded.extend(self.record(consequences, None));
+        recorded
+    }
+
     pub fn append_without_applying(&mut self, occurrence: Occurrence) -> Event {
         self.project.journal.append(occurrence).unwrap()
     }

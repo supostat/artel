@@ -48,6 +48,8 @@ fn every_reason_of_attention_is_written_in_snake_case() {
             AttentionReason::StackSnapshotFailed,
             "stack_snapshot_failed",
         ),
+        (AttentionReason::RestoreHeld, "restore_held"),
+        (AttentionReason::StackRestoreFailed, "stack_restore_failed"),
         (AttentionReason::BranchNotReady, "branch_not_ready"),
         (AttentionReason::BranchBehind, "branch_behind"),
     ] {
