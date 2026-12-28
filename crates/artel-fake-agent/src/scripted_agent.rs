@@ -273,7 +273,7 @@ impl ScriptedAgent {
 
     async fn play(
         self,
-        run: TurnRun,
+        mut run: TurnRun,
         turn: Arc<Turn>,
         responder: Responder<PromptResponse>,
     ) -> Result<(), Error> {
@@ -282,7 +282,9 @@ impl ScriptedAgent {
         if let Some(open) = self.sessions().get_mut(&session) {
             open.end_turn();
         }
-        responder.respond_with_result(outcome.map(PromptResponse::new))
+        responder.respond_with_result(outcome.map(PromptResponse::new))?;
+        run.play(turn.actions_after_the_end()).await?;
+        Ok(())
     }
 
     fn cancel_turn_of(&self, session: &SessionId) {

@@ -8,9 +8,9 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, InitializeResponse, LoadSessionRequest,
-    LoadSessionResponse, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
-    SessionNotification, SessionUpdate, StopReason, ToolCall,
+    LoadSessionResponse, NewSessionRequest, PromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate, StopReason, ToolCall,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{
@@ -19,6 +19,7 @@ use agent_client_protocol::{
 use artel_fake_agent::{ScenarioState, workspace_binary};
 use tempfile::TempDir;
 use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 const LONGEST_CONVERSATION: Duration = Duration::from_secs(60);
@@ -188,16 +189,24 @@ impl Conversation {
     }
 
     pub async fn prompt(&self, session: &SessionId, text: &str) -> Result<StopReason, Error> {
-        let response = self
-            .connection
-            .send_request(PromptRequest::new(
+        let (deliver, answer) = oneshot::channel();
+        let seen = Arc::clone(&self.seen);
+        self.connection
+            .prepare_request(PromptRequest::new(
                 session.clone(),
                 vec![ContentBlock::from(text)],
             ))
-            .block_task()
-            .await?;
-        self.note(Seen::TurnEnded(response.stop_reason));
-        Ok(response.stop_reason)
+            .on_receiving_result(async move |answer: Result<PromptResponse, Error>| {
+                let stop_reason = answer.map(|response| response.stop_reason);
+                if let Ok(stop_reason) = &stop_reason {
+                    seen.lock()
+                        .expect("log of the conversation")
+                        .push(Seen::TurnEnded(*stop_reason));
+                }
+                let _the_turn_is_no_longer_awaited = deliver.send(stop_reason);
+                Ok(())
+            })?;
+        answer.await.expect("answer to the prompt")
     }
 
     pub fn answer_permissions_with(&self, option: &str) {

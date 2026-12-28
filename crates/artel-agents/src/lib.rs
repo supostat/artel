@@ -52,6 +52,7 @@ mod tool_call_progress;
 mod tool_calls_of_the_turn;
 mod tool_server;
 mod turn_clock;
+mod unfinished_message;
 mod wire_form;
 
 pub use acp_session::AcpSession;

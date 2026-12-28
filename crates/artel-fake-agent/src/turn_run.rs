@@ -33,7 +33,7 @@ pub(crate) struct TurnRun {
 }
 
 impl TurnRun {
-    pub(crate) async fn play(mut self, actions: &[Action]) -> Result<StopReason, Error> {
+    pub(crate) async fn play(&mut self, actions: &[Action]) -> Result<StopReason, Error> {
         for (index, action) in actions.iter().enumerate() {
             let position = index + 1;
             match action {

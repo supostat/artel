@@ -1,0 +1,12 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Looking at the notes "
+
+[[turn.action]]
+sleep = 1500
+
+[[turn.action]]
+message = "and writing the answer"

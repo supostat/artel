@@ -6,18 +6,16 @@ use super::scenario_table::ScenarioTable;
 pub(crate) struct Turn {
     expect: Vec<String>,
     actions: Vec<Action>,
+    actions_after_the_end: Vec<Action>,
 }
 
 impl Turn {
     pub(crate) fn parse(table: &ScenarioTable<'_>) -> Result<Self, ScenarioError> {
-        table.refuse_keys_other_than(&["expect", "action"])?;
+        table.refuse_keys_other_than(&["expect", "action", "action_after_the_end"])?;
         Ok(Self {
             expect: table.texts("expect")?,
-            actions: table
-                .tables("action")?
-                .iter()
-                .map(Action::parse)
-                .collect::<Result<_, _>>()?,
+            actions: actions_in(table, "action")?,
+            actions_after_the_end: actions_in(table, "action_after_the_end")?,
         })
     }
 
@@ -32,4 +30,12 @@ impl Turn {
     pub(crate) fn actions(&self) -> &[Action] {
         &self.actions
     }
+
+    pub(crate) fn actions_after_the_end(&self) -> &[Action] {
+        &self.actions_after_the_end
+    }
+}
+
+fn actions_in(table: &ScenarioTable<'_>, key: &str) -> Result<Vec<Action>, ScenarioError> {
+    table.tables(key)?.iter().map(Action::parse).collect()
 }

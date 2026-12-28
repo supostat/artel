@@ -10,6 +10,7 @@ use sdk_client::{Seen, Stage, converse, fake_agent, message, scenario};
 use tokio::time::timeout;
 
 const TURN_STAYS_OPEN_FOR: Duration = Duration::from_millis(400);
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 const REFUSED_TO_START: i32 = 2;
 
 #[tokio::test]
@@ -352,6 +353,33 @@ async fn late_update_arrives_between_the_cancel_and_the_cancelled_answer() {
             Seen::CancelSent,
             message("Sent after the cancel"),
             Seen::TurnEnded(StopReason::Cancelled),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn actions_after_the_end_are_played_once_the_turn_is_answered() {
+    let stage = Stage::new();
+
+    let seen = converse("words-after-the-turn", &stage, async |conversation| {
+        conversation.initialize().await?;
+        let session = conversation.new_session(stage.session_directory()).await?;
+        conversation.prompt(&session, "Work").await?;
+        while conversation.messages().len() < 4 {
+            tokio::time::sleep(PAUSE_BETWEEN_LOOKS).await;
+        }
+        Ok(conversation.seen())
+    })
+    .await;
+
+    assert_eq!(
+        seen,
+        [
+            message("Started a command in the background"),
+            Seen::TurnEnded(StopReason::EndTurn),
+            message("The background "),
+            message("command "),
+            message("has finished"),
         ]
     );
 }

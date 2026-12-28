@@ -1,0 +1,20 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Started a command in the background"
+
+[[turn.action_after_the_end]]
+message = "The background "
+
+[[turn.action_after_the_end]]
+message = "command "
+
+[[turn.action_after_the_end]]
+message = "has finished"
+
+[[turn]]
+
+[[turn.action]]
+message = "Working on"

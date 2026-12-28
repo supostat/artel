@@ -32,6 +32,7 @@ use super::process_group::ProcessGroup;
 use super::stopped_group::StoppedGroup;
 use super::tool_calls_of_the_turn::ToolCallsOfTheTurn;
 use super::turn_clock::TurnClock;
+use super::unfinished_message::UnfinishedMessage;
 use super::wire_form::{wire_json, wire_name, wire_value};
 use super::{
     AgentCapabilities, AgentProcess, EventDraft, PermissionBoundary, SessionError, SessionEvent,
@@ -59,7 +60,7 @@ pub struct AcpSession {
     open_turn: Option<u64>,
     last_turn: Option<u64>,
     cancel_requested: bool,
-    unfinished_message: String,
+    unfinished_message: UnfinishedMessage,
     tool_calls: ToolCallsOfTheTurn,
     usage_of_the_turn: Option<Value>,
     permission_requests_with_the_human: Vec<(String, Responder<RequestPermissionResponse>)>,
@@ -130,7 +131,7 @@ impl AcpSession {
                     open_turn: None,
                     last_turn: None,
                     cancel_requested: false,
-                    unfinished_message: String::new(),
+                    unfinished_message: UnfinishedMessage::default(),
                     tool_calls: ToolCallsOfTheTurn::default(),
                     usage_of_the_turn: None,
                     permission_requests_with_the_human: Vec::new(),
@@ -184,6 +185,7 @@ impl AcpSession {
                 future::ready(Incoming::PromptAnswered(answer).deliver(&report))
             })
             .map_err(connection_closed)?;
+        self.finish_the_message();
         self.open_turn = Some(turn);
         self.last_turn = Some(turn);
         self.clock_of_the_turn = Some(TurnClock::started(self.limits));
@@ -250,6 +252,9 @@ impl AcpSession {
                     }
                 },
                 news = news_of(&mut self.harness_tools) => self.take_news_of_the_tools(news),
+                () = self.unfinished_message.ended_by_silence(), if self.open_turn.is_none() => {
+                    self.finish_the_message();
+                }
             }
         }
     }
@@ -367,10 +372,7 @@ impl AcpSession {
     fn take_update(&mut self, update: SessionUpdate) {
         match update {
             SessionUpdate::AgentMessageChunk(chunk) => {
-                self.unfinished_message.push_str(&text_of(chunk.content));
-                if self.open_turn.is_none() {
-                    self.finish_the_message();
-                }
+                self.unfinished_message.add(&text_of(chunk.content));
             }
             SessionUpdate::ToolCall(tool_call) => {
                 let told = wire_json(&tool_call);
@@ -520,10 +522,9 @@ impl AcpSession {
     }
 
     fn finish_the_message(&mut self) {
-        if self.unfinished_message.is_empty() {
+        let Some(message) = self.unfinished_message.take() else {
             return;
-        }
-        let message = std::mem::take(&mut self.unfinished_message);
+        };
         let draft = self.draft_of_an_update(EventKind::AgentMessage, message);
         self.ready_events
             .push_back(SessionEvent::Draft(Box::new(draft)));

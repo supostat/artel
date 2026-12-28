@@ -1,0 +1,24 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+message = "Started a command in the background"
+
+[[turn.action_after_the_end]]
+message = "The command "
+
+[[turn.action_after_the_end]]
+message = "has finished"
+
+[[turn.action_after_the_end]]
+tool_call = { id = "read-1", title = "Read its output", kind = "read", status = "completed" }
+
+[[turn.action_after_the_end]]
+message = "All tests "
+
+[[turn.action_after_the_end]]
+message = "have passed"
+
+[[turn.action_after_the_end]]
+exit = 0

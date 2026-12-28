@@ -100,6 +100,42 @@ async fn update_of_a_cancelled_turn_is_written_with_the_number_of_that_turn_and_
 }
 
 #[tokio::test]
+async fn words_of_the_agent_after_its_turn_are_one_event_of_the_journal() {
+    let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "words-after-the-turn");
+    stage.write_workflow("feature", STEP_WITH_A_QUICK_CHECK);
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+
+    let events = stage.events_with(2, "agent_message");
+
+    let messages: Vec<(String, Option<u64>, Option<&str>)> = events_named(&events, "agent_message")
+        .into_iter()
+        .map(|event| {
+            (
+                stage.body_text(event),
+                event.occurrence.turn,
+                event.occurrence.step.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            (
+                "Started a command in the background".to_owned(),
+                Some(1),
+                Some("implement")
+            ),
+            (
+                "The background command has finished".to_owned(),
+                Some(1),
+                None
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn result_of_a_stopped_gate_is_written_with_its_attempt_and_moves_nothing() {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "three_turns");
     let release_of_the_gate = stage.root().join("released.txt");
