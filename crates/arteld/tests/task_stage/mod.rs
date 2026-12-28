@@ -168,7 +168,13 @@ impl TaskStage {
     }
 
     pub fn prompt_of_turn(&self, agent: &str, turn_of_the_agent: u64) -> String {
-        self.state_of(agent).prompt_of(turn_of_the_agent).unwrap()
+        let state = self.state_of(agent);
+        wait_until("the prompt to reach the agent", || {
+            state
+                .prompt_of(turn_of_the_agent)
+                .is_ok_and(|prompt| !prompt.is_empty())
+        });
+        state.prompt_of(turn_of_the_agent).unwrap()
     }
 
     pub fn events(&self) -> Vec<Event> {
