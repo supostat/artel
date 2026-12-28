@@ -73,6 +73,7 @@ mod work_report;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use artel_agents::AgentKeeper;
 use artel_agents::harness_tools::ToolBridge;
 use artel_core::settings::DEFAULT_CONFIG_DIRECTORY_IN_HOME;
 use clap::Parser;
@@ -85,9 +86,26 @@ use hidden_command::HiddenCommand;
 use operator_socket::OperatorSocket;
 use stop_signals::StopSignals;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run(CommandLine::parse()).await {
+fn main() -> ExitCode {
+    let command_line = CommandLine::parse();
+    let outcome = match command_line.hidden_command {
+        Some(HiddenCommand::AgentKeeper {
+            replaced,
+            program,
+            arguments,
+        }) => {
+            return AgentKeeper {
+                arguments_of_the_replacement: (!replaced)
+                    .then(|| HiddenCommand::arguments_of_the_replacement(&program, &arguments)),
+                program,
+                arguments,
+            }
+            .keep();
+        }
+        Some(HiddenCommand::HarnessTools { socket }) => serve_harness_tools(socket),
+        None => serve_until_stopped(command_line.config_dir),
+    };
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("arteld: {error}");
@@ -96,15 +114,12 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(command_line: CommandLine) -> Result<(), DaemonError> {
-    match command_line.hidden_command {
-        Some(HiddenCommand::HarnessTools { socket }) => {
-            Ok(ToolBridge::serve_on_stdio(socket).await?)
-        }
-        None => serve_until_stopped(command_line.config_dir).await,
-    }
+#[tokio::main]
+async fn serve_harness_tools(socket: PathBuf) -> Result<(), DaemonError> {
+    Ok(ToolBridge::serve_on_stdio(socket).await?)
 }
 
+#[tokio::main]
 async fn serve_until_stopped(config_directory: Option<PathBuf>) -> Result<(), DaemonError> {
     let home_directory = PathBuf::from(std::env::var_os("HOME").ok_or(DaemonError::HomeNotSet)?);
     let config_directory =

@@ -18,7 +18,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
-use artel_agents::{LaunchedProcesses, ProcessOrigin, ToolServer};
+use artel_agents::{KeeperCommand, LaunchedProcesses, ProcessOrigin, ToolServer};
 use artel_core::data_directory::{ConfigRevision, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{AgentDescription, SharedSettings};
@@ -74,7 +74,7 @@ pub struct Daemon {
     running_readiness_checks: BTreeMap<String, LedReadinessCheck>,
     reports: UnboundedSender<WorkReport>,
     readiness_progress: UnboundedSender<ReadinessProgress>,
-    bridge_program: PathBuf,
+    own_program: PathBuf,
     last_session_serial: u64,
     last_command_list_serial: u64,
     _lock: DaemonLock,
@@ -117,7 +117,7 @@ impl Daemon {
             &data_directory_to_serve,
             u64::MAX,
         ))?;
-        let bridge_program =
+        let own_program =
             std::env::current_exe().map_err(|source| DaemonError::OwnProgramUnknown { source })?;
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
@@ -141,7 +141,7 @@ impl Daemon {
             running_readiness_checks: BTreeMap::new(),
             reports,
             readiness_progress,
-            bridge_program,
+            own_program,
             last_session_serial: 0,
             last_command_list_serial: 0,
             settings,
@@ -177,11 +177,18 @@ impl Daemon {
         Ok(HarnessToolsSetup {
             bridge: ToolServer {
                 name: NAME_OF_THE_TOOL_SERVER.to_owned(),
-                program: self.bridge_program.clone(),
+                program: self.own_program.clone(),
                 arguments: HiddenCommand::arguments_of_harness_tools(socket_as_text),
             },
             socket,
         })
+    }
+
+    fn keeper_of_an_agent(&self) -> KeeperCommand {
+        KeeperCommand {
+            program: self.own_program.clone(),
+            arguments: HiddenCommand::arguments_before_the_agent_to_keep(),
+        }
     }
 
     pub fn open_connection(

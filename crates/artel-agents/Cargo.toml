@@ -11,15 +11,18 @@ agent-client-protocol.workspace = true
 artel-core.workspace = true
 artel-proto.workspace = true
 jiff.workspace = true
-nix.workspace = true
+nix = { workspace = true, features = ["signal"] }
 rmcp = { workspace = true, features = ["server", "transport-io"] }
-rustix.workspace = true
+rustix = { workspace = true, features = ["stdio"] }
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 artel-fake-agent.workspace = true

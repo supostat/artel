@@ -7,7 +7,9 @@ use std::fs;
 use artel_proto::EventKind;
 use rustix::process::{Pid, Signal, getpgid, kill_process};
 use task_client::{client_with_the_project, created_task, soon};
-use task_stage::{TaskStage, events_named, names_of, process_is_alive, wait_until};
+use task_stage::{
+    TaskStage, events_named, names_of, pid_of_the_agent_kept_by, process_is_alive, wait_until,
+};
 
 const STEP_WITHOUT_A_GATE: &str = r#"
 [[step]]
@@ -16,6 +18,7 @@ instruction = "Implement the feature."
 "#;
 
 struct RunningCommand {
+    keeper: u32,
     agent: u32,
     command: u32,
 }
@@ -26,7 +29,7 @@ impl RunningCommand {
         let [agent_started] = events_named(&events, "agent_started")[..] else {
             panic!("one agent started: {:#?}", names_of(&events));
         };
-        let EventKind::AgentStarted { pid: agent, .. } = agent_started.occurrence.kind else {
+        let EventKind::AgentStarted { pid: keeper, .. } = agent_started.occurrence.kind else {
             panic!("not a start of an agent");
         };
         let pid_file = stage.copy_directory().join("command.pid");
@@ -38,7 +41,11 @@ impl RunningCommand {
             .trim()
             .parse()
             .unwrap();
-        Self { agent, command }
+        Self {
+            keeper,
+            agent: pid_of_the_agent_kept_by(keeper),
+            command,
+        }
     }
 
     fn runs_in_a_group_of_its_own(&self) -> bool {
@@ -46,6 +53,7 @@ impl RunningCommand {
     }
 
     fn wait_for_the_end(&self) {
+        wait_until("the keeper to end", || !process_is_alive(self.keeper));
         wait_until("the agent to end", || !process_is_alive(self.agent));
         wait_until("the command of the agent to end", || {
             !process_is_alive(self.command)

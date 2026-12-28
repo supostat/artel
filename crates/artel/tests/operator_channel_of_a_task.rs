@@ -57,14 +57,24 @@ count = "call-artel count task stop web/1; echo 1"
 
 const DESCENDANTS_LEFT_BEHIND: &str = "\
 echo $$ > \"$(dirname \"$0\")/../parent.pid\"
-descendant in-the-group-of-the-agent > /dev/null 2>&1 &
-bash -c 'set -m; descendant in-its-own-group > /dev/null 2>&1 &'";
+descendant in-the-group-of-the-agent the-review > /dev/null 2>&1 &
+bash -c 'set -m; descendant in-its-own-group the-review > /dev/null 2>&1 &'";
+
+const STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["descendant left-by-the-gate the-end-of-the-task the-end-of-the-project > /dev/null 2>&1 &"]
+base_gate = false
+"#;
 
 const DESCENDANT: &str = "\
-echo $$ > \"$(dirname \"$0\")/../$1.pid\"
-for moment in review end-of-the-task end-of-the-project; do
+name=$1
+shift
+echo $$ > \"$(dirname \"$0\")/../$name.pid\"
+for moment in \"$@\"; do
     wait-for \"$moment\" || exit 1
-    call-artel \"$1-at-the-$moment\" review approve web/1
+    call-artel \"$name-at-$moment\" review approve web/1
 done";
 
 const STEP_OF_THE_NEIGHBOUR: &str = r#"
@@ -279,29 +289,24 @@ fn agent_without_its_name_is_refused_every_operation_and_its_step_waits_for_the_
     );
 }
 
-fn stage_with_descendants_left_behind() -> TaskStage {
-    let stage = stage_with_the_agent("operator-channel", DESCENDANTS_LEFT_BEHIND);
+fn stage_with_descendants_left_by(commands_of_the_agent: &str) -> TaskStage {
+    let stage = stage_with_the_agent("operator-channel", commands_of_the_agent);
     stage.stage.write_program("descendant", DESCENDANT);
     stage
 }
 
-fn close_the_task_and_wait_for_the_end_of_the_agent(stage: &TaskStage) {
-    let events = stage.events_with_attention(1, "approval");
-    let in_the_group_of_the_agent = pid_written_by(&stage.stage, "in-the-group-of-the-agent");
-    assert_eq!(
-        group_of(in_the_group_of_the_agent),
-        group_of(pid_of_the_agent(&events))
-    );
-    printed_by(stage, &["review", "approve", TASK]);
+fn close_the_task_whose_gate_leaves_a_descendant(stage: &TaskStage) {
+    create_the_task(stage, STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT);
     stage.events_with(1, "task_closed");
-    wait_until("the group of the agent to end", || {
-        !process_is_alive(in_the_group_of_the_agent)
-    });
+    assert!(process_is_alive(pid_written_by(
+        &stage.stage,
+        "left-by-the-gate"
+    )));
 }
 
 #[test]
 fn descendants_left_behind_by_a_command_of_the_agent_are_refused_in_any_group() {
-    let stage = stage_with_descendants_left_behind();
+    let stage = stage_with_descendants_left_by(DESCENDANTS_LEFT_BEHIND);
     create_the_task(&stage, STEP_FOR_THE_HUMAN);
     let events = stage.events_with_attention(1, "approval");
     let agent = pid_of_the_agent(&events);
@@ -312,7 +317,7 @@ fn descendants_left_behind_by_a_command_of_the_agent_are_refused_in_any_group() 
     assert_eq!(group_of(in_the_group_of_the_agent), group_of(agent));
     assert_ne!(group_of(in_its_own_group), group_of(agent));
 
-    let_go(&stage.stage, "review");
+    let_go(&stage.stage, "the-review");
 
     for call in [
         "in-the-group-of-the-agent-at-the-review",
@@ -336,35 +341,29 @@ fn descendants_left_behind_by_a_command_of_the_agent_are_refused_in_any_group() 
 }
 
 #[test]
-fn descendant_that_outlived_its_agent_is_refused_as_a_process_of_the_closed_task() {
-    let stage = stage_with_descendants_left_behind();
-    create_the_task(&stage, STEP_FOR_THE_HUMAN);
-    let_go(&stage.stage, "review");
-    OperatorCall::named(&stage.stage, "in-its-own-group-at-the-review");
-    close_the_task_and_wait_for_the_end_of_the_agent(&stage);
+fn descendant_that_outlived_its_gate_is_refused_as_a_process_of_the_closed_task() {
+    let stage = stage_with_descendants_left_by("true");
+    close_the_task_whose_gate_leaves_a_descendant(&stage);
 
-    let_go(&stage.stage, "end-of-the-task");
+    let_go(&stage.stage, "the-end-of-the-task");
 
     assert_eq!(
-        OperatorCall::named(&stage.stage, "in-its-own-group-at-the-end-of-the-task"),
-        OperatorCall::refused_because(AGENT_OF_THE_TASK)
+        OperatorCall::named(&stage.stage, "left-by-the-gate-at-the-end-of-the-task"),
+        OperatorCall::refused_because(COMMAND_OF_THE_TASK)
     );
     assert_eq!(
         refusals_among(&stage.events()).last(),
-        Some(&json!(["review.approve", 1, null, null, SCRIPTED_AGENT]))
+        Some(&json!(["review.approve", 1, null, null, null]))
     );
 }
 
 #[test]
 fn refusal_that_no_journal_takes_stays_a_refusal_and_arteld_prints_the_failure() {
-    let mut stage = stage_with_descendants_left_behind();
+    let mut stage = stage_with_descendants_left_by("true");
     let config_without_the_project = stage.stage.shared_config();
-    create_the_task(&stage, STEP_FOR_THE_HUMAN);
-    let_go(&stage.stage, "review");
-    OperatorCall::named(&stage.stage, "in-its-own-group-at-the-review");
-    close_the_task_and_wait_for_the_end_of_the_agent(&stage);
-    let_go(&stage.stage, "end-of-the-task");
-    OperatorCall::named(&stage.stage, "in-its-own-group-at-the-end-of-the-task");
+    close_the_task_whose_gate_leaves_a_descendant(&stage);
+    let_go(&stage.stage, "the-end-of-the-task");
+    OperatorCall::named(&stage.stage, "left-by-the-gate-at-the-end-of-the-task");
     write(
         &stage.stage.shared_config_file(),
         &config_without_the_project,
@@ -372,11 +371,11 @@ fn refusal_that_no_journal_takes_stays_a_refusal_and_arteld_prints_the_failure()
     assert_eq!(printed_by(&stage, &["project", "list"]), "");
     let refusals_before = refusals_among(&stage.events()).len();
 
-    let_go(&stage.stage, "end-of-the-project");
-    let call = OperatorCall::named(&stage.stage, "in-its-own-group-at-the-end-of-the-project");
+    let_go(&stage.stage, "the-end-of-the-project");
+    let call = OperatorCall::named(&stage.stage, "left-by-the-gate-at-the-end-of-the-project");
     let printed_by_arteld = stage.stop_daemon();
 
-    assert_eq!(call, OperatorCall::refused_because(AGENT_OF_THE_TASK));
+    assert_eq!(call, OperatorCall::refused_because(COMMAND_OF_THE_TASK));
     assert_eq!(refusals_among(&stage.events()).len(), refusals_before);
     assert_eq!(
         printed_by_arteld,

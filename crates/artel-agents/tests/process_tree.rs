@@ -1,19 +1,19 @@
+mod agent_stage;
+mod kept_agent;
+
 use std::fs::{self, File};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::thread;
-use std::time::{Duration, Instant};
 
-use artel_agents::end_process_tree;
-use rustix::process::{Pid, test_kill_process};
+use artel_agents::{StartsASession, end_process_tree};
+use kept_agent::{KeptAgent, is_alive, session_of, wait_until};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use tempfile::TempDir;
 
 const SHELLS_UNDER_THE_FIRST_ONE: usize = 20;
 const PROCESSES_UNDER_ONE_SHELL: usize = 3;
 const TREES_THAT_SHOW_A_RARE_SLIP: usize = 10;
-const LONGEST_WAIT: Duration = Duration::from_secs(30);
-const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(10);
 
 const FIRST_SHELL: &str = "
 set -m
@@ -37,13 +37,21 @@ echo $PPID $$ $! >> started_processes
 wait
 ";
 
+const LEADER_THAT_LEAVES_A_GROUP_IN_ITS_SESSION: &str = "
+set -m
+sleep 600 > /dev/null 2>&1 &
+echo $! > left.pid
+";
+
 struct TreeOfShells {
     directory: TempDir,
     first_shell: Child,
 }
 
 impl TreeOfShells {
-    fn with_every_shell_and_command_in_a_group_of_its_own() -> Self {
+    fn with_every_shell_and_command_in_a_group_of_its_own(
+        start_the_first_shell: impl Fn(Command) -> Child,
+    ) -> Self {
         let directory = TempDir::new().unwrap();
         for (file, script) in [
             ("first_shell.sh", FIRST_SHELL),
@@ -53,18 +61,16 @@ impl TreeOfShells {
             fs::write(directory.path().join(file), script).unwrap();
         }
         let output = File::create(directory.path().join("output")).unwrap();
-        let first_shell = Command::new("bash")
+        let mut first_shell = Command::new("bash");
+        first_shell
             .arg("first_shell.sh")
             .arg(SHELLS_UNDER_THE_FIRST_ONE.to_string())
             .current_dir(directory.path())
             .stdout(output.try_clone().unwrap())
-            .stderr(output)
-            .process_group(0)
-            .spawn()
-            .unwrap();
+            .stderr(output);
         let tree = Self {
             directory,
-            first_shell,
+            first_shell: start_the_first_shell(first_shell),
         };
         wait_until("every shell to start its command", || {
             tree.started_processes().len() == SHELLS_UNDER_THE_FIRST_ONE * PROCESSES_UNDER_ONE_SHELL
@@ -78,7 +84,7 @@ impl TreeOfShells {
         wait_until("every process of the tree to end", || {
             self.started_processes()
                 .into_iter()
-                .all(|process| test_kill_process(process).is_err())
+                .all(|process| !is_alive(process))
         });
     }
 
@@ -98,25 +104,32 @@ impl TreeOfShells {
     }
 }
 
+fn leader_of_a_session(command: Command) -> Child {
+    let (_, leader) = command.start_a_session().unwrap();
+    leader
+}
+
+fn leader_of_a_group(mut command: Command) -> Child {
+    command.process_group(0).spawn().unwrap()
+}
+
 fn process_id(number: u32) -> Pid {
     Pid::from_raw(i32::try_from(number).unwrap()).unwrap()
 }
 
-fn wait_until(awaited: &str, is_reached: impl Fn() -> bool) {
-    let waiting_since = Instant::now();
-    while !is_reached() {
-        assert!(
-            waiting_since.elapsed() < LONGEST_WAIT,
-            "{awaited} did not happen"
-        );
-        thread::sleep(PAUSE_BETWEEN_LOOKS);
-    }
+fn has_ended_unreaped(process: Pid) -> bool {
+    let look_without_reaping =
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    waitid(WaitId::Pid(process), look_without_reaping)
+        .unwrap()
+        .is_some()
 }
 
 #[test]
 fn no_shell_sees_its_command_stop_and_writes_about_it() {
     for _ in 0..TREES_THAT_SHOW_A_RARE_SLIP {
-        let mut tree = TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own();
+        let mut tree =
+            TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own(leader_of_a_session);
 
         tree.end();
 
@@ -127,10 +140,73 @@ fn no_shell_sees_its_command_stop_and_writes_about_it() {
 #[test]
 fn no_stopped_process_is_woken_by_the_end_of_its_parent() {
     for _ in 0..TREES_THAT_SHOW_A_RARE_SLIP {
-        let mut tree = TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own();
+        let mut tree =
+            TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own(leader_of_a_session);
 
         tree.end();
 
         assert_eq!(tree.text_of("woken_processes"), "");
     }
+}
+
+#[test]
+fn descendant_in_a_session_of_its_own_ends_with_the_keeper_of_its_agent() {
+    let (mut kept_agent, descendants) = KeptAgent::that_left_descendants_and_then("exec sleep 600");
+    let agent = kept_agent.pid_of_the_agent();
+    assert!(descendants.are_alive());
+
+    end_process_tree(kept_agent.pid_of_the_keeper());
+
+    kept_agent.keeper.wait().unwrap();
+    wait_until("the agent to end", || !is_alive(agent));
+    descendants.wait_for_the_end();
+}
+
+#[test]
+fn process_of_a_session_whose_leader_has_ended_ends_with_the_tree() {
+    let directory = TempDir::new().unwrap();
+    let mut command = Command::new("bash");
+    command
+        .args(["-c", LEADER_THAT_LEAVES_A_GROUP_IN_ITS_SESSION])
+        .current_dir(directory.path());
+    let mut leader = leader_of_a_session(command);
+    let pid_of_the_leader = process_id(leader.id());
+    wait_until("the end of the leader", || {
+        has_ended_unreaped(pid_of_the_leader)
+    });
+    let left = process_id(
+        fs::read_to_string(directory.path().join("left.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(session_of(left), Some(pid_of_the_leader));
+
+    end_process_tree(pid_of_the_leader);
+
+    leader.wait().unwrap();
+    wait_until("the process that the leader left to end", || {
+        !is_alive(left)
+    });
+}
+
+#[test]
+fn process_in_the_session_that_the_first_shell_does_not_lead_lives_on() {
+    let mut sleep = Command::new("sleep");
+    sleep.arg("600");
+    let mut stranger = leader_of_a_group(sleep);
+    let mut tree =
+        TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own(leader_of_a_group);
+    assert_eq!(
+        session_of(process_id(stranger.id())),
+        session_of(process_id(tree.first_shell.id()))
+    );
+
+    tree.end();
+
+    let has_ended = stranger.try_wait().unwrap();
+    stranger.kill().unwrap();
+    stranger.wait().unwrap();
+    assert_eq!(has_ended, None);
 }

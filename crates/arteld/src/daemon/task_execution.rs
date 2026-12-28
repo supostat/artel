@@ -334,6 +334,7 @@ impl Daemon {
         self.last_session_serial += 1;
         let serial = self.last_session_serial;
         let harness_tools = self.harness_tools_of_session(serial)?;
+        let keeper = self.keeper_of_an_agent();
         let launched_processes = self.launched_processes.clone();
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
@@ -345,6 +346,7 @@ impl Daemon {
             copy_directory: directory_of_the_copy(task, run)?,
             share_targets,
             harness_tools,
+            keeper,
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
             last_session_of_the_task: run.history.last_session().cloned(),
             limits: limits_of_a_session(&project_settings),

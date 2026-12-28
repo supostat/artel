@@ -8,7 +8,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use agent_stage::{AgentStage, SCRIPTED_AGENT, pid_of_the_agent, task_of_the_stage};
+use agent_stage::{
+    AgentStage, SCRIPTED_AGENT, pid_of_the_agent_kept_by, pid_of_the_keeper, task_of_the_stage,
+};
 use artel_agents::{
     LaunchOwner, LaunchedProcesses, ProcessOrigin, SessionLeader, StartsASession,
     start_time_of_process,
@@ -312,7 +314,7 @@ fn orphan_keeps_its_launch_while_other_commands_start_and_end() {
 }
 
 #[tokio::test]
-async fn agent_and_its_command_belong_to_the_agent_of_the_task() {
+async fn agent_its_keeper_and_its_command_belong_to_the_agent_of_the_task() {
     let stage = AgentStage::new();
     let agent = stage.agent_playing("command-without-the-name-of-the-agent");
     let mut session = stage.open(&agent, stage.setup()).await;
@@ -324,7 +326,8 @@ async fn agent_and_its_command_belong_to_the_agent_of_the_task() {
         agent: SCRIPTED_AGENT.to_owned(),
     });
 
-    for process in [pid_of_the_agent(&session), command] {
+    let keeper = pid_of_the_keeper(&session);
+    for process in [keeper, pid_of_the_agent_kept_by(keeper), command] {
         assert_eq!(stage.launched_processes.origin_of(process), its_agent);
     }
 }
@@ -339,7 +342,8 @@ async fn variable_of_the_process_or_of_its_ancestor_names_the_agent_without_a_re
 
     let without_records = LaunchedProcesses::default();
 
-    for process in [pid_of_the_agent(&session), command] {
+    let keeper = pid_of_the_keeper(&session);
+    for process in [keeper, pid_of_the_agent_kept_by(keeper), command] {
         assert_eq!(
             without_records.origin_of(process),
             ProcessOrigin::NamedAfterAnAgent {

@@ -15,10 +15,25 @@ use artel_proto::{EventKind, Occurrence};
 use daemon_stage::LONGEST_WAIT;
 use jiff::{SignedDuration, Timestamp};
 use task_client::{client_with_the_project, created_task, soon};
-use task_stage::{PROJECT, TaskStage, events_named, names_of, process_is_alive, wait_until};
+use task_stage::{
+    PROJECT, TaskStage, events_named, names_of, pid_of_the_agent_kept_by, process_is_alive,
+    wait_until,
+};
 
 const OWN_PROCESS_GROUP: i32 = 0;
 const COMMAND_OF_A_LONG_PROCESS: &str = "sleep 600";
+
+const AGENT_THAT_LEAVES_A_SESSION_BEHIND_AND_HANGS: &str = r#"
+sh -c 'perl -MPOSIX -e "POSIX::setsid(); exec @ARGV" sleep 600 > /dev/null 2>&1 & echo $! > descendant.pid'
+answer() {
+  read -r request
+  number=$(printf '%s' "$request" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$number" "$1"
+}
+answer '{"protocolVersion":1,"agentCapabilities":{}}'
+answer '{"sessionId":"session-1"}'
+exec sleep 600
+"#;
 
 struct LongProcess {
     process: Child,
@@ -157,4 +172,38 @@ async fn process_with_a_recorded_pid_is_ended_only_when_its_start_time_is_the_re
 
     process_of_the_earlier_daemon.wait_for_its_end();
     assert!(!process_of_someone_else.has_ended());
+}
+
+#[tokio::test]
+async fn hung_agent_of_a_killed_daemon_ends_with_all_it_left_at_the_next_start() {
+    let mut stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "single_turn");
+    stage.start_the_agent_by_shell(AGENT_THAT_LEAVES_A_SESSION_BEHIND_AND_HANGS);
+    stage.write_workflow(
+        "feature",
+        "[[step]]\nid = \"implement\"\ninstruction = \"Implement the feature.\"\n",
+    );
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    let events = stage.events_with(1, "turn_started");
+    let EventKind::AgentStarted { pid: keeper, .. } =
+        events_named(&events, "agent_started")[0].occurrence.kind
+    else {
+        panic!("not a start of an agent");
+    };
+    let agent = pid_of_the_agent_kept_by(keeper);
+    let descendant = fs::read_to_string(stage.copy_directory().join("descendant.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let left_by_the_killed_daemon = [keeper, agent, descendant];
+
+    stage.kill_daemon();
+    let all_outlived_the_daemon = left_by_the_killed_daemon.into_iter().all(process_is_alive);
+    stage.start_daemon_again();
+
+    assert!(all_outlived_the_daemon);
+    wait_until("the hung agent and all it left to end", || {
+        !left_by_the_killed_daemon.into_iter().any(process_is_alive)
+    });
 }

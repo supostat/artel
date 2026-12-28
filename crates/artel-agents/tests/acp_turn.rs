@@ -7,8 +7,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use agent_stage::{
-    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, message, pid_of_the_agent,
-    rest_of_the_turn, task_of_the_stage,
+    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, keeper, message,
+    pid_of_the_agent_kept_by, pid_of_the_keeper, rest_of_the_turn, task_of_the_stage,
 };
 use artel_agents::{AcpSession, AgentProcess, PushGuard, SessionEvent};
 use artel_core::environment::VARIABLES_PASSED_ALWAYS;
@@ -130,13 +130,18 @@ async fn an_opened_session_reports_the_process_and_the_capabilities_of_the_agent
     else {
         panic!("unexpected opening drafts: {reported:?}");
     };
-    let program_of_the_pid = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
+    let program_of_the_agent = Command::new("ps")
+        .args([
+            "-p",
+            &pid_of_the_agent_kept_by(*pid).to_string(),
+            "-o",
+            "command=",
+        ])
         .output()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&program_of_the_pid.stdout).contains("artel-fake-agent"),
-        "pid {pid} is not the agent"
+        String::from_utf8_lossy(&program_of_the_agent.stdout).contains("artel-fake-agent"),
+        "pid {pid} does not keep the agent"
     );
     assert!(
         before_the_start.as_second() - 2 <= started_at.as_second()
@@ -168,14 +173,14 @@ fn processes_of_the_group(leader: u32) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_agent_leads_its_own_process_group_that_ends_with_the_session() {
+async fn the_group_of_the_agent_is_led_by_its_keeper_and_ends_with_the_session() {
     let stage = AgentStage::new();
     let mut session = stage
         .open(&stage.agent_playing("long_command"), stage.setup())
         .await;
-    let pid = pid_of_the_agent(&session);
+    let pid = pid_of_the_keeper(&session);
     session.prompt(1, "Run the long command").unwrap();
-    while processes_of_the_group(pid).len() < 2 {
+    while processes_of_the_group(pid).len() < 3 {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let group_during_the_turn = processes_of_the_group(pid);
@@ -221,6 +226,7 @@ async fn the_agent_gets_the_listed_variables_and_the_push_guard_and_nothing_else
             .replace("\"PATH\"", &format!("{named_by_the_agent:?}")),
     );
     let process = AgentProcess::start(
+        &keeper(),
         &stage.launched_processes,
         &task_of_the_stage(),
         &acp_agent(&settings, SCRIPTED_AGENT),

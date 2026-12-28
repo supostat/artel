@@ -29,6 +29,7 @@ use super::opening_failure::OpeningFailure;
 use super::permission_description::description_of;
 use super::permission_mode::mode_to_set;
 use super::process_group::ProcessGroup;
+use super::stopped_group::StoppedGroup;
 use super::tool_calls_of_the_turn::ToolCallsOfTheTurn;
 use super::turn_clock::TurnClock;
 use super::wire_form::{wire_json, wire_name, wire_value};
@@ -42,7 +43,7 @@ const STAGE_OF_THE_MODE: &str = "session/set_mode";
 const NO_TURN_TAKES_THE_CALL: &str = "no turn of the step is running: the harness takes a call \
                                       of its tools only during a turn";
 const ENDED_BEHIND_AN_OPEN_CONNECTION: &str =
-    "the agent process has ended while another process kept its connection open";
+    "the keeper of the agent has ended while the agent kept its connection open";
 
 pub struct AcpSession {
     link: AgentConnection,
@@ -102,21 +103,15 @@ impl AcpSession {
         {
             Ok(harness_tools) => harness_tools,
             Err(failure) => {
-                return Err(SessionError::NotOpened {
-                    stage: "tool socket",
-                    failure,
-                    printed: group.stop().await,
-                });
+                let stage = "tool socket";
+                return Err(refusal_after(OpeningFailure { stage, failure }, group).await);
             }
         };
         let mut link = match AgentConnection::over(to_agent, from_agent).await {
             Ok(link) => link,
             Err(failure) => {
-                return Err(SessionError::NotOpened {
-                    stage: "connect",
-                    failure,
-                    printed: group.stop().await,
-                });
+                let stage = "connect";
+                return Err(refusal_after(OpeningFailure { stage, failure }, group).await);
             }
         };
         match open_over(&mut link, &setup).await {
@@ -147,13 +142,9 @@ impl AcpSession {
                 }
                 Ok(session)
             }
-            Err(OpeningFailure { stage, failure }) => {
+            Err(opening_failure) => {
                 drop(link);
-                Err(SessionError::NotOpened {
-                    stage,
-                    failure,
-                    printed: group.stop().await,
-                })
+                Err(refusal_after(opening_failure, group).await)
             }
         }
     }
@@ -574,6 +565,25 @@ fn opening_drafts(pid: u32, started_at: Timestamp, opened: &OpenedSession) -> Ve
         .into_iter()
         .map(|kind| EventDraft::of_turn(None, kind, None))
         .collect()
+}
+
+async fn refusal_after(
+    OpeningFailure { stage, failure }: OpeningFailure,
+    group: ProcessGroup,
+) -> SessionError {
+    let StoppedGroup {
+        printed,
+        keeper_gave_up,
+    } = group.stop().await;
+    if keeper_gave_up {
+        SessionError::KeeperGaveUp { reason: printed }
+    } else {
+        SessionError::NotOpened {
+            stage,
+            failure,
+            printed,
+        }
+    }
 }
 
 async fn open_over(

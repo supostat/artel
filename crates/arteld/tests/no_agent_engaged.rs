@@ -146,6 +146,32 @@ implement = ["noisy"]
 }
 
 #[tokio::test]
+async fn agent_whose_program_is_missing_is_shown_with_the_program_and_the_error_of_the_system() {
+    let stage = stage_with_agents_described_wrongly();
+    stage.stage.write_shared_config(
+        r#"
+[agents.nowhere]
+kind = "acp"
+command = ["agent-that-is-nowhere"]
+
+[roles]
+implement = ["nowhere"]
+"#,
+    );
+    let mut client = client_with_the_project(&stage).await;
+
+    created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "no_agent_engaged");
+    let no_agent = only_attention_item(&mut client).await;
+
+    assert_eq!(
+        no_agent.output.unwrap(),
+        "nowhere: program `agent-that-is-nowhere` could not be started: \
+         No such file or directory (os error 2)\n"
+    );
+}
+
+#[tokio::test]
 async fn answer_retry_engages_the_agent_whose_description_was_corrected() {
     let stage = stage_with_agents_described_wrongly();
     let mut client = client_with_the_project(&stage).await;

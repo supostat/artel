@@ -11,7 +11,9 @@ impl From<AgentProcessError> for LaunchFailure {
         let reason = failure.to_string();
         let printed = match failure {
             AgentProcessError::StartTimeUnknown { printed, .. } => printed,
-            AgentProcessError::NotStarted { .. } => String::new(),
+            AgentProcessError::NotStarted { .. } | AgentProcessError::KeeperGaveUp { .. } => {
+                String::new()
+            }
         };
         Self { reason, printed }
     }
@@ -22,7 +24,8 @@ impl From<SessionError> for LaunchFailure {
         let reason = failure.to_string();
         let printed = match failure {
             SessionError::NotOpened { printed, .. } => printed,
-            SessionError::TurnInProgress { .. }
+            SessionError::KeeperGaveUp { .. }
+            | SessionError::TurnInProgress { .. }
             | SessionError::ConnectionClosed { .. }
             | SessionError::PermissionRequestNotOpen { .. } => String::new(),
         };

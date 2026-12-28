@@ -11,7 +11,8 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 
 use super::process_group::ProcessGroup;
 use super::process_start_time::start_time_of_process;
-use super::{AgentProcessError, LaunchOwner, LaunchedProcesses, PushGuard};
+use super::stopped_group::StoppedGroup;
+use super::{AgentProcessError, KeeperCommand, LaunchOwner, LaunchedProcesses, PushGuard};
 
 pub struct AgentProcess {
     pub(crate) pid: u32,
@@ -23,6 +24,7 @@ pub struct AgentProcess {
 
 impl AgentProcess {
     pub async fn start(
+        keeper: &KeeperCommand,
         launched_processes: &LaunchedProcesses,
         task: &TaskAddress,
         agent: &AcpAgent,
@@ -33,11 +35,13 @@ impl AgentProcess {
         let environment =
             ListedEnvironment::of_agent(agent, variables_named_by_the_project, env::vars_os());
         let not_started = |source| AgentProcessError::NotStarted {
-            program: agent.program().to_owned(),
+            program: keeper.program.display().to_string(),
             source,
         };
-        let mut command = Command::new(agent.program());
+        let mut command = Command::new(&keeper.program);
         command
+            .args(&keeper.arguments)
+            .arg(agent.program())
             .args(agent.arguments())
             .current_dir(directory)
             .env_clear()
@@ -79,10 +83,17 @@ impl AgentProcess {
                 to_agent,
                 from_agent,
             }),
-            None => Err(AgentProcessError::StartTimeUnknown {
-                pid,
-                printed: group.stop().await,
-            }),
+            None => {
+                let StoppedGroup {
+                    printed,
+                    keeper_gave_up,
+                } = group.stop().await;
+                Err(if keeper_gave_up {
+                    AgentProcessError::KeeperGaveUp { reason: printed }
+                } else {
+                    AgentProcessError::StartTimeUnknown { pid, printed }
+                })
+            }
         }
     }
 }

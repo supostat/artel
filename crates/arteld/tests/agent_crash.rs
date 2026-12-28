@@ -182,7 +182,7 @@ async fn third_crash_in_a_row_is_shown_to_the_human_and_retry_gives_another_turn
 }
 
 #[tokio::test]
-async fn ended_agent_whose_connection_its_child_holds_is_found_by_the_idle_timeout() {
+async fn ended_agent_whose_connection_its_child_holds_is_noticed_without_the_idle_timeout() {
     let stage = stage_playing("crash-mid-turn-without-load");
     let children = stage.root().join("children.pids");
     stage.start_the_agent_by_shell(&format!(
@@ -190,7 +190,6 @@ async fn ended_agent_whose_connection_its_child_holds_is_found_by_the_idle_timeo
         children.display(),
         stage.shell_command_playing("crash-mid-turn-without-load")
     ));
-    stage.write_project_config("idle_timeout = \"1s\"\n");
     let mut client = client_with_the_project(&stage).await;
 
     created_task(&mut client, "feature").await;
@@ -201,7 +200,7 @@ async fn ended_agent_whose_connection_its_child_holds_is_found_by_the_idle_timeo
     };
     assert_eq!(
         stage.body_text(interrupted),
-        "the agent process has ended while another process kept its connection open"
+        "the agent closed the connection"
     );
     let pids: Vec<u32> = fs::read_to_string(children)
         .unwrap()

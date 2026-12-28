@@ -17,6 +17,7 @@ artel-worktree = { path = "crates/artel-worktree", version = "0.0.1" }
 clap = { version = "4", features = ["derive"] }
 escargot = "1"
 jiff = { version = "1", features = ["serde"] }
+libc = "0.2"
 nix = { version = "0.32", default-features = false, features = ["process"] }
 rmcp = { version = "3", default-features = false }
 rustix = { version = "1", features = ["process"] }

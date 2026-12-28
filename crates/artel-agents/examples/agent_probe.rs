@@ -4,13 +4,14 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use artel_agents::{
-    AcpSession, AgentProcess, LaunchedProcesses, PermissionBoundary, PushGuard, SessionEvent,
-    SessionLimits, SessionSetup,
+    AcpSession, AgentProcess, KeeperCommand, LaunchedProcesses, PermissionBoundary, PushGuard,
+    SessionEvent, SessionLimits, SessionSetup,
 };
 use artel_core::attention::PermissionRequest;
 use artel_core::settings::{
     AcpAgent, AgentDescription, DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings,
 };
+use artel_fake_agent::workspace_binary;
 use artel_proto::TaskAddress;
 
 const LONGEST_TURN: Duration = Duration::from_secs(300);
@@ -99,6 +100,10 @@ async fn open_session(
         task: 1,
     };
     let process = AgentProcess::start(
+        &KeeperCommand {
+            program: workspace_binary("arteld", "arteld")?,
+            arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
+        },
         &LaunchedProcesses::default(),
         &task_of_the_probe,
         agent,

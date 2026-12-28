@@ -6,7 +6,7 @@ pub(crate) fn running_processes() -> System {
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         false,
-        ProcessRefreshKind::nothing(),
+        ProcessRefreshKind::nothing().without_tasks(),
     );
     system
 }

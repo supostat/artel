@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -363,6 +364,18 @@ pub fn attentions_raised<'events>(events: &'events [Event], reason: &str) -> Vec
             written["type"] == "attention_raised" && written["reason"] == reason
         })
         .collect()
+}
+
+pub fn pid_of_the_agent_kept_by(keeper: u32) -> u32 {
+    let oldest_child = Command::new("pgrep")
+        .args(["-o", "-P", &keeper.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(oldest_child.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 pub fn process_is_alive(pid: u32) -> bool {

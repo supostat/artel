@@ -42,7 +42,7 @@ pub enum DaemonError {
         limit: usize,
     },
     #[error(
-        "arteld cannot find its own program, which agents start as the bridge of harness tools: {source}"
+        "arteld cannot find its own program, which keeps the agents and serves them the harness tools: {source}"
     )]
     OwnProgramUnknown {
         #[source]

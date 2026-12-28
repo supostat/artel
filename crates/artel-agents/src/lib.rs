@@ -1,6 +1,8 @@
 mod acp_session;
 mod agent_capabilities;
 mod agent_connection;
+mod agent_keeper;
+mod agent_keeper_error;
 mod agent_process;
 mod agent_process_error;
 mod agent_rejection;
@@ -12,17 +14,27 @@ mod expired_limit;
 mod failure_of_the_provider;
 pub mod harness_tools;
 mod incoming;
+mod keeper_command;
 mod launch_failure;
 mod launch_owner;
 mod launched_processes;
+#[cfg(target_os = "linux")]
+#[path = "left_descendants_on_linux.rs"]
+mod left_descendants;
+#[cfg(target_os = "macos")]
+#[path = "left_descendants_on_macos.rs"]
+mod left_descendants;
 mod opening_clock;
 mod opening_failure;
 mod permission_boundary;
 mod permission_description;
 mod permission_mode;
+mod process_family;
 mod process_group;
 mod process_lineage;
 mod process_origin;
+#[cfg(target_os = "macos")]
+mod process_responsibility;
 mod process_start_time;
 mod process_tree;
 mod push_guard;
@@ -35,6 +47,7 @@ mod session_leader;
 mod session_limits;
 mod session_setup;
 mod starts_a_session;
+mod stopped_group;
 mod tool_call_progress;
 mod tool_calls_of_the_turn;
 mod tool_server;
@@ -43,6 +56,7 @@ mod wire_form;
 
 pub use acp_session::AcpSession;
 pub use agent_capabilities::AgentCapabilities;
+pub use agent_keeper::AgentKeeper;
 pub use agent_process::AgentProcess;
 pub use agent_process_error::AgentProcessError;
 pub use agent_rejection::AgentRejection;
@@ -50,6 +64,7 @@ pub use agent_router::AgentRouter;
 pub use casting::Casting;
 pub use engagement::Engagement;
 pub use event_draft::EventDraft;
+pub use keeper_command::KeeperCommand;
 pub use launch_failure::LaunchFailure;
 pub use launch_owner::LaunchOwner;
 pub use launched_processes::{LaunchedProcesses, Launcher};

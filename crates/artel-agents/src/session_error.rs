@@ -6,6 +6,8 @@ pub enum SessionError {
         failure: String,
         printed: String,
     },
+    #[error("{reason}")]
+    KeeperGaveUp { reason: String },
     #[error("turn {turn} is still in progress")]
     TurnInProgress { turn: u64 },
     #[error("connection with the agent is closed: {reason}")]

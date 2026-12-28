@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::Subcommand;
@@ -12,6 +13,18 @@ pub enum HiddenCommand {
         #[arg(long, value_name = "FILE")]
         socket: PathBuf,
     },
+    #[command(
+        hide = true,
+        about = "Start an agent, wait for its end and end the processes it leaves behind"
+    )]
+    AgentKeeper {
+        #[arg(long, help = "This keeper has replaced the one that arteld started")]
+        replaced: bool,
+        #[arg(value_name = "PROGRAM")]
+        program: OsString,
+        #[arg(value_name = "ARGUMENT")]
+        arguments: Vec<OsString>,
+    },
 }
 
 impl HiddenCommand {
@@ -21,5 +34,21 @@ impl HiddenCommand {
             "--socket".to_owned(),
             socket.to_owned(),
         ]
+    }
+
+    pub fn arguments_before_the_agent_to_keep() -> Vec<String> {
+        vec!["agent-keeper".to_owned(), "--".to_owned()]
+    }
+
+    pub fn arguments_of_the_replacement(
+        program: &OsString,
+        arguments: &[OsString],
+    ) -> Vec<OsString> {
+        ["agent-keeper", "--replaced", "--"]
+            .into_iter()
+            .map(OsString::from)
+            .chain([program.clone()])
+            .chain(arguments.iter().cloned())
+            .collect()
     }
 }

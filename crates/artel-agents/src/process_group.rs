@@ -7,6 +7,7 @@ use tokio::process::{Child, ChildStderr};
 use tokio::task::JoinHandle;
 
 use super::process_tree::end_process_tree;
+use super::stopped_group::StoppedGroup;
 
 const KEPT_BYTES_OF_STDERR: usize = 8 * 1024;
 const WAIT_FOR_THE_END_OF_STDERR: Duration = Duration::from_secs(2);
@@ -43,11 +44,17 @@ impl ProcessGroup {
         end_process_tree(self.leader);
     }
 
-    pub(crate) async fn stop(mut self) -> String {
+    pub(crate) async fn stop(mut self) -> StoppedGroup {
         end_process_tree(self.leader);
-        if let Err(failure) = self.child.wait().await {
-            return format!("the process could not be awaited: {failure}");
-        }
+        let exit_of_the_keeper = match self.child.wait().await {
+            Ok(exit_of_the_keeper) => exit_of_the_keeper,
+            Err(failure) => {
+                return StoppedGroup {
+                    printed: format!("the process could not be awaited: {failure}"),
+                    keeper_gave_up: false,
+                };
+            }
+        };
         let stderr_ended =
             tokio::time::timeout(WAIT_FOR_THE_END_OF_STDERR, &mut self.reading_of_stderr).await;
         if stderr_ended.is_err() {
@@ -57,7 +64,10 @@ impl ProcessGroup {
             .tail_of_stderr
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&tail).trim().to_owned()
+        StoppedGroup {
+            printed: String::from_utf8_lossy(&tail).trim().to_owned(),
+            keeper_gave_up: exit_of_the_keeper.code().is_some_and(|code| code != 0),
+        }
     }
 }
 

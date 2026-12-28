@@ -8,6 +8,8 @@ pub enum AgentProcessError {
         #[source]
         source: io::Error,
     },
+    #[error("{reason}")]
+    KeeperGaveUp { reason: String },
     #[error("start time of process {pid} could not be read, so the process was stopped")]
     StartTimeUnknown { pid: u32, printed: String },
 }

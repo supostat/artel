@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use agent_stage::{
     AgentStage, LIMITS_NO_TURN_REACHES, drafts_told_in, ended, message, next_event,
-    rest_of_the_turn,
+    pid_of_the_agent_kept_by, pid_of_the_keeper, rest_of_the_turn,
 };
-use artel_agents::{SessionError, SessionEvent, SessionLimits, SessionSetup};
+use artel_agents::{AcpSession, SessionError, SessionEvent, SessionLimits, SessionSetup};
 use artel_core::settings::AcpAgent;
-use rustix::process::{Pid, test_kill_process};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tokio::time::{Instant, timeout};
 
 const LONGEST_END_OF_A_PROCESS: Duration = Duration::from_secs(20);
@@ -35,8 +35,11 @@ fn agent_with_a_background_process(stage: &AgentStage, scenario: &str) -> AcpAge
 }
 
 fn process_named_in(file: &Path) -> Pid {
-    let pid = fs::read_to_string(file).unwrap().trim().parse().unwrap();
-    Pid::from_raw(pid).unwrap()
+    process_with(fs::read_to_string(file).unwrap().trim().parse().unwrap())
+}
+
+fn process_with(pid: u32) -> Pid {
+    Pid::from_raw(i32::try_from(pid).unwrap()).unwrap()
 }
 
 async fn ends_in_time(process: Pid) -> bool {
@@ -182,26 +185,28 @@ async fn both_counts_stand_while_the_human_decides_and_the_turn_goes_on_from_the
 }
 
 #[tokio::test]
-async fn ended_agent_whose_connection_another_process_holds_closes_the_session() {
+async fn killed_keeper_whose_agent_holds_the_connection_closes_the_session_and_ends_the_agent() {
     let stage = AgentStage::new();
     let limits = SessionLimits {
-        silence: Duration::from_millis(500),
+        silence: Duration::from_secs(2),
         ..LIMITS_NO_TURN_REACHES
     };
     let mut session = stage
         .open(
-            &agent_with_a_background_process(&stage, "exit"),
+            &agent_with_a_background_process(&stage, "hang"),
             setup_with(&stage, limits),
         )
         .await;
+    let keeper = pid_of_the_keeper(&session);
+    let agent = process_with(pid_of_the_agent_kept_by(keeper));
     session.prompt(1, "Work").unwrap();
-
+    kill_process(process_with(keeper), Signal::KILL).unwrap();
     let turn = rest_of_the_turn(&mut session).await;
     let closing = next_event(&mut session).await;
 
     let reason =
-        "the agent process has ended while another process kept its connection open".to_owned();
-    assert_eq!(drafts_told_in(&turn), [message(1, "Before the exit")]);
+        "the keeper of the agent has ended while the agent kept its connection open".to_owned();
+    assert_eq!(drafts_told_in(&turn), [message(1, "Hanging")]);
     assert_eq!(
         turn.last(),
         Some(&SessionEvent::TurnFailed {
@@ -211,6 +216,7 @@ async fn ended_agent_whose_connection_another_process_holds_closes_the_session()
         })
     );
     assert_eq!(closing, SessionEvent::Closed { reason });
+    assert!(ends_in_time(agent).await);
     assert!(ends_in_time(process_named_in(&file_of_the_pid(&stage))).await);
 }
 
@@ -244,9 +250,12 @@ async fn agent_that_never_opens_the_session_is_refused_with_what_it_printed_and_
         file_of_the_pid(&stage).display()
     ));
 
-    let outcome = stage
-        .try_to_open(&silent_agent, setup_with(&stage, limits))
-        .await;
+    let process = stage.start(&silent_agent).await.unwrap();
+    while !fs::read_to_string(file_of_the_pid(&stage)).is_ok_and(|pid| pid.ends_with('\n')) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let outcome = AcpSession::open(process, setup_with(&stage, limits)).await;
 
     let Err(SessionError::NotOpened {
         stage: stage_of_the_opening,

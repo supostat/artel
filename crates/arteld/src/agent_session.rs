@@ -182,6 +182,7 @@ async fn engage(
             return Ok(Launched::LiveSession);
         }
         let process = AgentProcess::start(
+            &request.keeper,
             &request.launched_processes,
             task,
             agent,

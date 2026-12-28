@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use artel_agents::{
-    AcpSession, AgentProcess, AgentProcessError, LaunchFailure, LaunchedProcesses,
+    AcpSession, AgentProcess, AgentProcessError, KeeperCommand, LaunchFailure, LaunchedProcesses,
     PermissionBoundary, PushGuard, SessionError, SessionEvent, SessionLimits, SessionSetup,
 };
 use artel_core::data_directory::DataDirectory;
@@ -131,8 +131,9 @@ impl AgentStage {
         Ok(AcpSession::open(process, self.setup()).await?)
     }
 
-    async fn start(&self, agent: &AcpAgent) -> Result<AgentProcess, AgentProcessError> {
+    pub async fn start(&self, agent: &AcpAgent) -> Result<AgentProcess, AgentProcessError> {
         AgentProcess::start(
+            &keeper(),
             &self.launched_processes,
             &task_of_the_stage(),
             agent,
@@ -161,7 +162,19 @@ pub fn task_of_the_stage() -> TaskAddress {
     }
 }
 
-pub fn pid_of_the_agent(session: &AcpSession) -> u32 {
+pub fn pid_of_the_agent_kept_by(keeper: u32) -> u32 {
+    let oldest_child = Command::new("pgrep")
+        .args(["-o", "-P", &keeper.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(oldest_child.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+pub fn pid_of_the_keeper(session: &AcpSession) -> u32 {
     match session
         .opening_drafts()
         .first()
@@ -260,6 +273,16 @@ pub fn git(directory: &Path, arguments: &[&str]) -> String {
 pub fn write(file: &Path, contents: &str) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, contents).unwrap();
+}
+
+pub fn keeper() -> KeeperCommand {
+    static ARTELD: OnceLock<PathBuf> = OnceLock::new();
+    KeeperCommand {
+        program: ARTELD
+            .get_or_init(|| workspace_binary("arteld", "arteld").unwrap())
+            .clone(),
+        arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
+    }
 }
 
 fn fake_agent() -> &'static Path {
