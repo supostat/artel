@@ -5,7 +5,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use artel_agents::{KeeperCommand, StartsASession, end_process_tree};
+use artel_agents::{KeeperCommand, Launcher, StartsASession, end_process_tree};
 use nix::unistd::getsid;
 use rustix::process::{Pid, test_kill_process};
 use tempfile::TempDir;
@@ -34,6 +34,18 @@ pub struct LeftDescendants {
 
 impl KeptAgent {
     pub fn started_by_shell(script: &str) -> Self {
+        Self::started(script, leader_of_a_session)
+    }
+
+    pub fn that_left_descendants_and_then(script: &str) -> (Self, LeftDescendants) {
+        Self::that_left_descendants(script, leader_of_a_session)
+    }
+
+    pub fn launched_and_left_descendants(launcher: &Launcher) -> (Self, LeftDescendants) {
+        Self::that_left_descendants("exec sleep 600", |keeper| launcher.launch(keeper).unwrap())
+    }
+
+    fn started(script: &str, start_the_keeper: impl FnOnce(Command) -> Child) -> Self {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("leave-descendants.sh"),
@@ -49,14 +61,20 @@ impl KeptAgent {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let (_, keeper) = command.start_a_session().unwrap();
-        Self { directory, keeper }
+        Self {
+            directory,
+            keeper: start_the_keeper(command),
+        }
     }
 
-    pub fn that_left_descendants_and_then(script: &str) -> (Self, LeftDescendants) {
-        let kept_agent = Self::started_by_shell(&format!(
-            "sh leave-descendants.sh\necho $$ > agent.pid\n{script}"
-        ));
+    fn that_left_descendants(
+        script: &str,
+        start_the_keeper: impl FnOnce(Command) -> Child,
+    ) -> (Self, LeftDescendants) {
+        let kept_agent = Self::started(
+            &format!("sh leave-descendants.sh\necho $$ > agent.pid\n{script}"),
+            start_the_keeper,
+        );
         let descendants = LeftDescendants {
             in_the_group: kept_agent.pid_in("in-the-group.pid"),
             in_its_own_session: kept_agent.pid_in("in-its-own-session.pid"),
@@ -125,6 +143,11 @@ impl LeftDescendants {
             !is_alive(self.in_its_own_session)
         });
     }
+}
+
+fn leader_of_a_session(command: Command) -> Child {
+    let (_, leader) = command.start_a_session().unwrap();
+    leader
 }
 
 pub fn is_alive(process: Pid) -> bool {

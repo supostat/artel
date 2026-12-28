@@ -1,12 +1,16 @@
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use super::running_processes::{is_running, running_processes, session_of};
+use super::left_descendants::keeper_of_one_left_behind;
+use super::running_processes::{
+    is_running, leader_has_ended, process_id, running_processes, session_of,
+};
 
 pub(crate) struct ProcessLineage {
     system: System,
     process_and_its_ancestors: Vec<Pid>,
-    sessions_nearest_first: Vec<u32>,
+    leaders_and_keepers_nearest_first: Vec<u32>,
+    has_outlived_the_leader_of_its_session: bool,
 }
 
 impl ProcessLineage {
@@ -19,20 +23,28 @@ impl ProcessLineage {
             false,
             ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
         );
-        let sessions_nearest_first = process_and_its_ancestors
+        let leaders_and_keepers_nearest_first = process_and_its_ancestors
             .iter()
             .copied()
-            .filter_map(session_of)
+            .flat_map(|process| [session_of(process), pid_of_the_keeper_of(process)])
+            .flatten()
             .collect();
+        let has_outlived_the_leader_of_its_session =
+            session_of(process).is_some_and(leader_has_ended);
         is_running(process).then_some(Self {
             system,
             process_and_its_ancestors,
-            sessions_nearest_first,
+            leaders_and_keepers_nearest_first,
+            has_outlived_the_leader_of_its_session,
         })
     }
 
-    pub(crate) fn sessions_nearest_first(&self) -> &[u32] {
-        &self.sessions_nearest_first
+    pub(crate) fn leaders_and_keepers_nearest_first(&self) -> &[u32] {
+        &self.leaders_and_keepers_nearest_first
+    }
+
+    pub(crate) fn has_outlived_the_leader_of_its_session(&self) -> bool {
+        self.has_outlived_the_leader_of_its_session
     }
 
     pub(crate) fn nearest_name_of_an_agent(&self) -> Option<String> {
@@ -52,6 +64,11 @@ impl ProcessLineage {
     pub(crate) fn contains(&self, pid: u32) -> bool {
         self.process_and_its_ancestors.contains(&Pid::from_u32(pid))
     }
+}
+
+fn pid_of_the_keeper_of(process: Pid) -> Option<u32> {
+    let keeper = keeper_of_one_left_behind(process_id(process)?)?;
+    Some(keeper.as_raw_pid().unsigned_abs())
 }
 
 fn process_and_its_ancestors(system: &System, process: Pid) -> Option<Vec<Pid>> {

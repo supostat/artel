@@ -1,4 +1,6 @@
 use nix::unistd::getsid;
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 pub(crate) fn running_processes() -> System {
@@ -21,6 +23,19 @@ pub(crate) fn is_running(process: sysinfo::Pid) -> bool {
     system
         .process(process)
         .is_some_and(|process| process.status() != ProcessStatus::Zombie)
+}
+
+pub(crate) fn leader_has_ended(session: u32) -> bool {
+    let leader = sysinfo::Pid::from_u32(session);
+    !is_running(leader) && !belongs_to_another_user(leader)
+}
+
+fn belongs_to_another_user(process: sysinfo::Pid) -> bool {
+    process_id(process).is_some_and(|process| test_kill_process(process) == Err(Errno::PERM))
+}
+
+pub(crate) fn process_id(process: sysinfo::Pid) -> Option<Pid> {
+    i32::try_from(process.as_u32()).ok().and_then(Pid::from_raw)
 }
 
 pub(crate) fn session_of(process: sysinfo::Pid) -> Option<u32> {

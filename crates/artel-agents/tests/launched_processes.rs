@@ -1,4 +1,5 @@
 mod agent_stage;
+mod kept_agent;
 
 use std::fs;
 use std::io;
@@ -17,6 +18,7 @@ use artel_agents::{
 };
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::SignedDuration;
+use kept_agent::{KeptAgent, is_alive};
 use nix::unistd::{getpgid, getsid};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
 use tempfile::TempDir;
@@ -59,6 +61,26 @@ perl -MPOSIX -e '
   exec @ARGV
 ' sleep 600 > /dev/null 2>&1 &
 echo $! > stranger.pid
+";
+
+const STRANGER_BESIDE_THE_LEADER_OF_ITS_SESSION: &str = "
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '
+  echo $$ > leader.pid
+  sleep 600 &
+  echo $! > stranger.pid
+  wait
+' > /dev/null 2>&1 &
+";
+
+const STRANGER_FROM_A_SERVER_THAT_HAS_OUTLIVED_ITS_LEADER: &str = "
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '
+  (
+    perl -MPOSIX -e \"POSIX::setsid(); exec @ARGV\" sleep 600 &
+    echo $! > stranger.pid
+    wait
+  ) &
+  echo $! > server.pid
+' > /dev/null 2>&1 &
 ";
 
 struct ProcessesOfTheTest {
@@ -197,6 +219,15 @@ fn gate_of_a_task(task: u64) -> LaunchOwner {
     LaunchOwner::CommandOfTheTask { task: address }
 }
 
+fn agent_of_a_task(task: u64) -> LaunchOwner {
+    let mut address = task_of_the_stage();
+    address.task = task;
+    LaunchOwner::AgentOfTheTask {
+        task: address,
+        agent: SCRIPTED_AGENT.to_owned(),
+    }
+}
+
 fn process_id(pid: u32) -> Pid {
     Pid::from_raw(i32::try_from(pid).unwrap()).unwrap()
 }
@@ -313,6 +344,25 @@ fn orphan_keeps_its_launch_while_other_commands_start_and_end() {
     assert_eq!(processes.origin_of(orphan), ProcessOrigin::Launched(owner));
 }
 
+#[test]
+fn descendants_left_by_two_agents_belong_each_to_the_agent_that_left_it() {
+    let launched_processes = LaunchedProcesses::default();
+    let agents = [1, 2].map(|task| {
+        let owner = agent_of_a_task(task);
+        let launcher = launched_processes.launcher_for(owner.clone());
+        (owner, KeptAgent::launched_and_left_descendants(&launcher))
+    });
+
+    for (owner, (_running_agent, descendants)) in agents {
+        for descendant in [descendants.in_the_group, descendants.in_its_own_session] {
+            assert_eq!(
+                launched_processes.origin_of(descendant.as_raw_pid().unsigned_abs()),
+                ProcessOrigin::Launched(owner.clone())
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn agent_its_keeper_and_its_command_belong_to_the_agent_of_the_task() {
     let stage = AgentStage::new();
@@ -393,6 +443,63 @@ fn stranger_stays_outside_artel_beside_a_running_launch() {
 
     let stranger = processes.stranger(STRANGER_THAT_LEADS_A_SESSION);
 
+    assert_eq!(processes.origin_of(stranger), ProcessOrigin::OutsideArtel);
+}
+
+#[test]
+fn orphan_of_an_unrecorded_session_has_outlived_its_leader_before_and_after_it_is_reaped() {
+    let processes = ProcessesOfTheTest::new();
+    let (leader, mut child) = processes
+        .shell("sh", ORPHAN_IN_THE_GROUP_OF_ITS_PARENT)
+        .start_a_session()
+        .unwrap();
+    let orphan = processes.pid_in("orphan.pid");
+    waitid(
+        WaitId::Pid(process_id(leader.pid)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    )
+    .unwrap();
+    assert_eq!(session_of(orphan), leader.pid);
+
+    assert_eq!(
+        processes.origin_of(orphan),
+        ProcessOrigin::OutlivedTheLeaderOfItsSession
+    );
+
+    child.wait().unwrap();
+    assert_eq!(
+        processes.origin_of(orphan),
+        ProcessOrigin::OutlivedTheLeaderOfItsSession
+    );
+}
+
+#[test]
+fn stranger_beside_the_running_leader_of_its_session_stays_outside_artel() {
+    let processes = ProcessesOfTheTest::new();
+
+    let stranger = processes.stranger(STRANGER_BESIDE_THE_LEADER_OF_ITS_SESSION);
+
+    assert_eq!(session_of(stranger), processes.pid_in("leader.pid"));
+    assert_eq!(processes.origin_of(stranger), ProcessOrigin::OutsideArtel);
+}
+
+#[test]
+fn stranger_with_its_own_session_stays_outside_artel_when_only_its_ancestor_outlived_a_leader() {
+    let processes = ProcessesOfTheTest::new();
+
+    let stranger = processes.stranger(STRANGER_FROM_A_SERVER_THAT_HAS_OUTLIVED_ITS_LEADER);
+
+    let server = processes.pid_in("server.pid");
+    wait_until("the leader of the server to end", || {
+        !is_alive(process_id(session_of(server)))
+    });
+    wait_until("the stranger to lead its session", || {
+        session_of(stranger) == stranger
+    });
+    assert_eq!(
+        processes.origin_of(server),
+        ProcessOrigin::OutlivedTheLeaderOfItsSession
+    );
     assert_eq!(processes.origin_of(stranger), ProcessOrigin::OutsideArtel);
 }
 

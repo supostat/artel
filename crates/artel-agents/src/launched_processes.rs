@@ -53,9 +53,9 @@ impl LaunchedProcesses {
             return ProcessOrigin::Unidentified;
         };
         if let Some(launch) = lineage
-            .sessions_nearest_first()
+            .leaders_and_keepers_nearest_first()
             .iter()
-            .find_map(|session| launches.get(session))
+            .find_map(|leader| launches.get(leader))
         {
             return ProcessOrigin::Launched(launch.owner.clone());
         }
@@ -64,6 +64,9 @@ impl LaunchedProcesses {
         }
         if lineage.contains(std::process::id()) {
             return ProcessOrigin::StartedByArteld;
+        }
+        if lineage.has_outlived_the_leader_of_its_session() {
+            return ProcessOrigin::OutlivedTheLeaderOfItsSession;
         }
         ProcessOrigin::OutsideArtel
     }

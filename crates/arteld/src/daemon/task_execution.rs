@@ -16,10 +16,9 @@ use artel_proto::{
 use artel_worktree::{Checkpoint, CopyError, CopySettings, ProjectCopies, TaskCopy};
 use jiff::Timestamp;
 use serde_json::json;
-use tokio::sync::mpsc;
 
 use super::Daemon;
-use crate::agent_session::{AgentSession, engage_and_serve_on_its_own_thread};
+use crate::agent_session::AgentSession;
 use crate::branch_for_the_copy::BranchForTheCopy;
 use crate::branch_point::BranchPoint;
 use crate::changes_of_the_copy::ChangesOfTheCopy;
@@ -34,6 +33,7 @@ use crate::session_briefing::SessionBriefing;
 use crate::session_command::SessionCommand;
 use crate::session_engagement::{EngagedSession, SessionEngagement};
 use crate::session_request::SessionRequest;
+use crate::session_thread::SessionThread;
 use crate::task_run::{TaskRun, Work};
 use crate::work_report::{WorkNews, WorkReport};
 
@@ -352,18 +352,10 @@ impl Daemon {
             limits: limits_of_a_session(&project_settings),
             launched_processes,
         };
-        let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {
             serial,
             opening,
-            commands,
-            thread_of_the_session: engage_and_serve_on_its_own_thread(
-                request,
-                task.clone(),
-                serial,
-                received_commands,
-                reports,
-            ),
+            thread: SessionThread::started(request, task.clone(), serial, reports),
         });
         Ok(())
     }
@@ -578,13 +570,12 @@ impl Daemon {
         engagement: SessionEngagement,
     ) -> Result<(), DaemonError> {
         let run = self.run_mut(task)?;
-        let (role, commands, thread_of_the_session) = match run.work.take() {
+        let (role, thread) = match run.work.take() {
             Some(Work::OpeningSession {
                 serial: awaited_serial,
                 opening,
-                commands,
-                thread_of_the_session,
-            }) if awaited_serial == serial => (opening.role, commands, thread_of_the_session),
+                thread,
+            }) if awaited_serial == serial => (opening.role, thread),
             other_work => {
                 run.work = other_work;
                 return Ok(());
@@ -639,8 +630,7 @@ impl Daemon {
                     &agent,
                     session.clone(),
                     continues_an_earlier_conversation,
-                    commands,
-                    thread_of_the_session,
+                    thread,
                 );
                 for draft in opening_drafts {
                     self.record_draft(task, &role, Some(&opened_session), draft)?;

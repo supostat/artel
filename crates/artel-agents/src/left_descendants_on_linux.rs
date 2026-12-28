@@ -10,6 +10,6 @@ pub(crate) fn keep_those_left_to_this_process(
     Ok(())
 }
 
-pub(crate) fn is_left_to(_process: Pid, _an_adopter_is_the_parent: Pid) -> bool {
-    false
+pub(crate) fn keeper_of_one_left_behind(_its_keeper_is_its_parent: Pid) -> Option<Pid> {
+    None
 }

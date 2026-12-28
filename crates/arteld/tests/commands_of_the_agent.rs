@@ -17,6 +17,8 @@ id = "implement"
 instruction = "Implement the feature."
 "#;
 
+const AGENT_THAT_NEVER_OPENS_ITS_SESSION: &str = "echo $$ > agent.pid; exec sleep 600";
+
 struct RunningCommand {
     keeper: u32,
     agent: u32,
@@ -32,19 +34,10 @@ impl RunningCommand {
         let EventKind::AgentStarted { pid: keeper, .. } = agent_started.occurrence.kind else {
             panic!("not a start of an agent");
         };
-        let pid_file = stage.copy_directory().join("command.pid");
-        wait_until("the agent to start its command", || {
-            fs::read_to_string(&pid_file).is_ok_and(|written| written.ends_with('\n'))
-        });
-        let command = fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
         Self {
             keeper,
             agent: pid_of_the_agent_kept_by(keeper),
-            command,
+            command: pid_written_into_the_copy(stage, "command.pid"),
         }
     }
 
@@ -61,6 +54,18 @@ impl RunningCommand {
     }
 }
 
+fn pid_written_into_the_copy(stage: &TaskStage, file: &str) -> u32 {
+    let pid_file = stage.copy_directory().join(file);
+    wait_until(&format!("a pid in {}", pid_file.display()), || {
+        fs::read_to_string(&pid_file).is_ok_and(|written| written.ends_with('\n'))
+    });
+    fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
 fn group_of(pid: u32) -> Pid {
     getpgid(Pid::from_raw(i32::try_from(pid).unwrap())).unwrap()
 }
@@ -68,6 +73,12 @@ fn group_of(pid: u32) -> Pid {
 fn stage() -> TaskStage {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "command-in-its-own-group");
     stage.write_workflow("feature", STEP_WITHOUT_A_GATE);
+    stage
+}
+
+fn stage_whose_agent_never_opens_its_session() -> TaskStage {
+    let stage = stage();
+    stage.start_the_agent_by_shell(AGENT_THAT_NEVER_OPENS_ITS_SESSION);
     stage
 }
 
@@ -110,4 +121,28 @@ async fn killed_agent_leaves_no_command_running_beside_the_agent_that_continues(
     stage.events_with(2, "turn_started");
 
     assert!(!process_is_alive(running_command.command));
+}
+
+#[tokio::test]
+async fn task_abandoned_while_its_session_opens_leaves_no_agent_running() {
+    let stage = stage_whose_agent_never_opens_its_session();
+    let mut client = client_with_the_project(&stage).await;
+    let task = created_task(&mut client, "feature").await;
+    let agent = pid_written_into_the_copy(&stage, "agent.pid");
+
+    soon(client.abandon_task(&task)).await.unwrap();
+
+    wait_until("the agent to end", || !process_is_alive(agent));
+}
+
+#[tokio::test]
+async fn daemon_stopped_while_a_session_opens_leaves_no_agent_running() {
+    let mut stage = stage_whose_agent_never_opens_its_session();
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    let agent = pid_written_into_the_copy(&stage, "agent.pid");
+
+    stage.stop_daemon();
+
+    wait_until("the agent to end", || !process_is_alive(agent));
 }

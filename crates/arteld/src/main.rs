@@ -55,6 +55,7 @@ mod session_briefing;
 mod session_command;
 mod session_engagement;
 mod session_request;
+mod session_thread;
 mod settings_history;
 mod shared_config_file;
 mod shell_command_run;

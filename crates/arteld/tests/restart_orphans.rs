@@ -206,4 +206,5 @@ async fn hung_agent_of_a_killed_daemon_ends_with_all_it_left_at_the_next_start()
     wait_until("the hung agent and all it left to end", || {
         !left_by_the_killed_daemon.into_iter().any(process_is_alive)
     });
+    stage.stop_daemon();
 }

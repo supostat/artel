@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use nix::unistd::getpgid;
 use rustix::process::Pid;
 
-use super::left_descendants::is_left_to;
-use super::running_processes::{running_processes, session_of};
+use super::left_descendants::keeper_of_one_left_behind;
+use super::running_processes::{process_id, running_processes, session_of};
 
 pub(crate) struct ProcessFamily {
     leader: Pid,
@@ -27,7 +27,7 @@ impl ProcessFamily {
             .filter(|(process, seen)| {
                 group_of(**process).is_some_and(|group| groups_of_the_family.contains(&group))
                     || self.leads_the_session_of(seen)
-                    || is_left_to(**process, self.leader)
+                    || keeper_of_one_left_behind(**process) == Some(self.leader)
             })
             .map(|(process, _)| *process)
             .collect();
@@ -83,8 +83,4 @@ fn seen_processes() -> HashMap<Pid, SeenProcess> {
             ))
         })
         .collect()
-}
-
-fn process_id(process: sysinfo::Pid) -> Option<Pid> {
-    i32::try_from(process.as_u32()).ok().and_then(Pid::from_raw)
 }

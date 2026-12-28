@@ -5,6 +5,7 @@ pub enum ProcessOrigin {
     Launched(LaunchOwner),
     NamedAfterAnAgent { agent: String },
     StartedByArteld,
+    OutlivedTheLeaderOfItsSession,
     Unidentified,
     OutsideArtel,
 }

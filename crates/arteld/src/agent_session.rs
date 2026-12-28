@@ -12,6 +12,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use crate::session_command::SessionCommand;
 use crate::session_engagement::{EngagedSession, SessionEngagement};
 use crate::session_request::SessionRequest;
+use crate::session_thread::SessionThread;
 use crate::work_report::{WorkNews, WorkReport};
 
 pub struct AgentSession {
@@ -23,8 +24,7 @@ pub struct AgentSession {
     pub open_turn: Option<u64>,
     pub has_taken_a_turn: bool,
     pub turn_asked_to_cancel: Option<u64>,
-    commands: Option<UnboundedSender<SessionCommand>>,
-    thread_of_the_session: Option<JoinHandle<()>>,
+    thread: SessionThread,
 }
 
 enum Launched {
@@ -44,8 +44,7 @@ impl AgentSession {
         agent: &AcpAgent,
         session: String,
         continues_an_earlier_conversation: bool,
-        commands: UnboundedSender<SessionCommand>,
-        thread_of_the_session: JoinHandle<()>,
+        thread: SessionThread,
     ) -> Self {
         Self {
             serial,
@@ -56,24 +55,12 @@ impl AgentSession {
             open_turn: None,
             has_taken_a_turn: false,
             turn_asked_to_cancel: None,
-            commands: Some(commands),
-            thread_of_the_session: Some(thread_of_the_session),
+            thread,
         }
     }
 
     pub fn is_reached(&self, command: SessionCommand) -> bool {
-        self.commands
-            .as_ref()
-            .is_some_and(|commands| commands.send(command).is_ok())
-    }
-}
-
-impl Drop for AgentSession {
-    fn drop(&mut self) {
-        drop(self.commands.take());
-        if let Some(thread_of_the_session) = self.thread_of_the_session.take() {
-            let _a_panicked_thread_has_ended_too = thread_of_the_session.join();
-        }
+        self.thread.is_reached(command)
     }
 }
 
@@ -131,10 +118,13 @@ pub fn engage_and_serve_on_its_own_thread(
 
 async fn engage_and_serve(
     request: &SessionRequest,
-    commands: UnboundedReceiver<SessionCommand>,
+    mut commands: UnboundedReceiver<SessionCommand>,
     reporter: &Reporter,
 ) {
-    let (engagement, opened_session) = engage(request, &reporter.task).await;
+    let (engagement, opened_session) = tokio::select! {
+        None = commands.recv() => return,
+        engaged = engage(request, &reporter.task) => engaged,
+    };
     if reporter.report_engagement(engagement)
         && let Some(session) = opened_session
     {

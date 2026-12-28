@@ -1,17 +1,14 @@
-use std::thread::JoinHandle;
-
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
 use artel_proto::{Event, ShownBranch, StepProgress, TaskOutcome, TaskStep};
 use jiff::Timestamp;
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
 use crate::command_list_run::CommandListRun;
 use crate::command_purpose::CommandPurpose;
 use crate::copy_script_run::CopyScriptRun;
 use crate::provider_pause::ProviderPause;
-use crate::session_command::SessionCommand;
+use crate::session_thread::SessionThread;
 use crate::task_history::TaskHistory;
 
 pub struct TaskRun {
@@ -28,8 +25,7 @@ pub enum Work {
     OpeningSession {
         serial: u64,
         opening: SessionOpening,
-        commands: UnboundedSender<SessionCommand>,
-        thread_of_the_session: JoinHandle<()>,
+        thread: SessionThread,
     },
     SavingCheckpoint {
         turn: u64,

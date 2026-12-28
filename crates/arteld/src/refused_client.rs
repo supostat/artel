@@ -39,6 +39,11 @@ impl RefusedClient {
                 None,
                 PlaceOfTheRefusal::EveryProject,
             ),
+            ProcessOrigin::OutlivedTheLeaderOfItsSession => (
+                "the process that opened the session of this command has ended".to_owned(),
+                None,
+                PlaceOfTheRefusal::EveryProject,
+            ),
             ProcessOrigin::Unidentified => (
                 "arteld could not find out who started this command".to_owned(),
                 None,

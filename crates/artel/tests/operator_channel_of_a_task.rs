@@ -13,7 +13,7 @@ use artel_proto::{Event, EventKind, PROTOCOL_VERSION};
 use daemon_stage::raw_connection::REFUSED;
 use daemon_stage::{DaemonStage, write};
 use operator_calls::{OperatorCall, let_go, pid_written_by, write_the_programs_of_the_caller};
-use rustix::process::{Pid, Signal, getpgid};
+use rustix::process::{Pid, Signal, getpgid, getsid};
 use serde_json::{Value, json};
 use task_console::{TASK, artel, artel_beside, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, process_is_alive, wait_until};
@@ -60,11 +60,24 @@ echo $$ > \"$(dirname \"$0\")/../parent.pid\"
 descendant in-the-group-of-the-agent the-review > /dev/null 2>&1 &
 bash -c 'set -m; descendant in-its-own-group the-review > /dev/null 2>&1 &'";
 
+const DESCENDANT_LEFT_IN_A_SESSION_OF_ITS_OWN: &str = "\
+echo $$ > \"$(dirname \"$0\")/../parent.pid\"
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \\
+    descendant in-its-own-session the-review the-end-of-the-task > /dev/null 2>&1 &";
+
 const STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT: &str = r#"
 [[step]]
 id = "implement"
 instruction = "Implement the feature."
 gate = ["descendant left-by-the-gate the-end-of-the-task the-end-of-the-project > /dev/null 2>&1 &"]
+base_gate = false
+"#;
+
+const STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT_IN_ANOTHER_SESSION: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c 'descendant left-by-the-gate the-end-of-the-task > /dev/null 2>&1 &'; true"]
 base_gate = false
 "#;
 
@@ -190,8 +203,16 @@ fn pid_of_the_agent(events: &[Event]) -> u32 {
         .unwrap()
 }
 
+fn process_id(pid: u32) -> Option<Pid> {
+    Pid::from_raw(i32::try_from(pid).unwrap())
+}
+
 fn group_of(pid: u32) -> Pid {
-    getpgid(Pid::from_raw(i32::try_from(pid).unwrap())).unwrap()
+    getpgid(process_id(pid)).unwrap()
+}
+
+fn leads_a_session(pid: u32) -> bool {
+    getsid(process_id(pid)).ok() == process_id(pid)
 }
 
 fn register_beside(stage: &DaemonStage, project: &str) {
@@ -295,8 +316,8 @@ fn stage_with_descendants_left_by(commands_of_the_agent: &str) -> TaskStage {
     stage
 }
 
-fn close_the_task_whose_gate_leaves_a_descendant(stage: &TaskStage) {
-    create_the_task(stage, STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT);
+fn close_the_task_whose_gate_leaves_a_descendant(stage: &TaskStage, step_with_the_gate: &str) {
+    create_the_task(stage, step_with_the_gate);
     stage.events_with(1, "task_closed");
     assert!(process_is_alive(pid_written_by(
         &stage.stage,
@@ -341,9 +362,43 @@ fn descendants_left_behind_by_a_command_of_the_agent_are_refused_in_any_group() 
 }
 
 #[test]
+fn descendant_left_in_a_session_of_its_own_is_refused_and_ends_with_its_task() {
+    let stage = stage_with_descendants_left_by(DESCENDANT_LEFT_IN_A_SESSION_OF_ITS_OWN);
+    create_the_task(&stage, STEP_FOR_THE_HUMAN);
+    stage.events_with_attention(1, "approval");
+    let parent = pid_written_by(&stage.stage, "parent");
+    let descendant = pid_written_by(&stage.stage, "in-its-own-session");
+    wait_until("the parent to end", || !process_is_alive(parent));
+    assert!(leads_a_session(descendant));
+
+    let_go(&stage.stage, "the-review");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "in-its-own-session-at-the-review"),
+        OperatorCall::refused_because(AGENT_OF_THE_TASK)
+    );
+    let events = stage.events();
+    assert_eq!(
+        refusals_among(&events),
+        [refusal_of_the_agent("review.approve")]
+    );
+    assert!(events_named(&events, "step_approved").is_empty());
+
+    assert!(process_is_alive(descendant));
+    printed_by(&stage, &["review", "approve", TASK]);
+    stage.events_with(1, "task_closed");
+    wait_until("the descendant to end with its task", || {
+        !process_is_alive(descendant)
+    });
+}
+
+#[test]
 fn descendant_that_outlived_its_gate_is_refused_as_a_process_of_the_closed_task() {
     let stage = stage_with_descendants_left_by("true");
-    close_the_task_whose_gate_leaves_a_descendant(&stage);
+    close_the_task_whose_gate_leaves_a_descendant(
+        &stage,
+        STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT,
+    );
 
     let_go(&stage.stage, "the-end-of-the-task");
 
@@ -358,10 +413,39 @@ fn descendant_that_outlived_its_gate_is_refused_as_a_process_of_the_closed_task(
 }
 
 #[test]
+fn descendant_of_a_gate_that_outlived_the_leader_of_its_session_is_refused_without_a_task() {
+    let stage = stage_with_descendants_left_by("true");
+    close_the_task_whose_gate_leaves_a_descendant(
+        &stage,
+        STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT_IN_ANOTHER_SESSION,
+    );
+    register_beside(&stage.stage, "api");
+
+    let_go(&stage.stage, "the-end-of-the-task");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "left-by-the-gate-at-the-end-of-the-task"),
+        OperatorCall::refused_because(
+            "the process that opened the session of this command has ended"
+        )
+    );
+    for project in ["web", "api"] {
+        assert_eq!(
+            refusals_among(&stage.events_of(project)),
+            [json!(["review.approve", null, null, null, null])],
+            "{project}"
+        );
+    }
+}
+
+#[test]
 fn refusal_that_no_journal_takes_stays_a_refusal_and_arteld_prints_the_failure() {
     let mut stage = stage_with_descendants_left_by("true");
     let config_without_the_project = stage.stage.shared_config();
-    close_the_task_whose_gate_leaves_a_descendant(&stage);
+    close_the_task_whose_gate_leaves_a_descendant(
+        &stage,
+        STEP_WITH_A_GATE_THAT_LEAVES_A_DESCENDANT,
+    );
     let_go(&stage.stage, "the-end-of-the-task");
     OperatorCall::named(&stage.stage, "left-by-the-gate-at-the-end-of-the-task");
     write(

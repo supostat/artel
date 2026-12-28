@@ -20,7 +20,8 @@ pub(crate) fn keep_those_left_to_this_process(
     }
 }
 
-pub(crate) fn is_left_to(process: Pid, keeper: Pid) -> bool {
+pub(crate) fn keeper_of_one_left_behind(process: Pid) -> Option<Pid> {
     ProcessResponsibility::offered_by_the_system()
-        .is_ok_and(|responsibility| responsibility.process_responsible_for(process) == Some(keeper))
+        .ok()?
+        .process_responsible_for(process)
 }
