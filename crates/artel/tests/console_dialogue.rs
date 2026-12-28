@@ -13,7 +13,7 @@ use daemon_stage::{git, write};
 use jiff::{SignedDuration, Timestamp};
 use journal_in_the_past::leave_without_the_daemon_for;
 use task_console::{artel, arteld, printed_by};
-use task_stage::{SCRIPTED_AGENT, TaskStage, events_named};
+use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, moments_of};
 
 const STEP_WITHOUT_A_GATE: &str = r#"
 [[step]]
@@ -239,13 +239,6 @@ fn stage_with_a_closed_task(project_config: &str) -> TaskStage {
     let stage = stage_with_a_task(stage, STEP_WITHOUT_A_GATE);
     stage.events_with(2, "copy_script_finished");
     stage
-}
-
-fn moments_of(events: &[Event], kind_name: &str) -> Vec<Timestamp> {
-    events_named(events, kind_name)
-        .into_iter()
-        .map(|event| event.occurrence.time)
-        .collect()
 }
 
 fn days_after_the_closing(stage: &TaskStage, days: i64) -> Timestamp {

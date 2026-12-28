@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use artel_fake_agent::{ScenarioState, workspace_binary};
 use artel_proto::{Event, EventKind};
+use jiff::Timestamp;
 
 use crate::daemon_stage::{DaemonStage, LONGEST_WAIT, RunningDaemon, git, write};
 
@@ -331,6 +332,13 @@ pub fn events_named<'events>(events: &'events [Event], kind_name: &str) -> Vec<&
     events
         .iter()
         .filter(|event| name_of(event) == kind_name)
+        .collect()
+}
+
+pub fn moments_of(events: &[Event], kind_name: &str) -> Vec<Timestamp> {
+    events_named(events, kind_name)
+        .into_iter()
+        .map(|event| event.occurrence.time)
         .collect()
 }
 
