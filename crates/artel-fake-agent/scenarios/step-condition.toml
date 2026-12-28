@@ -1,0 +1,48 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = [
+    "The harness skipped step `migrate`: its condition `test -d migrations` was not met.",
+    "Task: Add the cursor",
+    "Implement the feature.",
+]
+
+[[turn.action]]
+run = "mkdir migrations"
+
+[[turn.action]]
+write_file = { path = "migrations/1.sql", content = "alter table feed add column cursor text;\n" }
+
+[[turn.action]]
+write_file = { path = "feature.txt", content = "cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is in feature.txt, its column in migrations." } }
+
+[[turn]]
+expect = ["Test the migrations."]
+
+[[turn.action]]
+write_file = { path = "migrations/1.test.sql", content = "select cursor from feed;\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Test the migration'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The migration has a test." } }
+
+[[turn]]
+expect = ["Describe the feature in CHANGELOG.md."]
+
+[[turn.action]]
+write_file = { path = "CHANGELOG.md", content = "- a cursor for every subscriber\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor to the changelog'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "CHANGELOG.md names the cursor." } }
