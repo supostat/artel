@@ -172,7 +172,7 @@ fn removed_copies(events: &[Event]) -> Vec<(Option<u64>, String)> {
     events
         .iter()
         .filter_map(|event| match &event.occurrence.kind {
-            EventKind::CopyRemoved { directory } => {
+            EventKind::CopyRemoved { directory, .. } => {
                 Some((event.occurrence.task, directory.clone()))
             }
             _ => None,

@@ -171,7 +171,16 @@ impl TaskStage {
     }
 
     pub fn events(&self) -> Vec<Event> {
-        let journal_directory = self.project_directory().join("journal");
+        self.events_of(PROJECT)
+    }
+
+    pub fn events_of(&self, project: &str) -> Vec<Event> {
+        let journal_directory = self
+            .stage
+            .data_directory()
+            .join("projects")
+            .join(project)
+            .join("journal");
         let Ok(entries) = fs::read_dir(&journal_directory) else {
             return Vec::new();
         };

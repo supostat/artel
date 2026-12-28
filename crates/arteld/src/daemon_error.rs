@@ -85,6 +85,11 @@ pub enum DaemonError {
     NoWorkingCopy { task: TaskAddress },
     #[error("task {task} runs a turn, a gate or a script of its copy now: stop it or wait")]
     TaskIsBusy { task: TaskAddress },
+    #[error(
+        "task {task} is busy: the term of its working copy is over and the copy is being removed, \
+         try again after that"
+    )]
+    CopyIsBeingRemoved { task: TaskAddress },
     #[error("path {file} of the plan is not absolute")]
     StepPlanPathNotAbsolute { file: PathBuf },
     #[error(
@@ -203,6 +208,7 @@ impl DaemonError {
                 | Self::WorkNotCarriedOver { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
+                | Self::CopyIsBeingRemoved { .. }
                 | Self::StepPlanPathNotAbsolute { .. }
                 | Self::StepRunsItsCheck { .. }
                 | Self::RemarkLineWithoutFile { .. }

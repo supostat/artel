@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use toml::Value;
 
+use super::copy_term::EXPECTED_COPY_TERM;
 use super::time_limit::{EXPECTED_TIME_LIMIT, milliseconds_of};
-use super::{FieldLocation, FieldPlace, SettingsError, TableReader};
+use super::{CopyTerm, FieldLocation, FieldPlace, SettingsError, TableReader};
 
 pub(crate) struct DeclaredField<'file> {
     file: &'file Path,
@@ -69,6 +70,13 @@ impl<'file> DeclaredField<'file> {
             .as_str()
             .and_then(milliseconds_of)
             .ok_or_else(|| self.invalid(EXPECTED_TIME_LIMIT))
+    }
+
+    pub(crate) fn into_copy_term(self) -> Result<CopyTerm, SettingsError> {
+        self.value
+            .as_integer()
+            .and_then(CopyTerm::of_days)
+            .ok_or_else(|| self.invalid(EXPECTED_COPY_TERM))
     }
 
     pub(crate) fn into_absolute_path(self) -> Result<PathBuf, SettingsError> {

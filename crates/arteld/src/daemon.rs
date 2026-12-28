@@ -1,6 +1,7 @@
 mod branch_check;
 mod branch_sync;
 mod command_lists;
+mod copy_terms;
 mod dialogue_operations;
 mod readiness_operations;
 mod step_check;
@@ -33,6 +34,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::capabilities_of_agents::CapabilitiesOfAgents;
 use crate::connection::Connection;
+use crate::copy_term_watch::CopyTermWatch;
 use crate::daemon_error::DaemonError;
 use crate::daemon_lock::DaemonLock;
 use crate::feed_scope::FeedScope;
@@ -43,6 +45,7 @@ use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
 use crate::readiness_history::ReadinessHistory;
 use crate::readiness_progress::ReadinessProgress;
+use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
 use crate::work_report::WorkReport;
@@ -62,6 +65,8 @@ pub struct Daemon {
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
     tasks: BTreeMap<TaskAddress, TaskRun>,
+    copy_term_watch: CopyTermWatch,
+    settings_histories: BTreeMap<String, SettingsHistory>,
     readiness: BTreeMap<String, ReadinessHistory>,
     running_readiness_checks: BTreeMap<String, LedReadinessCheck>,
     reports: UnboundedSender<WorkReport>,
@@ -126,6 +131,8 @@ impl Daemon {
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            copy_term_watch: CopyTermWatch::default(),
+            settings_histories: BTreeMap::new(),
             readiness: BTreeMap::new(),
             running_readiness_checks: BTreeMap::new(),
             reports,
@@ -145,7 +152,9 @@ impl Daemon {
         daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
         daemon.cancel_the_readiness_checks_nobody_leads()?;
         daemon.record_the_copies_replaced_before_the_stop();
+        daemon.record_the_copies_removed_right_before_the_stop();
         daemon.drive_every_task();
+        daemon.look_at_the_copy_terms();
         Ok(daemon)
     }
 
@@ -459,6 +468,8 @@ impl Daemon {
                 .retain(|project, _| settings.project(project).is_some());
             self.tasks
                 .retain(|task, _| settings.project(&task.project).is_some());
+            self.settings_histories
+                .retain(|project, _| settings.project(project).is_some());
             self.readiness
                 .retain(|project, _| settings.project(project).is_some());
             for (project, check) in &self.running_readiness_checks {
@@ -525,6 +536,10 @@ impl Daemon {
                     self.tasks.insert(address, run);
                 }
             }
+            self.settings_histories.insert(
+                project.clone(),
+                SettingsHistory::of(&events_written_earlier),
+            );
             self.readiness.insert(
                 project.clone(),
                 ReadinessHistory::of(&events_written_earlier),
@@ -569,6 +584,9 @@ impl Daemon {
             if task.project == event.project {
                 run.apply(&event);
             }
+        }
+        if let Some(settings_history) = self.settings_histories.get_mut(project) {
+            settings_history.apply(&event);
         }
         if let Some(readiness) = self.readiness.get_mut(project) {
             readiness.apply(&event);

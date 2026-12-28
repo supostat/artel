@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 
 use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{
-    AgentDescription, DecisionMode, ProjectSettings, SettingsError, SharedSettings,
+    AgentDescription, CopyTerm, DecisionMode, ProjectSettings, SettingsError, SharedSettings,
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 use toml::Value;
 
@@ -291,13 +292,87 @@ key_the_core_does_not_know = "the copy crate refuses it by name"
 
 #[test]
 fn worktree_key_of_a_later_stage_is_refused_before_the_section_is_handed_over() {
-    let refusal = project_refusal(AGENTS, "[worktree]\nkeep_days = 7");
+    let refusal = project_refusal(AGENTS, "[worktree]\nsnapshot = \"pg_dump\"");
 
     assert!(
         matches!(refusal, SettingsError::LaterStageField { .. }),
         "{refusal}"
     );
-    assert_names_field(&refusal, "worktree.keep_days");
+    assert_names_field(&refusal, "worktree.snapshot");
+}
+
+#[test]
+fn copies_stay_for_good_unless_the_project_gives_them_a_term() {
+    for (project_config, days) in [
+        ("", None),
+        ("[worktree]", None),
+        ("[worktree]\nsetup = [\"make deps\"]", None),
+        ("[worktree]\nkeep_days = 1", Some(1)),
+        ("[worktree]\nkeep_days = 30", Some(30)),
+    ] {
+        let settings_on_disk = SettingsOnDisk::with_project_config(AGENTS, project_config);
+
+        let project_settings = settings_on_disk.load_project().unwrap();
+
+        assert_eq!(
+            project_settings.copy_term().map(CopyTerm::days),
+            days,
+            "{project_config:?}"
+        );
+        assert!(
+            !project_settings
+                .worktree_section()
+                .contains_key("keep_days")
+        );
+    }
+}
+
+#[test]
+fn term_of_a_copy_that_is_not_a_whole_number_of_days_from_one_is_refused_with_the_way_out() {
+    for keep_days in ["0", "-1", "\"7\"", "1.5", "true"] {
+        let refusal = project_refusal(AGENTS, &format!("[worktree]\nkeep_days = {keep_days}"));
+
+        assert!(
+            matches!(refusal, SettingsError::InvalidValue { .. }),
+            "{keep_days}: {refusal}"
+        );
+        assert_names_field(&refusal, "worktree.keep_days");
+        assert!(
+            refusal.to_string().ends_with(
+                "must be a whole number of days from 1; \
+                 without the key a working copy stays until a human removes it"
+            ),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn term_of_a_copy_is_counted_in_whole_days_and_never_ends_beyond_the_calendar() {
+    let closed_at: Timestamp = "2026-12-27T18:45:00Z".parse().unwrap();
+    for (keep_days, end) in [
+        ("1", Some("2026-12-28T18:45:00Z")),
+        ("7", Some("2027-01-03T18:45:00Z")),
+        ("4000000", None),
+        ("9223372036854775807", None),
+    ] {
+        let settings_on_disk = SettingsOnDisk::with_project_config(
+            AGENTS,
+            &format!("[worktree]\nkeep_days = {keep_days}"),
+        );
+
+        let term = settings_on_disk
+            .load_project()
+            .unwrap()
+            .copy_term()
+            .unwrap();
+
+        assert_eq!(
+            term.end_after(closed_at),
+            end.map(|end| end.parse().unwrap()),
+            "{keep_days}"
+        );
+    }
 }
 
 #[test]

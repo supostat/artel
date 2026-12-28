@@ -1,5 +1,6 @@
 mod acp_agent;
 mod agent_description;
+mod copy_term;
 mod decision_mode;
 mod declared_field;
 mod field_form;
@@ -20,9 +21,11 @@ mod shared_settings;
 mod stage;
 mod table_reader;
 mod time_limit;
+mod worktree_settings;
 
 pub use acp_agent::AcpAgent;
 pub use agent_description::AgentDescription;
+pub use copy_term::CopyTerm;
 pub use decision_mode::DecisionMode;
 pub use field_form::FieldForm;
 pub use field_location::FieldLocation;

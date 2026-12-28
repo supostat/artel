@@ -41,13 +41,16 @@ const LONGEST_ANSWER_TO_A_CANCEL: Duration = Duration::from_secs(30);
 impl Daemon {
     pub fn take_report(&mut self, report: WorkReport) {
         let WorkReport { task, news } = report;
-        if !self.tasks.contains_key(&task) {
-            return;
+        let another_copy_may_be_removed = matches!(news, WorkNews::CopyRemovalFinished(_));
+        if self.tasks.contains_key(&task) {
+            if let Err(failure) = self.take_news(&task, news) {
+                self.stall(&task, failure.to_string());
+            }
+            self.drive(&task);
         }
-        if let Err(failure) = self.take_news(&task, news) {
-            self.stall(&task, failure.to_string());
+        if another_copy_may_be_removed {
+            self.remove_the_next_copy_whose_term_is_over();
         }
-        self.drive(&task);
     }
 
     pub(super) fn drive_every_task(&mut self) {
@@ -432,6 +435,7 @@ impl Daemon {
                 run.work = None;
                 self.record_copy_script(task, CopyScript::Teardown, &teardown)
             }
+            WorkNews::CopyRemovalFinished(removal) => self.take_finished_removal(task, removal),
             WorkNews::SessionEngaged {
                 session,
                 engagement,

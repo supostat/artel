@@ -5,7 +5,10 @@ use toml::{Table, Value};
 
 use super::gate_settings::GateSettings;
 use super::safety_settings::SafetySettings;
-use super::{DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader};
+use super::worktree_settings::WorktreeSettings;
+use super::{
+    CopyTerm, DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader,
+};
 use crate::data_directory::ProjectDirectory;
 
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -14,14 +17,12 @@ const FINISH_WITH_A_BRANCH: &str = "branch";
 const SYNC_BY_A_REBASE: &str = "rebase";
 const SYNC_BY_A_MERGE: &str = "merge";
 const SYNC_BY_THE_ANSWER_OF_THE_HUMAN: &str = "ask";
-const DEFAULT_COPY_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectSettings {
     turn_timeout: Duration,
     idle_timeout: Duration,
-    worktree_section: Table,
-    copy_script_timeout: Duration,
+    worktree: WorktreeSettings,
     gate: GateSettings,
     roles: Roles,
     decision_mode: DecisionMode,
@@ -45,19 +46,8 @@ impl ProjectSettings {
             .unwrap_or(DEFAULT_IDLE_TIMEOUT);
         let finish = read_finish(&mut document)?;
         let sync = read_sync(&mut document)?;
-        let (worktree_section, copy_script_timeout) =
-            match document.take_section("worktree", Some(FieldPlace::Worktree))? {
-                Some(mut worktree_section) => {
-                    let copy_script_timeout = worktree_section
-                        .take_time_limit("timeout")?
-                        .unwrap_or(DEFAULT_COPY_SCRIPT_TIMEOUT);
-                    (
-                        worktree_section.into_fields_of_this_stage()?,
-                        copy_script_timeout,
-                    )
-                }
-                None => (Table::new(), DEFAULT_COPY_SCRIPT_TIMEOUT),
-            };
+        let worktree =
+            WorktreeSettings::read(document.take_section("worktree", Some(FieldPlace::Worktree))?)?;
         let gate = GateSettings::read(document.take_section("gate", Some(FieldPlace::Gate))?)?;
         let roles = shared_settings.roles().clone().with_declared(
             document.take_section("roles", None)?,
@@ -71,8 +61,7 @@ impl ProjectSettings {
         Ok(Self {
             turn_timeout,
             idle_timeout,
-            worktree_section,
-            copy_script_timeout,
+            worktree,
             gate,
             roles,
             decision_mode,
@@ -91,11 +80,15 @@ impl ProjectSettings {
     }
 
     pub fn worktree_section(&self) -> &Table {
-        &self.worktree_section
+        &self.worktree.section_for_the_copies
     }
 
     pub fn copy_script_timeout(&self) -> Duration {
-        self.copy_script_timeout
+        self.worktree.script_timeout
+    }
+
+    pub fn copy_term(&self) -> Option<CopyTerm> {
+        self.worktree.copy_term
     }
 
     pub fn gate_output_tail(&self) -> u32 {

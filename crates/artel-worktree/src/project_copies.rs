@@ -312,6 +312,18 @@ impl ProjectCopies {
         self.remove_if_saved_in(&Checkpoint::BeforeRemoval.reference(task), task)
     }
 
+    pub fn is_gone_after_its_checkpoint(
+        &self,
+        task: u64,
+        directory: &Path,
+    ) -> Result<bool, CopyError> {
+        let is_on_the_disk = directory.try_exists().map_err(CopyError::io(directory))?;
+        Ok(!is_on_the_disk
+            && self
+                .git()
+                .has_reference(&Checkpoint::BeforeRemoval.reference(task))?)
+    }
+
     pub fn uncommitted_work_saved_before_the_removal(
         &self,
         task: u64,

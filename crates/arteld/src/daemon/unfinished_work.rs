@@ -117,6 +117,8 @@ impl Daemon {
             &task_with_the_copy,
             EventKind::CopyRemoved {
                 directory: copy_in_the_journal.directory.clone(),
+                after_days: None,
+                checkpoint: None,
             },
         )?;
         self.record(&task.project, copy_removed, None)?;

@@ -649,6 +649,7 @@ impl TaskState {
             | EventKind::JournalRepaired { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::CopyRemoved { .. }
+            | EventKind::CopyKept { .. }
             | EventKind::CheckpointSaved { .. }
             | EventKind::CheckpointRestored { .. }
             | EventKind::BranchSyncStarted { .. }

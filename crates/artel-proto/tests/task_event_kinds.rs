@@ -577,8 +577,40 @@ fn copy_checkpoint_and_gate_start_kinds_carry_their_own_fields() {
         (
             EventKind::CopyRemoved {
                 directory: "/copies/demo-7".to_owned(),
+                after_days: None,
+                checkpoint: None,
             },
             json!({ "type": "copy_removed", "directory": "/copies/demo-7" }),
+        ),
+        (
+            EventKind::CopyRemoved {
+                directory: "/copies/demo-7".to_owned(),
+                after_days: Some(7),
+                checkpoint: None,
+            },
+            json!({ "type": "copy_removed", "directory": "/copies/demo-7", "after_days": 7 }),
+        ),
+        (
+            EventKind::CopyRemoved {
+                directory: "/copies/demo-7".to_owned(),
+                after_days: Some(7),
+                checkpoint: Some("refs/checkpoints/7/before-removal".to_owned()),
+            },
+            json!({
+                "type": "copy_removed",
+                "directory": "/copies/demo-7",
+                "after_days": 7,
+                "checkpoint": "refs/checkpoints/7/before-removal",
+            }),
+        ),
+        (
+            EventKind::CopyKept {
+                reason: "the working copy is in the middle of `git rebase`".to_owned(),
+            },
+            json!({
+                "type": "copy_kept",
+                "reason": "the working copy is in the middle of `git rebase`",
+            }),
         ),
         (
             EventKind::CheckpointSaved {

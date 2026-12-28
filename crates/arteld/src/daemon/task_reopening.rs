@@ -63,6 +63,13 @@ impl Daemon {
             return Err(DaemonError::ReopeningOfOpenTask { task });
         }
         self.refuse_a_continued_task(&task)?;
+        self.refuse_a_copy_that_is_being_removed(&TaskAddress {
+            project: task.project.clone(),
+            task: run
+                .history
+                .takeover_not_finished()
+                .map_or(task.task, ContinuedTask::task_with_the_copy),
+        })?;
         if run.teardown_is_not_over() {
             return Err(DaemonError::TaskIsBusy { task });
         }

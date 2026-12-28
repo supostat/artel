@@ -81,7 +81,9 @@ async fn copy_of_a_closed_task_is_removed_and_its_branch_stays() {
         (
             Some(1),
             &EventKind::CopyRemoved {
-                directory: clean_copy.directory.clone()
+                directory: clean_copy.directory.clone(),
+                after_days: None,
+                checkpoint: None,
             }
         )
     );

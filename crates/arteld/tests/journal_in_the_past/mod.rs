@@ -1,21 +1,23 @@
 use std::fs;
+use std::path::Path;
 
 use artel_proto::OperatorClient;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::task_client::client_after_a_restart;
-use crate::task_stage::{PROJECT, TaskStage};
+use crate::task_stage::TaskStage;
 
 const FIELDS_WITH_A_MOMENT: [&str; 2] = ["time", "next_turn_at"];
 
-fn turn_the_journal_back_by(seconds: i64, stage: &TaskStage) {
-    let journal_directory = stage
-        .stage
-        .data_directory()
-        .join("projects")
-        .join(PROJECT)
-        .join("journal");
-    for entry in fs::read_dir(&journal_directory).unwrap() {
+fn turn_the_journals_back_by(seconds: i64, stage: &TaskStage) {
+    for project in fs::read_dir(stage.stage.data_directory().join("projects")).unwrap() {
+        let journal_directory = project.unwrap().path().join("journal");
+        turn_the_journal_back_by(seconds, &journal_directory);
+    }
+}
+
+fn turn_the_journal_back_by(seconds: i64, journal_directory: &Path) {
+    for entry in fs::read_dir(journal_directory).unwrap() {
         let day_file = entry.unwrap().path();
         let earlier_lines: String = fs::read_to_string(&day_file)
             .unwrap()
@@ -44,7 +46,7 @@ pub async fn client_after_seconds_without_the_daemon(
     seconds: i64,
 ) -> OperatorClient {
     stage.kill_daemon();
-    turn_the_journal_back_by(seconds, stage);
+    turn_the_journals_back_by(seconds, stage);
     stage.start_daemon_again();
     client_after_a_restart(stage).await
 }

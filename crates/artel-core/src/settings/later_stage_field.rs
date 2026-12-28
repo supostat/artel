@@ -21,7 +21,6 @@ pub const LATER_STAGE_FIELDS: &[LaterStageField] = &[
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Gate, "retry_flaky"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "snapshot"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "restore"),
-    LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "keep_days"),
     LaterStageField::of_any_value(Stage::TwoA, FieldPlace::TopLevel, "memory"),
     LaterStageField::new(
         Stage::TwoA,

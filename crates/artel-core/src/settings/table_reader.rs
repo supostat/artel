@@ -6,7 +6,7 @@ use std::time::Duration;
 use toml::{Table, Value};
 
 use super::declared_field::DeclaredField;
-use super::{FieldLocation, FieldPlace, LaterStageField, SettingsError};
+use super::{CopyTerm, FieldLocation, FieldPlace, LaterStageField, SettingsError};
 
 pub(crate) struct TableReader<'file> {
     file: &'file Path,
@@ -117,6 +117,15 @@ impl<'file> TableReader<'file> {
         field: &str,
     ) -> Result<Option<Duration>, SettingsError> {
         Ok(self.take_milliseconds(field)?.map(Duration::from_millis))
+    }
+
+    pub(crate) fn take_copy_term(
+        &mut self,
+        field: &str,
+    ) -> Result<Option<CopyTerm>, SettingsError> {
+        self.take(field)
+            .map(DeclaredField::into_copy_term)
+            .transpose()
     }
 
     pub(crate) fn take_absolute_path(

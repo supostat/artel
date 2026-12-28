@@ -3,6 +3,7 @@ use std::thread::JoinHandle;
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
 use artel_proto::{Event, ShownBranch, StepProgress, TaskOutcome, TaskStep};
+use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_session::AgentSession;
@@ -46,6 +47,9 @@ pub enum Work {
     },
     FoldingCopy {
         _teardown_ends_when_dropped: CopyScriptRun,
+    },
+    RemovingCopy {
+        after_days: u64,
     },
 }
 
@@ -104,6 +108,7 @@ impl TaskRun {
                 | Some(
                     Work::PreparingCopy(_)
                     | Work::FoldingCopy { .. }
+                    | Work::RemovingCopy { .. }
                     | Work::SynchronizingBranch(_)
                     | Work::UndoingSync,
                 ),
@@ -181,6 +186,13 @@ impl TaskRun {
 
     pub fn teardown_is_not_over(&self) -> bool {
         self.work.is_some() || !self.state.pending_effects().is_empty()
+    }
+
+    pub fn closing_with_nothing_left_to_do(&self) -> Option<Timestamp> {
+        if self.teardown_is_not_over() {
+            return None;
+        }
+        self.history.closed_at()
     }
 
     pub fn has_a_turn_or_work_in_progress(&self) -> bool {

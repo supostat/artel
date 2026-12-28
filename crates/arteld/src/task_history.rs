@@ -2,12 +2,16 @@ use std::collections::BTreeMap;
 
 use artel_core::task::Remark;
 use artel_proto::{
-    BodyReference, CheckedBranch, ContinuedTask, Event, EventKind, GateState, ShownCopy,
-    StepProgress, TaskStep,
+    BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, GateState,
+    ShownCopy, StepProgress, TaskStep,
 };
+use jiff::Timestamp;
 
 use crate::earlier_session::EarlierSession;
 use crate::finished_step::FinishedStep;
+use crate::teardown_end::TeardownEnd;
+
+const TEARDOWN_HAS_NOT_RUN: &str = "the teardown of the working copy has not run";
 
 #[derive(Debug)]
 pub struct TaskHistory {
@@ -17,6 +21,9 @@ pub struct TaskHistory {
     existing_branch: Option<String>,
     continues: Option<ContinuedTask>,
     has_had_a_copy: bool,
+    teardown: Option<TeardownEnd>,
+    reason_the_copy_is_kept: Option<String>,
+    closed_at: Option<Timestamp>,
     remarks_to_work_on: Vec<Remark>,
     branch: Option<String>,
     last_branch_check: Option<CheckedBranch>,
@@ -51,6 +58,9 @@ impl TaskHistory {
             existing_branch: None,
             continues: None,
             has_had_a_copy: false,
+            teardown: None,
+            reason_the_copy_is_kept: None,
+            closed_at: None,
             remarks_to_work_on: Vec::new(),
             branch: None,
             last_branch_check: None,
@@ -87,6 +97,21 @@ impl TaskHistory {
 
     pub fn takeover_not_finished(&self) -> Option<&ContinuedTask> {
         self.continues.as_ref().filter(|_| !self.has_had_a_copy)
+    }
+
+    pub fn problem_of_the_teardown(&self) -> Option<String> {
+        match self.teardown {
+            Some(teardown) => teardown.problem(),
+            None => Some(TEARDOWN_HAS_NOT_RUN.to_owned()),
+        }
+    }
+
+    pub fn reason_the_copy_is_kept(&self) -> Option<&String> {
+        self.reason_the_copy_is_kept.as_ref()
+    }
+
+    pub fn closed_at(&self) -> Option<Timestamp> {
+        self.closed_at
     }
 
     pub fn remarks_to_work_on(&self) -> &[Remark] {
@@ -197,7 +222,22 @@ impl TaskHistory {
                 self.unfinished_sync = Some(*after_event);
             }
             (EventKind::BranchSyncFinished(_), _) => self.unfinished_sync = None,
-            (EventKind::CopyRemoved { .. }, _) => self.copy = None,
+            (
+                EventKind::CopyScriptFinished {
+                    script: CopyScript::Teardown,
+                    exit_code,
+                    timed_out,
+                },
+                _,
+            ) => self.teardown = Some(TeardownEnd::recorded_as(*exit_code, *timed_out)),
+            (EventKind::CopyKept { reason }, _) => {
+                self.reason_the_copy_is_kept = Some(reason.clone());
+            }
+            (EventKind::CopyRemoved { .. }, _) => {
+                self.copy = None;
+                self.reason_the_copy_is_kept = None;
+            }
+            (EventKind::TaskClosed { .. }, _) => self.closed_at = Some(occurrence.time),
             (EventKind::SessionOpened { session }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {
                     self.agents_of_roles.insert(role.clone(), agent.clone());

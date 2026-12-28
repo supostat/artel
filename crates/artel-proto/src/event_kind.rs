@@ -83,6 +83,13 @@ pub enum EventKind {
     },
     CopyRemoved {
         directory: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_days: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<String>,
+    },
+    CopyKept {
+        reason: String,
     },
     CheckpointSaved {
         reference: String,

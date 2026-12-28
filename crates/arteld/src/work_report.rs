@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use crate::checked_step::CheckedStep;
 use crate::command_purpose::CommandPurpose;
 use crate::copy_preparation::CopyPreparation;
+use crate::copy_removal::CopyRemoval;
 use crate::finished_command::FinishedCommand;
 use crate::finished_copy_script::FinishedCopyScript;
 use crate::saved_checkpoint::SavedCheckpoint;
@@ -19,6 +20,7 @@ pub struct WorkReport {
 pub enum WorkNews {
     CopyPrepared(CopyPreparation),
     CopyFolded(FinishedCopyScript),
+    CopyRemovalFinished(CopyRemoval),
     SessionEngaged {
         session: u64,
         engagement: SessionEngagement,

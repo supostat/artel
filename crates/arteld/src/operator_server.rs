@@ -2,6 +2,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::time::{Instant, sleep_until};
 
 use crate::daemon::Daemon;
 use crate::operator_socket::OperatorSocket;
@@ -45,7 +46,17 @@ pub async fn serve(
             Some(progress) = received_readiness_progress.recv() => {
                 tokio::task::block_in_place(|| daemon.take_readiness_progress(progress));
             }
+            () = arrival_of(daemon.next_look_at_the_copy_terms()) => {
+                tokio::task::block_in_place(|| daemon.look_at_the_copy_terms());
+            }
         }
+    }
+}
+
+async fn arrival_of(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => std::future::pending().await,
     }
 }
 

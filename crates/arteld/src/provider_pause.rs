@@ -1,10 +1,9 @@
-use std::time::Duration;
-
 use artel_proto::TaskAddress;
 use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use crate::time_left::time_left_until;
 use crate::work_report::{WorkNews, WorkReport};
 
 pub struct ProviderPause {
@@ -37,8 +36,4 @@ impl Drop for ProviderPause {
     fn drop(&mut self) {
         self.wait.abort();
     }
-}
-
-fn time_left_until(moment: Timestamp) -> Duration {
-    Duration::try_from(moment.duration_since(Timestamp::now())).unwrap_or(Duration::ZERO)
 }

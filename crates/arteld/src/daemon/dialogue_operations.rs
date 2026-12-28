@@ -145,7 +145,13 @@ impl Daemon {
         let copies = self.copies_of(project)?.list().map_err(DaemonError::from)?;
         let mut listed_copies = Vec::new();
         for copy in &copies {
-            listed_copies.push(self.listed_copy(project, copy)?);
+            let task = TaskAddress {
+                project: project.clone(),
+                task: copy.task(),
+            };
+            if !self.copy_is_being_removed(&task) {
+                listed_copies.push(self.listed_copy(project, copy)?);
+            }
         }
         Answer::of(listed_copies)
     }
@@ -162,6 +168,7 @@ impl Daemon {
         if run.state.outcome().is_none() {
             return Err(DaemonError::CopyOfOpenTask { task }.into());
         }
+        self.refuse_a_copy_that_is_being_removed(&task)?;
         if run.teardown_is_not_over() {
             return Err(DaemonError::TaskIsBusy { task }.into());
         }
@@ -186,6 +193,8 @@ impl Daemon {
             &task,
             EventKind::CopyRemoved {
                 directory: removed_copy.directory.clone(),
+                after_days: None,
+                checkpoint: None,
             },
         )?;
         self.record(&task.project, copy_removed, None)?;
