@@ -6,7 +6,7 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use artel_proto::Event;
+use artel_proto::{Event, GateState, ShownTask};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, refusal_of, soon, step_of,
 };
@@ -80,6 +80,11 @@ fn steps_of_the_turns(events: &[Event]) -> Vec<Option<&str>> {
         .into_iter()
         .map(|event| event.occurrence.step.as_deref())
         .collect()
+}
+
+fn gate_of_the_first_step(shown: &ShownTask) -> (GateState, Option<u64>) {
+    let gate = shown.steps[0].gate.as_ref().unwrap();
+    (gate.state, gate.attempt)
 }
 
 #[tokio::test]
@@ -163,11 +168,13 @@ async fn gate_lost_with_the_daemon_on_pause_runs_again_only_after_the_pause() {
     let task = created_task(&mut client, "feature").await;
     stage.events_with(1, "gate_started");
     soon(client.pause_task(&task)).await.unwrap();
+    let shown_during_the_gate = soon(client.show_task(&task)).await.unwrap();
 
     stage.kill_daemon();
     stage.start_daemon_again();
     let events_on_pause = events_after_a_while_on_pause(&stage);
     let mut client = client_after_a_restart(&stage).await;
+    let shown_after_the_restart = soon(client.show_task(&task)).await.unwrap();
     soon(client.resume_task(&task)).await.unwrap();
     let_the_gate_end(&stage);
     let events = stage.events_with(1, "step_passed");
@@ -175,6 +182,14 @@ async fn gate_lost_with_the_daemon_on_pause_runs_again_only_after_the_pause() {
     assert_eq!(
         names_since(&events_on_pause, "task_paused"),
         ["task_paused"]
+    );
+    assert_eq!(
+        gate_of_the_first_step(&shown_during_the_gate),
+        (GateState::Running, Some(1))
+    );
+    assert_eq!(
+        gate_of_the_first_step(&shown_after_the_restart),
+        (GateState::NotRun, None)
     );
     let attempts: Vec<Option<u64>> = events_named(&events, "gate_started")
         .into_iter()

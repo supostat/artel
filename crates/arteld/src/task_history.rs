@@ -191,7 +191,7 @@ impl TaskHistory {
     pub fn apply(&mut self, event: &Event) {
         let occurrence = &event.occurrence;
         if occurrence.kind == EventKind::DaemonStarted {
-            self.forget_the_condition_cut_short();
+            self.forget_the_checks_cut_short();
         }
         if occurrence.task != Some(self.task) {
             return;
@@ -288,7 +288,7 @@ impl TaskHistory {
             }
             (EventKind::TaskClosed { .. }, _) => {
                 self.closed_at = Some(occurrence.time);
-                self.forget_the_condition_cut_short();
+                self.forget_the_checks_cut_short();
             }
             (EventKind::SessionOpened { session }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {
@@ -415,7 +415,9 @@ impl TaskHistory {
         self.conditions_of_steps.retain(|step, _| is_finished(step));
     }
 
-    fn forget_the_condition_cut_short(&mut self) {
+    fn forget_the_checks_cut_short(&mut self) {
+        self.gates_of_steps
+            .retain(|_, gate| gate.state != GateState::Running);
         self.conditions_of_steps
             .retain(|_, condition| !matches!(condition, ConditionRecord::Running { .. }));
     }
