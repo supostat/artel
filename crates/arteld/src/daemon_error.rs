@@ -133,6 +133,15 @@ pub enum DaemonError {
         #[source]
         obstacle: CopyError,
     },
+    #[error(
+        "the uncommitted changes of task {task} cannot be brought back: {obstacle}. \
+         Reopen the task with `--discard-changes` to go on without them"
+    )]
+    SavedWorkNotBroughtBack {
+        task: TaskAddress,
+        #[source]
+        obstacle: CopyError,
+    },
     #[error("a remark names line {line} without the file the line is in")]
     RemarkLineWithoutFile { line: u32 },
     #[error("the restore point before turn {turn} of task {task} could not be saved: {failure}")]
@@ -206,6 +215,7 @@ impl DaemonError {
                 | Self::TaskWithoutBranch { .. }
                 | Self::NoRemarksToWorkOn { .. }
                 | Self::WorkNotCarriedOver { .. }
+                | Self::SavedWorkNotBroughtBack { .. }
                 | Self::NoWorkingCopy { .. }
                 | Self::TaskIsBusy { .. }
                 | Self::CopyIsBeingRemoved { .. }

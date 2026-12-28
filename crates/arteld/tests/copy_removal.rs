@@ -39,6 +39,8 @@ fn copy_of_the_closed_task(stage: &TaskStage, uncommitted_changes: bool) -> List
         branch: Some(BRANCH_OF_THE_TASK.to_owned()),
         uncommitted_changes,
         outcome: Some(TaskOutcome::Done),
+        removal_date: None,
+        kept_because: None,
     }
 }
 

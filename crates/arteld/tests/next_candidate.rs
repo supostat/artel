@@ -1,3 +1,4 @@
+mod client_after_a_while;
 mod daemon_stage;
 mod journal_in_the_past;
 mod task_client;
@@ -6,7 +7,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::{ChosenAnswer, Event, EventKind, ProviderFailure};
-use journal_in_the_past::client_after_seconds_without_the_daemon;
+use client_after_a_while::client_after_seconds_without_the_daemon;
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{ScriptedAgent, TaskStage, events_named};
 

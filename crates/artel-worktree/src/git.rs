@@ -77,6 +77,10 @@ impl<'directory> Git<'directory> {
         self.output_of(&["rev-parse", "--verify", &format!("{revision}^{{tree}}")])
     }
 
+    pub(crate) fn commit_under(&self, checkpoint: &str) -> Result<String, CopyError> {
+        self.output_of(&["rev-parse", "--verify", &format!("{checkpoint}^")])
+    }
+
     pub(crate) fn output_even_with_conflicts<Argument: AsRef<OsStr>>(
         &self,
         arguments: &[Argument],

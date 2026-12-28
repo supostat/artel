@@ -40,7 +40,7 @@ impl Daemon {
                 .as_ref()
                 .map(|copy| copy.task())
                 .filter(|task_with_the_copy| *task_with_the_copy != task.task),
-            saved_work: self.save_the_work_of(&task, copy_to_replace, discard_changes)?,
+            saved_work: self.save_the_work_of(&task, copy_to_replace, &branch, discard_changes)?,
             accepted_work: (run.state.outcome() == Some(TaskOutcome::Abandoned))
                 .then(|| run.state.accepted_work()),
         };

@@ -3,6 +3,7 @@ use std::thread;
 
 use artel_core::settings::CopyTerm;
 use artel_proto::{ContinuedTask, EventKind, TaskAddress};
+use artel_worktree::TaskCopy;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::Instant;
 
@@ -190,6 +191,25 @@ impl Daemon {
             .is_some_and(|run| matches!(run.work, Some(Work::RemovingCopy { .. })))
     }
 
+    pub(super) fn reason_to_keep(
+        &self,
+        copy: &TaskCopy,
+        dated_copy: &DatedCopy,
+    ) -> Result<Option<String>, DaemonError> {
+        let expired_copy = self.expired_copy_of(&dated_copy.task)?;
+        if let Some(problem) = expired_copy.teardown_problem_of_a_copy_on_the_disk() {
+            return Ok(Some(problem.clone()));
+        }
+        if let Err(locked) = copy.refuse_a_lock() {
+            return Ok(Some(locked.to_string()));
+        }
+        let history = &self.run(&dated_copy.task)?.history;
+        Ok(history
+            .reason_the_copy_is_kept()
+            .filter(|_| dated_copy.removal_date <= Timestamp::now())
+            .cloned())
+    }
+
     fn expired_copy_of(&self, task: &TaskAddress) -> Result<ExpiredCopy, DaemonError> {
         let history = &self.run(task)?.history;
         let Some(copy_in_the_journal) = history.copy() else {
@@ -216,7 +236,7 @@ impl Daemon {
         (dated_copies, projects_without_dates)
     }
 
-    fn dated_copies_of(&self, project: &str) -> Result<Vec<DatedCopy>, DaemonError> {
+    pub(super) fn dated_copies_of(&self, project: &str) -> Result<Vec<DatedCopy>, DaemonError> {
         let closings: Vec<(&TaskAddress, Timestamp)> = self
             .tasks
             .iter()

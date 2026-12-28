@@ -3,6 +3,7 @@ use artel_proto::{
     Request, SessionSend, SessionSetMode, StatsGates, StepMode, TaskAddress, TaskOutcome,
     WorktreeList, WorktreeRemove,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -243,7 +244,7 @@ fn a_gate_tally_names_the_agent_the_role_and_five_counts() {
 }
 
 #[test]
-fn a_listed_copy_leaves_out_the_branch_and_the_outcome_it_does_not_have() {
+fn a_listed_copy_leaves_out_what_it_does_not_have() {
     let copy_of_a_closed_task = ListedCopy {
         project: "demo".to_owned(),
         task: 1,
@@ -251,6 +252,8 @@ fn a_listed_copy_leaves_out_the_branch_and_the_outcome_it_does_not_have() {
         branch: Some("task/1-add-the-cursor".to_owned()),
         uncommitted_changes: true,
         outcome: Some(TaskOutcome::Done),
+        removal_date: None,
+        kept_because: None,
     };
     let copy_of_an_open_task_off_its_branch = ListedCopy {
         project: "demo".to_owned(),
@@ -259,6 +262,8 @@ fn a_listed_copy_leaves_out_the_branch_and_the_outcome_it_does_not_have() {
         branch: None,
         uncommitted_changes: false,
         outcome: None,
+        removal_date: None,
+        kept_because: None,
     };
 
     assert_eq!(
@@ -281,4 +286,51 @@ fn a_listed_copy_leaves_out_the_branch_and_the_outcome_it_does_not_have() {
             "uncommitted_changes": false,
         })
     );
+}
+
+#[test]
+fn a_listed_copy_with_a_term_names_the_date_of_its_removal_and_what_keeps_it() {
+    let removal_date: Timestamp = "2026-12-30T10:00:00Z".parse().unwrap();
+    let kept_copy = ListedCopy {
+        project: "demo".to_owned(),
+        task: 1,
+        directory: "/copies/demo-1".to_owned(),
+        branch: Some("task/1-add-the-cursor".to_owned()),
+        uncommitted_changes: false,
+        outcome: Some(TaskOutcome::Abandoned),
+        removal_date: Some(removal_date),
+        kept_because: Some("the working copy is locked with `git worktree lock`".to_owned()),
+    };
+    let frame = json!({
+        "project": "demo",
+        "task": 1,
+        "directory": "/copies/demo-1",
+        "branch": "task/1-add-the-cursor",
+        "uncommitted_changes": false,
+        "outcome": "abandoned",
+        "removal_date": "2026-12-30T10:00:00Z",
+        "kept_because": "the working copy is locked with `git worktree lock`",
+    });
+
+    assert_eq!(serde_json::to_value(&kept_copy).unwrap(), frame);
+    assert_eq!(
+        serde_json::from_value::<ListedCopy>(frame).unwrap(),
+        kept_copy
+    );
+}
+
+#[test]
+fn a_listed_copy_of_an_earlier_daemon_has_neither_a_date_nor_a_reason() {
+    let frame_of_an_earlier_daemon = json!({
+        "project": "demo",
+        "task": 1,
+        "directory": "/copies/demo-1",
+        "branch": "task/1-add-the-cursor",
+        "uncommitted_changes": true,
+        "outcome": "done",
+    });
+
+    let listed: ListedCopy = serde_json::from_value(frame_of_an_earlier_daemon).unwrap();
+
+    assert_eq!((listed.removal_date, listed.kept_because), (None, None));
 }

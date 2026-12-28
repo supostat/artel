@@ -302,9 +302,7 @@ impl ProjectCopies {
         let Some(copy) = self.of_task(task)? else {
             return refuse_a_directory_left_on_the_disk(directory);
         };
-        if let Some(lock) = copy.lock() {
-            return Err(CopyError::CopyIsLocked { lock: lock.clone() });
-        }
+        copy.refuse_a_lock()?;
         if copy.is_on_the_disk()? {
             copy.refuse_files_that_cannot_be_carried_over(branch)?;
             copy.save_checkpoint_once(Checkpoint::BeforeRemoval)?;
@@ -335,6 +333,29 @@ impl ProjectCopies {
         let holds_only_what_is_committed =
             self.git().tree_of(&reference)? == self.git().tree_of(&format!("{reference}^"))?;
         Ok((!holds_only_what_is_committed).then_some(reference))
+    }
+
+    pub fn has_checkpoint(&self, reference: &str) -> Result<bool, CopyError> {
+        self.git().has_reference(reference)
+    }
+
+    pub fn refuse_a_checkpoint_the_branch_has_left_behind(
+        &self,
+        reference: &str,
+        branch: &str,
+    ) -> Result<(), CopyError> {
+        if !self.has_checkpoint(reference)? {
+            return Err(CopyError::CheckpointNotFound {
+                reference: reference.to_owned(),
+            });
+        }
+        let last_commit = LocalBranch::named(branch).last_commit_in(&self.git())?;
+        if last_commit != self.git().commit_under(reference)? {
+            return Err(CopyError::BranchMovedSinceTheCheckpoint {
+                reference: reference.to_owned(),
+            });
+        }
+        Ok(())
     }
 
     fn start_point(&self) -> &str {

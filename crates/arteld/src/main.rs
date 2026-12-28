@@ -45,6 +45,7 @@ mod readiness_runs;
 mod readiness_stop;
 mod reasons_by_agent;
 mod recorded_readiness_report;
+mod removal_by_term;
 mod run_results;
 mod saved_checkpoint;
 mod session_briefing;

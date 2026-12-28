@@ -143,15 +143,30 @@ impl Daemon {
         let project = &worktree_list.project;
         self.journal(project)?;
         let copies = self.copies_of(project)?.list().map_err(DaemonError::from)?;
+        let dated_copies = self.dated_copies_of(project)?;
         let mut listed_copies = Vec::new();
         for copy in &copies {
             let task = TaskAddress {
                 project: project.clone(),
                 task: copy.task(),
             };
-            if !self.copy_is_being_removed(&task) {
-                listed_copies.push(self.listed_copy(project, copy)?);
+            if self.copy_is_being_removed(&task) {
+                continue;
             }
+            let listed_copy = self.listed_copy(project, copy)?;
+            listed_copies.push(
+                match dated_copies
+                    .iter()
+                    .find(|dated_copy| dated_copy.task == task)
+                {
+                    Some(dated_copy) => ListedCopy {
+                        removal_date: Some(dated_copy.removal_date),
+                        kept_because: self.reason_to_keep(copy, dated_copy)?,
+                        ..listed_copy
+                    },
+                    None => listed_copy,
+                },
+            );
         }
         Answer::of(listed_copies)
     }
@@ -233,6 +248,8 @@ impl Daemon {
             directory: copy.directory().display().to_string(),
             branch: copy.branch().map(str::to_owned),
             uncommitted_changes: copy.has_uncommitted_changes()?,
+            removal_date: None,
+            kept_because: None,
         })
     }
 }

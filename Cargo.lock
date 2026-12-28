@@ -120,6 +120,7 @@ dependencies = [
  "artel-proto",
  "artel-worktree",
  "clap",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "tempfile",

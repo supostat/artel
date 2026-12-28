@@ -20,6 +20,10 @@ impl<'name> LocalBranch<'name> {
         git.has_reference(&self.reference())
     }
 
+    pub(crate) fn last_commit_in(&self, git: &Git<'_>) -> Result<String, CopyError> {
+        git.output_of(&["rev-parse", "--verify", &self.reference()])
+    }
+
     pub(crate) fn directory_it_is_open_in(
         &self,
         git: &Git<'_>,

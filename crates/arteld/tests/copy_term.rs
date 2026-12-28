@@ -1,3 +1,4 @@
+mod client_after_a_while;
 mod daemon_stage;
 mod journal_in_the_past;
 mod task_client;
@@ -11,9 +12,9 @@ use std::time::Duration;
 use artel_proto::{
     CopyScript, Event, EventKind, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
 };
+use client_after_a_while::client_after_seconds_without_the_daemon;
 use daemon_stage::{git, write};
 use jiff::{SignedDuration, Timestamp};
-use journal_in_the_past::client_after_seconds_without_the_daemon;
 use task_client::{client_with_the_project, created_task, refusal_of, soon};
 use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, wait_until};
 

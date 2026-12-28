@@ -1,6 +1,6 @@
 use artel_proto::{
-    BranchCommit, CheckedBranch, ListedTask, Restoration, SavedWork, ShownBranch, ShownStep,
-    ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
+    BranchCommit, CheckedBranch, ListedTask, RemovedCopy, Restoration, SavedWork, ShownBranch,
+    ShownStep, ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
 };
 
 use crate::wire_name::wire_name;
@@ -59,6 +59,7 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
             copy.directory, copy.branch, copy.base
         ));
     }
+    lines.extend(task.removed_copy.as_ref().map(removed_copy_line));
     if let Some(branch) = &task.branch {
         lines.extend(branch_lines(branch));
     }
@@ -82,6 +83,19 @@ fn uncommitted_changes_line(saved_work: &SavedWork) -> Option<String> {
         "uncommitted changes\t{what_became_of_them} {}",
         saved_work.checkpoint
     ))
+}
+
+fn removed_copy_line(removed_copy: &RemovedCopy) -> String {
+    let mut line = format!("copy removed\t{}", removed_copy.removed_at);
+    match removed_copy.after_days {
+        Some(1) => line.push_str("\tafter 1 day"),
+        Some(days) => line.push_str(&format!("\tafter {days} days")),
+        None => {}
+    }
+    if let Some(checkpoint) = &removed_copy.checkpoint {
+        line.push_str(&format!("\tuncommitted changes in {checkpoint}"));
+    }
+    line
 }
 
 fn remark_lines(remark: &WrittenRemark) -> Vec<String> {

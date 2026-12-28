@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use artel_core::task::Remark;
 use artel_proto::{
     BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, GateState,
-    ShownCopy, StepProgress, TaskStep,
+    RemovedCopy, ShownCopy, StepProgress, TaskStep,
 };
 use jiff::Timestamp;
 
 use crate::earlier_session::EarlierSession;
 use crate::finished_step::FinishedStep;
+use crate::removal_by_term::RemovalByTerm;
 use crate::teardown_end::TeardownEnd;
 
 const TEARDOWN_HAS_NOT_RUN: &str = "the teardown of the working copy has not run";
@@ -16,8 +17,10 @@ const TEARDOWN_HAS_NOT_RUN: &str = "the teardown of the working copy has not run
 #[derive(Debug)]
 pub struct TaskHistory {
     task: u64,
+    created_by_event: u64,
     workflow: String,
     copy: Option<ShownCopy>,
+    removal_by_term: Option<RemovalByTerm>,
     existing_branch: Option<String>,
     continues: Option<ContinuedTask>,
     has_had_a_copy: bool,
@@ -53,8 +56,10 @@ impl TaskHistory {
     pub fn of(task: u64, events: &[Event]) -> Self {
         let mut history = Self {
             task,
+            created_by_event: 0,
             workflow: String::new(),
             copy: None,
+            removal_by_term: None,
             existing_branch: None,
             continues: None,
             has_had_a_copy: false,
@@ -85,6 +90,14 @@ impl TaskHistory {
 
     pub fn copy(&self) -> Option<&ShownCopy> {
         self.copy.as_ref()
+    }
+
+    pub fn created_by_event(&self) -> u64 {
+        self.created_by_event
+    }
+
+    pub fn removal_by_term(&self) -> Option<&RemovalByTerm> {
+        self.removal_by_term.as_ref()
     }
 
     pub fn existing_branch(&self) -> Option<&str> {
@@ -176,6 +189,7 @@ impl TaskHistory {
                 },
                 _,
             ) => {
+                self.created_by_event = event.sequence_number;
                 self.workflow = workflow.clone();
                 self.existing_branch.clone_from(branch);
                 self.continues.clone_from(continues);
@@ -233,9 +247,25 @@ impl TaskHistory {
             (EventKind::CopyKept { reason }, _) => {
                 self.reason_the_copy_is_kept = Some(reason.clone());
             }
-            (EventKind::CopyRemoved { .. }, _) => {
+            (
+                EventKind::CopyRemoved {
+                    after_days,
+                    checkpoint,
+                    ..
+                },
+                _,
+            ) => {
                 self.copy = None;
                 self.reason_the_copy_is_kept = None;
+                self.removal_by_term =
+                    (after_days.is_some() || checkpoint.is_some()).then(|| RemovalByTerm {
+                        event: event.sequence_number,
+                        removed_copy: RemovedCopy {
+                            removed_at: occurrence.time,
+                            after_days: *after_days,
+                            checkpoint: checkpoint.clone(),
+                        },
+                    });
             }
             (EventKind::TaskClosed { .. }, _) => self.closed_at = Some(occurrence.time),
             (EventKind::SessionOpened { session }, _) => {

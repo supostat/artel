@@ -1,4 +1,6 @@
+mod client_after_a_while;
 mod daemon_stage;
+mod journal_in_the_past;
 mod task_client;
 mod task_stage;
 
@@ -6,10 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use artel_proto::{
-    CheckedBranch, ChosenAnswer, ContinuedTask, Event, EventKind, ListedAttention, ListedTask,
-    OperatorClient, ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork,
-    WrittenRemark,
+    CheckedBranch, ChosenAnswer, ContinuedTask, CopyScript, Event, EventKind, ListedAttention,
+    ListedTask, OperatorClient, RemovedCopy, ReviewRemark, SavedWork, TaskAddress, TaskOutcome,
+    UncommittedWork, WrittenRemark,
 };
+use client_after_a_while::client_after_seconds_without_the_daemon;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{git, write};
 use serde_json::json;
@@ -48,6 +51,10 @@ id = "review"
 role = "review"
 instruction = "Review the feature."
 "#;
+
+const COPIES_STAY_FOR_A_DAY: &str = "[worktree]\nkeep_days = 1\n";
+const SECONDS_IN_TWO_DAYS: i64 = 2 * 24 * 60 * 60;
+const CHECKPOINT_BEFORE_THE_REMOVAL: &str = "refs/checkpoints/1/before-removal";
 
 fn stage_with_one_agent() -> TaskStage {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "remarks-worked-off");
@@ -854,4 +861,292 @@ async fn copy_that_git_no_longer_knows_is_deleted_by_the_human_and_the_new_task_
         assert!(refusal.contains(&place_and_reason), "{refusal}");
     }
     assert_the_new_task_is_done_and_the_old_copy_removed_once(&stage, &stopped.old_copy);
+}
+
+async fn task_whose_copy_went_by_its_term(
+    stage: &mut TaskStage,
+    draft: Option<&str>,
+) -> (OperatorClient, TaskAddress) {
+    stage.write_project_config(COPIES_STAY_FOR_A_DAY);
+    let mut client = client_with_the_project(stage).await;
+    let task = done_task_with_a_remark(stage, &mut client).await;
+    if let Some(draft) = draft {
+        write(&stage.copy_directory().join("draft.txt"), draft);
+    }
+    let client = client_after_seconds_without_the_daemon(stage, SECONDS_IN_TWO_DAYS).await;
+    stage.events_with(1, "copy_removed");
+    (client, task)
+}
+
+fn wait_for_the_teardown_of(stage: &TaskStage, task: &TaskAddress) {
+    stage.events_when(&format!("the teardown of the copy of {task}"), |events| {
+        events.iter().any(|event| {
+            event.occurrence.task == Some(task.task)
+                && matches!(
+                    event.occurrence.kind,
+                    EventKind::CopyScriptFinished {
+                        script: CopyScript::Teardown,
+                        ..
+                    }
+                )
+        })
+    });
+}
+
+fn work_handed_over_to(events: &[Event], task: u64) -> Option<SavedWork> {
+    events_of(events, task)
+        .into_iter()
+        .find_map(|event| match event.occurrence.kind {
+            EventKind::TaskCreated { continues, .. } => continues,
+            _ => None,
+        })
+        .expect("the task continues another one")
+        .saved_work
+}
+
+fn saved_before_the_removal(uncommitted: UncommittedWork) -> SavedWork {
+    SavedWork {
+        checkpoint: CHECKPOINT_BEFORE_THE_REMOVAL.to_owned(),
+        uncommitted,
+    }
+}
+
+fn draft_committed_by_the_next_task(stage: &TaskStage) -> Option<String> {
+    let repository = stage.repository();
+    let is_committed = !git(
+        &repository,
+        &["ls-tree", "--name-only", BRANCH, "draft.txt"],
+    )
+    .is_empty();
+    is_committed.then(|| git(&repository, &["show", &format!("{BRANCH}:draft.txt")]))
+}
+
+fn commit_onto_the_branch(stage: &TaskStage) {
+    let repository = stage.repository();
+    let own_directory = stage.root().join("own-copy");
+    let path = own_directory.to_str().unwrap();
+    git(&repository, &["worktree", "add", "--quiet", path, BRANCH]);
+    write(&own_directory.join("later.txt"), "later\n");
+    git(&own_directory, &["add", "--all"]);
+    git(
+        &own_directory,
+        &["commit", "--quiet", "--message", "Work without Artel"],
+    );
+    git(&repository, &["worktree", "remove", path]);
+}
+
+#[tokio::test]
+async fn changes_of_a_copy_removed_by_its_term_come_back_with_the_reopening() {
+    let mut stage = stage_with_one_agent();
+    let (mut client, task) =
+        task_whose_copy_went_by_its_term(&mut stage, Some("not committed\n")).await;
+
+    let shown = soon(client.show_task(&task)).await.unwrap();
+    soon(client.reopen_task(&task, None, false)).await.unwrap();
+    let events = stage.events_with(2, "task_closed");
+
+    let removal = events_named(&events, "copy_removed")[0];
+    assert_eq!(shown.copy, None);
+    assert_eq!(
+        shown.removed_copy,
+        Some(RemovedCopy {
+            removed_at: removal.occurrence.time,
+            after_days: Some(1),
+            checkpoint: Some(CHECKPOINT_BEFORE_THE_REMOVAL.to_owned()),
+        })
+    );
+    assert_eq!(
+        work_handed_over_to(&events, 2),
+        Some(saved_before_the_removal(UncommittedWork::CarriedOver))
+    );
+    assert_eq!(
+        draft_committed_by_the_next_task(&stage).as_deref(),
+        Some("not committed")
+    );
+}
+
+#[tokio::test]
+async fn changes_of_a_copy_removed_by_its_term_stay_in_the_checkpoint_when_the_human_says_so() {
+    let mut stage = stage_with_one_agent();
+    let (mut client, task) =
+        task_whose_copy_went_by_its_term(&mut stage, Some("not committed\n")).await;
+
+    soon(client.reopen_task(&task, None, true)).await.unwrap();
+    let events = stage.events_with(2, "task_closed");
+
+    assert_eq!(
+        work_handed_over_to(&events, 2),
+        Some(saved_before_the_removal(
+            UncommittedWork::LeftInTheCheckpoint
+        ))
+    );
+    assert_eq!(draft_committed_by_the_next_task(&stage), None);
+    assert_eq!(
+        git(
+            &stage.repository(),
+            &[
+                "show",
+                &format!("{CHECKPOINT_BEFORE_THE_REMOVAL}:draft.txt")
+            ]
+        ),
+        "not committed"
+    );
+}
+
+#[tokio::test]
+async fn clean_copy_removed_by_its_term_leaves_nothing_to_bring_back_even_to_a_moved_branch() {
+    let mut stage = stage_with_one_agent();
+    let (mut client, task) = task_whose_copy_went_by_its_term(&mut stage, None).await;
+    commit_onto_the_branch(&stage);
+
+    soon(client.reopen_task(&task, None, false)).await.unwrap();
+    let events = stage.events_with(2, "task_closed");
+
+    assert_eq!(work_handed_over_to(&events, 2), None);
+    assert_eq!(
+        outcomes(&events),
+        [(Some(1), TaskOutcome::Done), (Some(2), TaskOutcome::Done)]
+    );
+}
+
+#[tokio::test]
+async fn changes_saved_before_the_removal_win_over_those_of_an_earlier_reopening() {
+    let mut stage = stage_with_one_agent();
+    let repository = stage.repository();
+    stage.write_project_config(COPIES_STAY_FOR_A_DAY);
+    let mut client = client_with_the_project(&stage).await;
+    let first = done_task_with_a_remark(&stage, &mut client).await;
+    let copy = stage.copy_directory();
+    let draft = copy.join("draft.txt");
+    write(&draft, "before the reopening\n");
+    git(&repository, &["worktree", "lock", copy.to_str().unwrap()]);
+    let second = address_of(&soon(client.reopen_task(&first, None, false)).await.unwrap());
+    stage.events_with_attention(1, "copy_setup_failed");
+    git(&repository, &["worktree", "unlock", copy.to_str().unwrap()]);
+    write(&draft, "after the reopening\n");
+    soon(client.abandon_task(&second)).await.unwrap();
+    wait_for_the_teardown_of(&stage, &second);
+
+    let mut client = client_after_seconds_without_the_daemon(&mut stage, SECONDS_IN_TWO_DAYS).await;
+    stage.events_with(1, "copy_removed");
+    soon(client.reopen_task(&second, None, false))
+        .await
+        .unwrap();
+    let events = stage.events_with(3, "task_closed");
+
+    let saved_by_the_reopening = work_handed_over_to(&events, 2).unwrap();
+    assert!(
+        saved_by_the_reopening
+            .checkpoint
+            .starts_with("refs/checkpoints/1/before-reopening-"),
+        "{saved_by_the_reopening:?}"
+    );
+    assert_eq!(
+        saved_by_the_reopening.uncommitted,
+        UncommittedWork::CarriedOver
+    );
+    assert_eq!(
+        work_handed_over_to(&events, 3),
+        Some(saved_before_the_removal(UncommittedWork::CarriedOver))
+    );
+    assert_eq!(
+        draft_committed_by_the_next_task(&stage).as_deref(),
+        Some("after the reopening")
+    );
+}
+
+#[tokio::test]
+async fn choice_of_the_first_reopening_holds_when_its_task_never_got_a_copy() {
+    for discard_changes in [false, true] {
+        let mut stage = stage_with_one_agent();
+        let (mut client, first) =
+            task_whose_copy_went_by_its_term(&mut stage, Some("not committed\n")).await;
+        let taken_place = directory_of_the_copy_of(&stage, 2);
+        write(&taken_place.join("taken.txt"), "taken\n");
+
+        let second = address_of(
+            &soon(client.reopen_task(&first, None, discard_changes))
+                .await
+                .unwrap(),
+        );
+        stage.events_with_attention(1, "copy_setup_failed");
+        soon(client.abandon_task(&second)).await.unwrap();
+        wait_for_the_teardown_of(&stage, &second);
+        soon(client.reopen_task(&second, None, false))
+            .await
+            .unwrap();
+        let events = stage.events_with(3, "task_closed");
+
+        let (uncommitted, committed_draft) = if discard_changes {
+            (UncommittedWork::LeftInTheCheckpoint, None)
+        } else {
+            (UncommittedWork::CarriedOver, Some("not committed"))
+        };
+        assert_eq!(
+            work_handed_over_to(&events, 3),
+            Some(saved_before_the_removal(uncommitted)),
+            "changes discarded: {discard_changes}"
+        );
+        assert_eq!(
+            draft_committed_by_the_next_task(&stage).as_deref(),
+            committed_draft
+        );
+    }
+}
+
+struct ObstacleToTheReturn {
+    arises_in: fn(&TaskStage),
+    named_as: &'static str,
+    handed_over_without_the_changes: Option<SavedWork>,
+}
+
+#[tokio::test]
+async fn changes_that_cannot_come_back_stop_the_reopening_until_the_human_leaves_them() {
+    let obstacles = [
+        ObstacleToTheReturn {
+            arises_in: commit_onto_the_branch,
+            named_as: "the branch no longer ends with the commit under \
+                       refs/checkpoints/1/before-removal: \
+                       the files saved there would undo what the branch got since",
+            handed_over_without_the_changes: Some(saved_before_the_removal(
+                UncommittedWork::LeftInTheCheckpoint,
+            )),
+        },
+        ObstacleToTheReturn {
+            arises_in: |stage| {
+                git(
+                    &stage.repository(),
+                    &["update-ref", "-d", CHECKPOINT_BEFORE_THE_REMOVAL],
+                );
+            },
+            named_as: "checkpoint refs/checkpoints/1/before-removal does not exist",
+            handed_over_without_the_changes: None,
+        },
+    ];
+    for obstacle in obstacles {
+        let mut stage = stage_with_one_agent();
+        let (mut client, task) =
+            task_whose_copy_went_by_its_term(&mut stage, Some("not committed\n")).await;
+        (obstacle.arises_in)(&stage);
+
+        let refusal = refusal_to_reopen(&stage, &task, None);
+        let tasks_after_the_refusal = events_named(&stage.events(), "task_created").len();
+        soon(client.reopen_task(&task, None, true)).await.unwrap();
+        let events = stage.events_with(2, "task_closed");
+
+        assert_eq!(
+            refusal,
+            format!(
+                "the uncommitted changes of task web/1 cannot be brought back: {}. \
+                 Reopen the task with `--discard-changes` to go on without them",
+                obstacle.named_as
+            )
+        );
+        assert_eq!(tasks_after_the_refusal, 1);
+        assert_eq!(
+            work_handed_over_to(&events, 2),
+            obstacle.handed_over_without_the_changes
+        );
+        assert_eq!(draft_committed_by_the_next_task(&stage), None);
+    }
 }

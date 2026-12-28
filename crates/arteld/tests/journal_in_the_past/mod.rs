@@ -1,10 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use artel_proto::OperatorClient;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::task_client::client_after_a_restart;
 use crate::task_stage::TaskStage;
 
 const FIELDS_WITH_A_MOMENT: [&str; 2] = ["time", "next_turn_at"];
@@ -41,12 +39,8 @@ fn line_written_earlier(line: &str, seconds: i64) -> String {
     format!("{event}\n")
 }
 
-pub async fn client_after_seconds_without_the_daemon(
-    stage: &mut TaskStage,
-    seconds: i64,
-) -> OperatorClient {
+pub fn leave_without_the_daemon_for(seconds: i64, stage: &mut TaskStage) {
     stage.kill_daemon();
     turn_the_journals_back_by(seconds, stage);
     stage.start_daemon_again();
-    client_after_a_restart(stage).await
 }

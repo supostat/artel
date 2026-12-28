@@ -18,10 +18,14 @@ impl ExpiredCopy {
             .is_gone_after_its_checkpoint(self.task, &self.directory)
     }
 
+    pub fn teardown_problem_of_a_copy_on_the_disk(&self) -> Option<&String> {
+        self.teardown_problem
+            .as_ref()
+            .filter(|_| self.directory.exists())
+    }
+
     pub fn remove(&self) -> CopyRemoval {
-        if let Some(problem) = &self.teardown_problem
-            && self.directory.exists()
-        {
+        if let Some(problem) = self.teardown_problem_of_a_copy_on_the_disk() {
             return CopyRemoval::Kept {
                 reason: problem.clone(),
             };

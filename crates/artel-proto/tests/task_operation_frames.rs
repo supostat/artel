@@ -1,10 +1,11 @@
 use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
-    GateState, ListedAttention, ListedTask, Operation, Request, Restoration, RestorePoint,
-    ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask, StepMode,
-    StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen,
-    TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
+    GateState, ListedAttention, ListedTask, Operation, RemovedCopy, Request, Restoration,
+    RestorePoint, ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask,
+    StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList, TaskOutcome,
+    TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -446,6 +447,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             base: "0a1b2c".to_owned(),
             base_branch: Some("refs/heads/main".to_owned()),
         }),
+        removed_copy: None,
         branch: Some(ShownBranch {
             name: "task/1-add-the-cursor".to_owned(),
             last_check: Some(CheckedBranch {
@@ -569,6 +571,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         continued_by: Some(3),
         last_turn: 3,
         copy: None,
+        removed_copy: None,
         branch: None,
         steps: Vec::new(),
         remarks: vec![
@@ -611,6 +614,73 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         })
     );
     assert_eq!(serde_json::from_value::<ShownTask>(json).unwrap(), shown);
+}
+
+fn frame_of_a_done_task() -> Value {
+    json!({
+        "project": "demo",
+        "task": 1,
+        "title": "Add the cursor",
+        "workflow": "feature",
+        "outcome": "done",
+        "last_turn": 3,
+        "steps": [],
+    })
+}
+
+#[test]
+fn a_shown_task_names_the_copy_removed_by_its_term_and_the_checkpoint_with_its_changes() {
+    let removed_at: Timestamp = "2026-12-30T10:00:00Z".parse().unwrap();
+    let removals_and_frames = [
+        (
+            RemovedCopy {
+                removed_at,
+                after_days: Some(7),
+                checkpoint: Some("refs/checkpoints/1/before-removal".to_owned()),
+            },
+            json!({
+                "removed_at": "2026-12-30T10:00:00Z",
+                "after_days": 7,
+                "checkpoint": "refs/checkpoints/1/before-removal",
+            }),
+        ),
+        (
+            RemovedCopy {
+                removed_at,
+                after_days: Some(7),
+                checkpoint: None,
+            },
+            json!({"removed_at": "2026-12-30T10:00:00Z", "after_days": 7}),
+        ),
+        (
+            RemovedCopy {
+                removed_at,
+                after_days: None,
+                checkpoint: Some("refs/checkpoints/1/before-removal".to_owned()),
+            },
+            json!({
+                "removed_at": "2026-12-30T10:00:00Z",
+                "checkpoint": "refs/checkpoints/1/before-removal",
+            }),
+        ),
+    ];
+
+    for (removed_copy, frame_of_the_removal) in removals_and_frames {
+        let mut frame = frame_of_a_done_task();
+        frame["removed_copy"] = frame_of_the_removal;
+
+        let shown: ShownTask = serde_json::from_value(frame.clone()).unwrap();
+
+        assert_eq!(shown.removed_copy, Some(removed_copy));
+        assert_eq!(serde_json::to_value(&shown).unwrap(), frame);
+    }
+}
+
+#[test]
+fn a_shown_task_of_an_earlier_daemon_says_nothing_about_a_removed_copy() {
+    let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
+
+    assert_eq!(shown.removed_copy, None);
 }
 
 #[test]

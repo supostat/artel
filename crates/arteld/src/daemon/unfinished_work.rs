@@ -43,33 +43,21 @@ impl Daemon {
         &self,
         task: &TaskAddress,
         copy: Option<TaskCopy>,
+        branch: &str,
         discard_changes: bool,
     ) -> Result<Option<SavedWork>, DaemonError> {
-        let work_on_its_way = self
-            .run(task)?
-            .history
-            .takeover_not_finished()
-            .and_then(|continued_task| continued_task.saved_work.clone())
-            .filter(|saved_work| saved_work.uncommitted != UncommittedWork::Absent);
         let copy_on_the_disk = match copy {
             Some(copy) if copy.is_on_the_disk()? => Some(copy),
             _ => None,
         };
         let Some(copy) = copy_on_the_disk else {
-            return Ok(work_on_its_way.map(|saved_work| SavedWork {
-                uncommitted: if discard_changes {
-                    UncommittedWork::LeftInTheCheckpoint
-                } else {
-                    saved_work.uncommitted
-                },
-                ..saved_work
-            }));
+            return self.work_saved_before_the_copy_was_gone(task, branch, discard_changes);
         };
         let event = self.journal(&task.project)?.last_sequence_number() + 1;
         if let Some(SavedWork {
             checkpoint,
             uncommitted: UncommittedWork::CarriedOver,
-        }) = &work_on_its_way
+        }) = &self.work_on_its_way_to(task)?
             && copy.task() == task.task
         {
             copy.save_checkpoint(Checkpoint::BeforeRestore { event })?;
@@ -97,6 +85,71 @@ impl Daemon {
             checkpoint: checkpoint.reference(copy.task()),
             uncommitted,
         }))
+    }
+
+    fn work_saved_before_the_copy_was_gone(
+        &self,
+        task: &TaskAddress,
+        branch: &str,
+        discard_changes: bool,
+    ) -> Result<Option<SavedWork>, DaemonError> {
+        let Some(saved_work) = self.last_work_saved_for(task)? else {
+            return Ok(None);
+        };
+        let copies = self.copies_of(&task.project)?;
+        if discard_changes {
+            let is_still_saved = copies.has_checkpoint(&saved_work.checkpoint)?;
+            return Ok(is_still_saved.then_some(SavedWork {
+                uncommitted: UncommittedWork::LeftInTheCheckpoint,
+                ..saved_work
+            }));
+        }
+        if saved_work.uncommitted == UncommittedWork::CarriedOver {
+            copies
+                .refuse_a_checkpoint_the_branch_has_left_behind(&saved_work.checkpoint, branch)
+                .map_err(|obstacle| DaemonError::SavedWorkNotBroughtBack {
+                    task: task.clone(),
+                    obstacle,
+                })?;
+        }
+        Ok(Some(saved_work))
+    }
+
+    fn last_work_saved_for(&self, task: &TaskAddress) -> Result<Option<SavedWork>, DaemonError> {
+        let history = &self.run(task)?.history;
+        let task_with_the_copy = TaskAddress {
+            project: task.project.clone(),
+            task: history
+                .takeover_not_finished()
+                .map_or(task.task, ContinuedTask::task_with_the_copy),
+        };
+        let removal_since_the_creation = self
+            .run(&task_with_the_copy)?
+            .history
+            .removal_by_term()
+            .filter(|removal| removal.event > history.created_by_event());
+        match removal_since_the_creation {
+            Some(removal) => {
+                Ok(removal
+                    .removed_copy
+                    .checkpoint
+                    .clone()
+                    .map(|checkpoint| SavedWork {
+                        checkpoint,
+                        uncommitted: UncommittedWork::CarriedOver,
+                    }))
+            }
+            None => self.work_on_its_way_to(task),
+        }
+    }
+
+    fn work_on_its_way_to(&self, task: &TaskAddress) -> Result<Option<SavedWork>, DaemonError> {
+        Ok(self
+            .run(task)?
+            .history
+            .takeover_not_finished()
+            .and_then(|continued_task| continued_task.saved_work.clone())
+            .filter(|saved_work| saved_work.uncommitted != UncommittedWork::Absent))
     }
 
     pub(super) fn record_the_removal_of_the_copy_replaced_by(

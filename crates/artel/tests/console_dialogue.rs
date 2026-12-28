@@ -1,11 +1,17 @@
 #[path = "../../arteld/tests/daemon_stage/mod.rs"]
 mod daemon_stage;
+#[path = "../../arteld/tests/journal_in_the_past/mod.rs"]
+mod journal_in_the_past;
 mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
 
 use std::fs;
 
+use artel_proto::Event;
+use daemon_stage::{git, write};
+use jiff::{SignedDuration, Timestamp};
+use journal_in_the_past::leave_without_the_daemon_for;
 use task_console::{artel, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named};
 
@@ -32,6 +38,9 @@ else
 fi
 "#;
 
+const SECONDS_IN_AN_HOUR: i64 = 60 * 60;
+const SECONDS_IN_A_DAY: i64 = 24 * SECONDS_IN_AN_HOUR;
+
 fn stage_with_a_task(stage: TaskStage, steps: &str) -> TaskStage {
     stage.write_workflow("feature", steps);
     printed_by(
@@ -45,7 +54,7 @@ fn stage_with_a_task(stage: TaskStage, steps: &str) -> TaskStage {
     stage
 }
 
-fn number_of_the_message(events: &[artel_proto::Event], position: usize) -> u64 {
+fn number_of_the_message(events: &[Event], position: usize) -> u64 {
     events_named(events, "message_queued")[position].sequence_number
 }
 
@@ -170,6 +179,7 @@ fn gate_statistics_and_the_copies_are_shown_and_a_copy_is_removed_with_the_comma
         &["worktree", "remove", "web/1", "--discard-changes"],
     );
     let copies_after_the_removal = printed_by(&stage, &["worktree", "list", "web"]);
+    let task_after_the_removal = printed_by(&stage, &["task", "show", "web/1"]);
 
     assert_eq!(
         statistics,
@@ -210,4 +220,178 @@ fn gate_statistics_and_the_copies_are_shown_and_a_copy_is_removed_with_the_comma
     assert_eq!(removed, format!("removed {copy_of_the_closed_task}"));
     assert!(!copy_directory.exists());
     assert_eq!(copies_after_the_removal, "");
+    assert_eq!(
+        lines_about_the_copy(&task_after_the_removal),
+        Vec::<&str>::new()
+    );
+}
+
+fn lines_about_the_copy(shown_task: &str) -> Vec<&str> {
+    shown_task
+        .lines()
+        .filter(|line| line.starts_with("copy"))
+        .collect()
+}
+
+fn stage_with_a_closed_task(project_config: &str) -> TaskStage {
+    let stage = TaskStage::with_one_agent(arteld(), "remarks-worked-off");
+    stage.write_project_config(project_config);
+    let stage = stage_with_a_task(stage, STEP_WITHOUT_A_GATE);
+    stage.events_with(2, "copy_script_finished");
+    stage
+}
+
+fn moments_of(events: &[Event], kind_name: &str) -> Vec<Timestamp> {
+    events_named(events, kind_name)
+        .into_iter()
+        .map(|event| event.occurrence.time)
+        .collect()
+}
+
+fn days_after_the_closing(stage: &TaskStage, days: i64) -> Timestamp {
+    moments_of(&stage.events(), "task_closed")[0]
+        + SignedDuration::from_secs(days * SECONDS_IN_A_DAY)
+}
+
+fn first_sight_of_the_last_settings(stage: &TaskStage) -> Timestamp {
+    let events = stage.events();
+    let last_revision = &events.last().unwrap().occurrence.config_revision;
+    events
+        .iter()
+        .find(|event| event.occurrence.config_revision == *last_revision)
+        .unwrap()
+        .occurrence
+        .time
+}
+
+fn listed_copies(stage: &TaskStage) -> String {
+    printed_by(stage, &["worktree", "list", "web"])
+}
+
+#[test]
+fn list_of_the_copies_names_the_date_of_a_removal_and_what_keeps_a_copy() {
+    let mut stage = stage_with_a_closed_task("");
+    let repository = stage.repository();
+    let copy = stage.copy_directory();
+    let directory = copy.to_str().unwrap();
+
+    let without_a_term = listed_copies(&stage);
+    stage.write_project_config("[worktree]\nkeep_days = 30\n");
+    let with_a_term = listed_copies(&stage);
+    let date_for_the_term = days_after_the_closing(&stage, 30);
+    git(
+        &repository,
+        &["worktree", "lock", "--reason", "still needed", directory],
+    );
+    let locked_before_the_date = listed_copies(&stage);
+    git(&repository, &["worktree", "unlock", directory]);
+    git(&copy, &["checkout", "--quiet", "--detach"]);
+    let off_its_branch_before_the_date = listed_copies(&stage);
+    leave_without_the_daemon_for(31 * SECONDS_IN_A_DAY, &mut stage);
+    stage.events_with(1, "copy_kept");
+    let off_its_branch_after_the_date = listed_copies(&stage);
+    let date_after_a_month = days_after_the_closing(&stage, 30);
+    stage.write_project_config("[worktree]\nkeep_days = 60\n");
+    let with_a_longer_term = listed_copies(&stage);
+    let date_after_two_months = days_after_the_closing(&stage, 60);
+
+    let on_its_branch =
+        format!("web/1\t{directory}\tbranch task/1-add-the-cursor\tclean\ttask done");
+    let off_its_branch = format!("web/1\t{directory}\tno branch\tclean\ttask done");
+    assert_eq!(without_a_term, format!("{on_its_branch}\n"));
+    assert_eq!(
+        with_a_term,
+        format!("{on_its_branch}\tremoval {date_for_the_term}\n")
+    );
+    assert_eq!(
+        locked_before_the_date,
+        format!(
+            "{on_its_branch}\tremoval {date_for_the_term}\t\
+             kept: the working copy is locked with `git worktree lock`: still needed\n"
+        )
+    );
+    assert_eq!(
+        off_its_branch_before_the_date,
+        format!("{off_its_branch}\tremoval {date_for_the_term}\n")
+    );
+    assert_eq!(
+        off_its_branch_after_the_date,
+        format!(
+            "{off_its_branch}\tremoval {date_after_a_month}\t\
+             kept: the working copy stands on no branch, its own is task/1-add-the-cursor\n"
+        )
+    );
+    assert_eq!(
+        with_a_longer_term,
+        format!("{off_its_branch}\tremoval {date_after_two_months}\n")
+    );
+}
+
+#[test]
+fn date_of_a_removal_leaves_an_hour_after_the_term_was_written() {
+    let mut stage = stage_with_a_closed_task("");
+    leave_without_the_daemon_for(3 * SECONDS_IN_A_DAY, &mut stage);
+
+    stage.write_project_config("[worktree]\nkeep_days = 1\n");
+    let copies = listed_copies(&stage);
+
+    let end_of_the_hour =
+        first_sight_of_the_last_settings(&stage) + SignedDuration::from_secs(SECONDS_IN_AN_HOUR);
+    assert!(end_of_the_hour > days_after_the_closing(&stage, 1));
+    assert_eq!(
+        copies,
+        format!(
+            "web/1\t{}\tbranch task/1-add-the-cursor\tclean\ttask done\t\
+             removal {end_of_the_hour}\n",
+            stage.copy_directory().display()
+        )
+    );
+}
+
+#[test]
+fn failed_teardown_keeps_a_copy_and_is_named_before_the_date() {
+    let stage = stage_with_a_closed_task("[worktree]\nkeep_days = 30\nteardown = [\"exit 3\"]\n");
+
+    let copies = listed_copies(&stage);
+
+    assert_eq!(
+        copies,
+        format!(
+            "web/1\t{}\tbranch task/1-add-the-cursor\tclean\ttask done\tremoval {}\t\
+             kept: the teardown of the working copy ended with exit code 3\n",
+            stage.copy_directory().display(),
+            days_after_the_closing(&stage, 30)
+        )
+    );
+}
+
+#[test]
+fn shown_task_tells_when_its_copy_went_and_where_the_uncommitted_changes_are() {
+    let mut stage = stage_with_a_closed_task("[worktree]\nkeep_days = 1\n");
+    printed_by(
+        &stage,
+        &["task", "create", "web", "feature", "Name the cursor"],
+    );
+    stage.events_with(4, "copy_script_finished");
+    let second_copy = stage.copy_directory().with_file_name("web-2");
+    write(&second_copy.join("draft.txt"), "not committed\n");
+
+    leave_without_the_daemon_for(2 * SECONDS_IN_A_DAY, &mut stage);
+    let events = stage.events_with(2, "copy_removed");
+    let first = printed_by(&stage, &["task", "show", "web/1"]);
+    let second = printed_by(&stage, &["task", "show", "web/2"]);
+
+    let removals = moments_of(&events, "copy_removed");
+    assert_eq!(
+        lines_about_the_copy(&first),
+        [format!("copy removed\t{}\tafter 1 day", removals[0])]
+    );
+    assert_eq!(
+        lines_about_the_copy(&second),
+        [format!(
+            "copy removed\t{}\tafter 1 day\tuncommitted changes in \
+             refs/checkpoints/2/before-removal",
+            removals[1]
+        )]
+    );
 }

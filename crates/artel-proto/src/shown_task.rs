@@ -2,7 +2,9 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SavedWork, ShownBranch, ShownCopy, ShownStep, TaskOutcome, WrittenRemark};
+use crate::{
+    RemovedCopy, SavedWork, ShownBranch, ShownCopy, ShownStep, TaskOutcome, WrittenRemark,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownTask {
@@ -25,6 +27,8 @@ pub struct ShownTask {
     pub last_turn: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<ShownCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_copy: Option<RemovedCopy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<ShownBranch>,
     pub steps: Vec<ShownStep>,

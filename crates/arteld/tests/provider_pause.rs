@@ -1,3 +1,4 @@
+mod client_after_a_while;
 mod daemon_stage;
 mod journal_in_the_past;
 mod task_client;
@@ -7,8 +8,8 @@ use artel_proto::{
     AttentionReason, ChosenAnswer, Event, EventKind, ListedAttention, MessageDelivery,
     OperatorClient, ProviderFailure, RestorePoint, StepMode, TaskAddress,
 };
+use client_after_a_while::client_after_seconds_without_the_daemon;
 use jiff::Timestamp;
-use journal_in_the_past::client_after_seconds_without_the_daemon;
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{SCRIPTED_AGENT, TaskStage, attentions_raised, events_named, name_of};
 

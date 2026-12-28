@@ -55,8 +55,11 @@ impl TaskCopy {
         self.branch.as_deref()
     }
 
-    pub fn lock(&self) -> Option<&CopyLock> {
-        self.lock.as_ref()
+    pub fn refuse_a_lock(&self) -> Result<(), CopyError> {
+        match &self.lock {
+            Some(lock) => Err(CopyError::CopyIsLocked { lock: lock.clone() }),
+            None => Ok(()),
+        }
     }
 
     pub fn is_on_the_disk(&self) -> Result<bool, CopyError> {
@@ -294,7 +297,7 @@ impl TaskCopy {
     }
 
     pub fn lay_out_the_files_of(&self, reference: &str) -> Result<(), CopyError> {
-        if self.head_commit()? != self.commit_under(reference)? {
+        if self.head_commit()? != self.git().commit_under(reference)? {
             return Err(CopyError::BranchMovedSinceTheCheckpoint {
                 reference: reference.to_owned(),
             });
@@ -311,7 +314,7 @@ impl TaskCopy {
     }
 
     pub(crate) fn is_the_same_as_in(&self, reference: &str) -> Result<bool, CopyError> {
-        Ok(self.head_commit()? == self.commit_under(reference)?
+        Ok(self.head_commit()? == self.git().commit_under(reference)?
             && self.tree_of_the_files_as_they_are()? == self.git().tree_of(reference)?)
     }
 
@@ -330,11 +333,6 @@ impl TaskCopy {
             .with_variable("GIT_AUTHOR_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
             .with_variable("GIT_COMMITTER_NAME", CHECKPOINT_AUTHOR_NAME)
             .with_variable("GIT_COMMITTER_EMAIL", CHECKPOINT_AUTHOR_EMAIL)
-    }
-
-    fn commit_under(&self, reference: &str) -> Result<String, CopyError> {
-        self.git()
-            .output_of(&["rev-parse", "--verify", &format!("{reference}^")])
     }
 
     fn repositories_a_checkpoint_does_not_keep(&self) -> Result<Vec<String>, CopyError> {

@@ -217,6 +217,10 @@ impl Daemon {
             continued_by: next_task.map(|next_task| next_task.task),
             last_turn: run.state.last_turn(),
             copy: run.history.copy().cloned(),
+            removed_copy: run
+                .history
+                .removal_by_term()
+                .map(|removal| removal.removed_copy.clone()),
             branch: run.shown_branch(),
             steps,
             remarks,
