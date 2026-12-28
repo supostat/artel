@@ -2,9 +2,10 @@ use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
     ConditionState, GateState, ListedAttention, ListedTask, Operation, ReasonToLeaveTheStack,
     RemovedCopy, Request, Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch,
-    ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStep, ShownTask, StackFate,
-    StackMoment, StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList,
-    TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
+    ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStack, ShownStep, ShownTask,
+    StackFate, StackMoment, StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate,
+    TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork,
+    WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -449,6 +450,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             base_branch: Some("refs/heads/main".to_owned()),
         }),
         removed_copy: None,
+        stack: None,
         branch: Some(ShownBranch {
             name: "task/1-add-the-cursor".to_owned(),
             last_check: Some(CheckedBranch {
@@ -613,6 +615,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         last_turn: 3,
         copy: None,
         removed_copy: None,
+        stack: None,
         branch: None,
         steps: Vec::new(),
         refusals: Vec::new(),
@@ -723,6 +726,48 @@ fn a_shown_task_of_an_earlier_daemon_says_nothing_about_a_removed_copy() {
     let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
 
     assert_eq!(shown.removed_copy, None);
+}
+
+#[test]
+fn a_shown_task_tells_what_became_of_the_state_of_its_stack() {
+    let states_and_frames = [
+        (ShownStack::NotSaved, json!({"state": "not_saved"})),
+        (ShownStack::Saving, json!({"state": "saving"})),
+        (
+            ShownStack::Saved {
+                moment: StackMoment::StartOfStep("implement".to_owned()),
+            },
+            json!({"state": "saved", "moment": {"start_of_step": "implement"}}),
+        ),
+        (
+            ShownStack::Saved {
+                moment: StackMoment::BeforeRestore(41),
+            },
+            json!({"state": "saved", "moment": {"before_restore": 41}}),
+        ),
+        (ShownStack::Restoring, json!({"state": "restoring"})),
+    ];
+
+    for (stack, frame_of_the_stack) in states_and_frames {
+        let mut frame = frame_of_a_done_task();
+        frame["stack"] = frame_of_the_stack;
+
+        let shown: ShownTask = serde_json::from_value(frame.clone()).unwrap();
+
+        assert_eq!(shown.stack, Some(stack));
+        assert_eq!(serde_json::to_value(&shown).unwrap(), frame);
+    }
+}
+
+#[test]
+fn a_shown_task_of_an_earlier_daemon_says_nothing_about_its_stack() {
+    let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
+
+    assert_eq!(shown.stack, None);
+    assert_eq!(
+        serde_json::to_value(&shown).unwrap(),
+        frame_of_a_done_task()
+    );
 }
 
 #[test]

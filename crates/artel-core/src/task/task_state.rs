@@ -954,6 +954,7 @@ impl TaskState {
         self.activity = Activity::Closed { outcome };
         self.paused = false;
         self.forget_the_restore();
+        self.stack_state = None;
         self.attentions.clear();
         self.questions.clear();
         self.permission_requests.clear();

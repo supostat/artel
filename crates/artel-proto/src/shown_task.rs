@@ -3,8 +3,8 @@ use std::ops::Not;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    RemovedCopy, SavedWork, ShownBranch, ShownCopy, ShownRefusal, ShownStep, TaskOutcome,
-    WrittenRemark,
+    RemovedCopy, SavedWork, ShownBranch, ShownCopy, ShownRefusal, ShownStack, ShownStep,
+    TaskOutcome, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,8 @@ pub struct ShownTask {
     pub copy: Option<ShownCopy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_copy: Option<RemovedCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<ShownStack>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<ShownBranch>,
     pub steps: Vec<ShownStep>,

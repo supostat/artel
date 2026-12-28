@@ -219,6 +219,7 @@ impl Daemon {
                 .history
                 .removal_by_term()
                 .map(|removal| removal.removed_copy.clone()),
+            stack: run.shown_stack(),
             branch: run.shown_branch(),
             steps,
             refusals: run.history.refusals().to_vec(),

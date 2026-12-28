@@ -799,6 +799,27 @@ fn every_turn_remembers_the_state_its_stack_came_from() {
 }
 
 #[test]
+fn task_tells_the_state_its_stack_came_from_until_it_is_closed() {
+    let mut task = task_whose_agent_is_ready(TWO_STEPS);
+    let entry = number_of_the_last_entry(&task);
+    let before_the_snapshot = task.state().stack_state().cloned();
+
+    save_the_stack(&mut task);
+    let after_the_snapshot = task.state().stack_state().cloned();
+    task.handle(TaskCommand::Abandon);
+
+    assert_eq!(before_the_snapshot, None);
+    assert_eq!(
+        after_the_snapshot,
+        Some(SavedStackState {
+            number: entry,
+            moment: StackMoment::StartOfStep("implement".to_owned()),
+        })
+    );
+    assert_eq!(task.state().stack_state(), None);
+}
+
+#[test]
 fn state_of_the_stack_is_unknown_to_the_turns_of_a_step_that_did_not_save_it() {
     let mut task = task_whose_agent_is_ready(TWO_STEPS);
     save_the_stack(&mut task);

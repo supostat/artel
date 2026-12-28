@@ -450,9 +450,9 @@ fn restore_is_held_when_the_present_stack_is_not_saved() {
         assert_eq!(
             question_of(&item),
             format!(
-                "The restore to the point before turn 2 is held, nothing has changed yet: \
-                 the stack as it is now was not saved: {cause}. \
-                 If you go on without it, nothing will bring the present stack back. \
+                "The restore to the point before turn 2 is held and nothing has changed yet. \
+                 The present stack was not saved: {cause}. \
+                 If you go on without saving it, nothing will bring it back. \
                  Save it again, go on without it or cancel the restore?"
             )
         );

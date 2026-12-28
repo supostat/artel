@@ -13,6 +13,14 @@ use super::TaskState;
 use crate::attention::{AttentionMatter, DecisionOption, DecisionPoint};
 
 impl TaskState {
+    pub fn has_a_stack_state(&self) -> bool {
+        self.has_a_stack_state
+    }
+
+    pub fn stack_state(&self) -> Option<&SavedStackState> {
+        self.stack_state.as_ref()
+    }
+
     pub fn stack_state_at(
         &self,
         point: RestorePoint,
@@ -61,7 +69,7 @@ impl TaskState {
         Ok(self.occurrence_on_current_step(time, EventKind::RestoreRequested { to }))
     }
 
-    pub(super) fn holds_the_step_for_a_restore(&self) -> bool {
+    pub fn holds_the_step_for_a_restore(&self) -> bool {
         self.stack_return.is_some() || self.unreturned_stack.is_some()
     }
 

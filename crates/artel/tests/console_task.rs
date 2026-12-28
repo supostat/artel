@@ -6,9 +6,11 @@ mod task_stage;
 
 use std::fs;
 
+use artel_proto::{CheckKind, EventKind};
 use daemon_stage::{git, write};
 use task_console::{
-    artel, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention, printed_by,
+    answer, artel, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention,
+    printed_by,
 };
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
@@ -315,7 +317,9 @@ fn restore_prints_where_the_files_of_before_it_are_kept_and_that_point_gives_the
         restored,
         format!(
             "restored refs/checkpoints/1/2\tthe files as they were before the restore \
-             are kept at refs/checkpoints/1/before-restore-{saving_event}\n"
+             are kept at refs/checkpoints/1/before-restore-{saving_event}\n\
+             the stack was left as it is: the project named no `snapshot` and `restore` commands \
+             when the task was created\n"
         )
     );
     assert_eq!(
@@ -378,6 +382,302 @@ fn restore_prints_where_the_files_of_before_it_are_kept_and_that_point_gives_the
         (
             Some(1),
             "artel: arteld refused: checkpoint refs/checkpoints/1/9 does not exist\n"
+        )
+    );
+}
+
+struct StackStage {
+    stage: TaskStage,
+}
+
+impl StackStage {
+    fn new() -> Self {
+        let stage = TaskStage::with_one_agent(arteld(), "committed-work");
+        write(&stage.root().join("stack"), "tables\n");
+        Self { stage }
+    }
+
+    fn write_the_config_of_the_stack(&self, snapshot: &str, restore: &str) {
+        self.write_the_config_of_the_stack_with(snapshot, restore, "true");
+    }
+
+    fn write_the_config_of_the_stack_with(&self, snapshot: &str, restore: &str, setup: &str) {
+        self.stage.write_project_config(&format!(
+            "[worktree]\nsetup = [{setup:?}]\nsnapshot = [{snapshot:?}]\nrestore = [{restore:?}]\n"
+        ));
+    }
+
+    fn save(&self) -> String {
+        format!("cp '{}/stack' \"$ARTEL_STACK_STATE/dump\"", self.root())
+    }
+
+    fn bring_back(&self) -> String {
+        format!("cp \"$ARTEL_STACK_STATE/dump\" '{}/stack'", self.root())
+    }
+
+    fn after_the_marker(&self, marker: &str, command: &str) -> String {
+        format!(
+            "until test -f '{}/{marker}'; do sleep 0.05; done; {command}",
+            self.root()
+        )
+    }
+
+    fn put_the_marker(&self, marker: &str) {
+        write(&self.stage.root().join(marker), "");
+    }
+
+    fn root(&self) -> String {
+        self.stage.root().display().to_string()
+    }
+
+    fn lead_the_task_to_the_end_of_its_second_turn(&self) {
+        create_a_task_on(&self.stage, STEP_WITH_A_RED_GATE);
+        self.stage.events_with_attention(1, "no_ready_signal");
+        printed_by(&self.stage, &["task", "signal-ready", "web/1"]);
+        self.stage.events_with_attention(2, "no_ready_signal");
+    }
+
+    fn wait_for_the_returns_of_the_stack(&self, count: usize) {
+        self.stage
+            .events_when("the stack to be returned", |events| {
+                let returned = EventKind::CheckFinished {
+                    check: CheckKind::StackRestore,
+                    passed: true,
+                };
+                events
+                    .iter()
+                    .filter(|event| event.occurrence.kind == returned)
+                    .count()
+                    == count
+            });
+    }
+
+    fn number_of_the_last_restore(&self) -> u64 {
+        events_named(&self.stage.events_of_the_task(), "restore_requested")
+            .last()
+            .unwrap()
+            .sequence_number
+    }
+
+    fn shown_stack(&self) -> Option<String> {
+        printed_by(&self.stage, &["task", "show", "web/1"])
+            .lines()
+            .find_map(|line| line.strip_prefix("stack\t"))
+            .map(str::to_owned)
+    }
+}
+
+#[test]
+fn restore_tells_where_the_stack_goes_and_the_shown_task_tells_when_it_is_there() {
+    let work = StackStage::new();
+    work.write_the_config_of_the_stack(
+        &work.save(),
+        &work.after_the_marker("stack-may-return", &work.bring_back()),
+    );
+    work.lead_the_task_to_the_end_of_its_second_turn();
+    let shown_before_the_restore = work.shown_stack();
+
+    let restored = printed_by(
+        &work.stage,
+        &["task", "restore", "web/1", "--before-turn", "2"],
+    );
+    let shown_during_the_restore = work.shown_stack();
+    work.put_the_marker("stack-may-return");
+    work.wait_for_the_returns_of_the_stack(1);
+    let shown_after_the_restore = work.shown_stack();
+    let first_restore = work.number_of_the_last_restore();
+    let given_back = printed_by(
+        &work.stage,
+        &[
+            "task",
+            "restore",
+            "web/1",
+            "--before-restore",
+            &first_restore.to_string(),
+        ],
+    );
+    work.wait_for_the_returns_of_the_stack(2);
+    let shown_after_the_second_restore = work.shown_stack();
+    let second_restore = work.number_of_the_last_restore();
+    printed_by(&work.stage, &["task", "abandon", "web/1"]);
+    let shown_after_the_end = work.shown_stack();
+
+    assert_eq!(
+        restored,
+        format!(
+            "restoring refs/checkpoints/1/2\tthe files as they are now will be kept at \
+             refs/checkpoints/1/before-restore-{first_restore}\n\
+             the stack goes back to its state at the start of step implement\n\
+             see how it goes with `artel task show web/1`\n"
+        )
+    );
+    assert_eq!(
+        given_back,
+        format!(
+            "restoring refs/checkpoints/1/before-restore-{first_restore}\t\
+             the files as they are now will be kept at \
+             refs/checkpoints/1/before-restore-{second_restore}\n\
+             the stack goes back to its state before restore {first_restore}\n\
+             see how it goes with `artel task show web/1`\n"
+        )
+    );
+    assert_eq!(
+        [
+            shown_before_the_restore,
+            shown_during_the_restore,
+            shown_after_the_restore,
+            shown_after_the_second_restore,
+            shown_after_the_end,
+        ]
+        .map(Option::unwrap),
+        [
+            "saved at the start of step implement".to_owned(),
+            "restoring".to_owned(),
+            "saved at the start of step implement".to_owned(),
+            format!("saved before restore {first_restore}"),
+            "not saved".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn stack_is_shown_as_saving_only_while_it_is_saved_and_a_failure_is_told_to_the_human() {
+    let work = StackStage::new();
+    let failing_snapshot = work.after_the_marker("snapshot-may-end", "echo no database; exit 3");
+    work.write_the_config_of_the_stack_with(
+        &failing_snapshot,
+        "true",
+        &work.after_the_marker("setup-may-end", "true"),
+    );
+    let gate = work.after_the_marker("gate-may-end", "true");
+    create_a_task_on(
+        &work.stage,
+        &format!(
+            "[[step]]\nid = \"implement\"\ninstruction = \"Write the notes.\"\ngate = [{gate:?}]\n"
+        ),
+    );
+
+    printed_by(&work.stage, &["task", "pause", "web/1"]);
+    work.put_the_marker("setup-may-end");
+    work.stage.events_with(1, "copy_script_finished");
+    let shown_on_the_pause = work.shown_stack();
+    printed_by(&work.stage, &["task", "resume", "web/1"]);
+    work.stage.events_with(1, "check_command_started");
+    let shown_during_the_base_gate = work.shown_stack();
+    work.put_the_marker("gate-may-end");
+    work.stage.events_with(2, "check_command_started");
+    let shown_during_the_snapshot = work.shown_stack();
+    work.put_the_marker("snapshot-may-end");
+    let events = work.stage.events_with_attention(1, "stack_snapshot_failed");
+    let failure = number_of_the_last_attention(&events, "stack_snapshot_failed");
+    let shown_after_the_failure = work.shown_stack();
+    let waiting_for_the_human = printed_by(&work.stage, &["attention", "list"]);
+    answer(&work.stage, failure, "continue");
+    work.stage.events_with_attention(1, "no_ready_signal");
+    let shown_without_a_saved_state = work.shown_stack();
+    let restored = printed_by(
+        &work.stage,
+        &["task", "restore", "web/1", "--before-turn", "1"],
+    );
+
+    assert_eq!(
+        [
+            shown_on_the_pause,
+            shown_during_the_base_gate,
+            shown_during_the_snapshot,
+            shown_after_the_failure,
+            shown_without_a_saved_state,
+        ]
+        .map(Option::unwrap),
+        ["not saved", "not saved", "saving", "not saved", "not saved"]
+    );
+    assert_eq!(
+        waiting_for_the_human,
+        format!(
+            "web/1\titem {failure}\tstack_snapshot_failed\tstep implement\t\
+             The state of the stack was not saved at the start of step `implement`: \
+             `{failing_snapshot}` exited with code 3. \
+             Save it again, run the step without it or abandon the task?\n\
+             \trationale\tWithout it a restore to a turn of this step returns only the files.\n\
+             \toption continue\tRun the step without a saved state\n\
+             \toption retry\tSave the state again\n\
+             \toption abandon\tAbandon the task\n\
+             \toutput\tno database\n"
+        )
+    );
+    assert!(
+        restored
+            .ends_with("\nthe stack was left as it is: no state of it was saved for this point\n"),
+        "{restored}"
+    );
+}
+
+#[test]
+fn held_restore_and_a_stack_that_did_not_return_are_told_to_the_human() {
+    let work = StackStage::new();
+    work.write_the_config_of_the_stack(&work.save(), &work.bring_back());
+    work.lead_the_task_to_the_end_of_its_second_turn();
+    work.write_the_config_of_the_stack("echo no database; exit 3", "echo no tables; exit 5");
+
+    printed_by(
+        &work.stage,
+        &["task", "restore", "web/1", "--before-turn", "2"],
+    );
+    let events = work.stage.events_with_attention(1, "restore_held");
+    let turn_without_a_signal = number_of_the_last_attention(&events, "no_ready_signal");
+    let held = number_of_the_last_attention(&events, "restore_held");
+    let shown_while_held = work.shown_stack();
+    let waiting_while_held = printed_by(&work.stage, &["attention", "list"]);
+    answer(&work.stage, held, "continue");
+    let events = work.stage.events_with_attention(1, "stack_restore_failed");
+    let unreturned = number_of_the_last_attention(&events, "stack_restore_failed");
+    let shown_while_unreturned = work.shown_stack();
+    let waiting_while_unreturned = printed_by(&work.stage, &["attention", "list"]);
+    answer(&work.stage, unreturned, "continue");
+    let shown_after_the_answer = work.shown_stack();
+
+    let item_of_the_turn = format!(
+        "web/1\titem {turn_without_a_signal}\tno_ready_signal\tstep implement\t\
+         {NO_READY_SIGNAL_QUESTION}\n"
+    );
+    assert_eq!(
+        [
+            shown_while_held,
+            shown_while_unreturned,
+            shown_after_the_answer
+        ]
+        .map(Option::unwrap),
+        ["restoring", "restoring", "not saved"]
+    );
+    assert_eq!(
+        waiting_while_held,
+        format!(
+            "{item_of_the_turn}\
+             web/1\titem {held}\trestore_held\tstep implement\t\
+             The restore to the point before turn 2 is held and nothing has changed yet. \
+             The present stack was not saved: `echo no database; exit 3` exited with code 3. \
+             If you go on without saving it, nothing will bring it back. \
+             Save it again, go on without it or cancel the restore?\n\
+             \toption retry\tSave the stack again and go on\n\
+             \toption continue\tGo on without saving the stack\n\
+             \toption cancel\tCancel the restore\n\
+             \toutput\tno database\n"
+        )
+    );
+    assert_eq!(
+        waiting_while_unreturned,
+        format!(
+            "{item_of_the_turn}\
+             web/1\titem {unreturned}\tstack_restore_failed\tstep implement\t\
+             The files are back at the point before turn 2, but the stack is not: \
+             `echo no tables; exit 5` exited with code 5. \
+             Return the stack again, leave it as it is or abandon the task?\n\
+             \trationale\tThe commands may have changed a part of the stack. \
+             `artel task restore` to another point is possible too.\n\
+             \toption retry\tReturn the stack again\n\
+             \toption continue\tLeave the stack as it is\n\
+             \toption abandon\tAbandon the task\n\
+             \toutput\tno tables\n"
         )
     );
 }

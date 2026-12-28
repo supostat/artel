@@ -2,7 +2,7 @@ use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
-use artel_proto::{Event, ShownBranch, StepProgress, TaskOutcome, TaskStep};
+use artel_proto::{Event, ShownBranch, ShownStack, StepProgress, TaskOutcome, TaskStep};
 use jiff::Timestamp;
 
 use crate::agent_session::AgentSession;
@@ -92,6 +92,32 @@ impl TaskRun {
                 .and_then(|last_check| last_check.lag.as_ref())
                 .is_some_and(|lag| self.state.refuses_the_sync_with(&lag.main_commit)),
         })
+    }
+
+    pub fn shown_stack(&self) -> Option<ShownStack> {
+        if !self.state.has_a_stack_state() {
+            return None;
+        }
+        if self.state.holds_the_step_for_a_restore() {
+            return Some(ShownStack::Restoring);
+        }
+        if self.saves_the_stack_now() {
+            return Some(ShownStack::Saving);
+        }
+        Some(match self.state.stack_state() {
+            Some(stack_state) => ShownStack::Saved {
+                moment: stack_state.moment.clone(),
+            },
+            None => ShownStack::NotSaved,
+        })
+    }
+
+    fn saves_the_stack_now(&self) -> bool {
+        matches!(
+            &self.work,
+            Some(Work::RunningCommands(command_list))
+                if matches!(command_list.purpose(), CommandPurpose::StackSnapshot { .. })
+        )
     }
 
     pub fn remarks_not_worked_off(&self) -> Vec<Remark> {

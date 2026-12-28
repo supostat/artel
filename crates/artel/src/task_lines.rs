@@ -1,6 +1,7 @@
 use artel_proto::{
-    BranchCommit, CheckedBranch, ListedTask, RemovedCopy, Restoration, SavedWork, ShownBranch,
-    ShownRefusal, ShownStep, ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
+    BranchCommit, CheckedBranch, ListedTask, ReasonToLeaveTheStack, RemovedCopy, Restoration,
+    SavedWork, ShownBranch, ShownRefusal, ShownStack, ShownStep, ShownTask, StackFate, StackMoment,
+    TaskAddress, TaskOutcome, UncommittedWork, WrittenRemark,
 };
 
 use crate::wire_name::wire_name;
@@ -60,6 +61,7 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
         ));
     }
     lines.extend(task.removed_copy.as_ref().map(removed_copy_line));
+    lines.extend(task.stack.as_ref().map(stack_line));
     if let Some(branch) = &task.branch {
         lines.extend(branch_lines(branch));
     }
@@ -97,6 +99,16 @@ fn removed_copy_line(removed_copy: &RemovedCopy) -> String {
         line.push_str(&format!("\tuncommitted changes in {checkpoint}"));
     }
     line
+}
+
+fn stack_line(stack: &ShownStack) -> String {
+    let state = match stack {
+        ShownStack::NotSaved => "not saved".to_owned(),
+        ShownStack::Saving => "saving".to_owned(),
+        ShownStack::Saved { moment } => format!("saved {}", name_of_the_moment(moment)),
+        ShownStack::Restoring => "restoring".to_owned(),
+    };
+    format!("stack\t{state}")
 }
 
 fn refusal_line(refusal: &ShownRefusal) -> String {
@@ -190,11 +202,51 @@ fn place_of_a_misplaced_copy(
     }
 }
 
-pub fn restoration_line(restoration: &Restoration) -> String {
-    format!(
-        "restored {}\tthe files as they were before the restore are kept at {}",
-        restoration.restored, restoration.saved_before_the_restore
-    )
+pub fn restoration_lines(task: &TaskAddress, restoration: &Restoration) -> Vec<String> {
+    let Restoration {
+        restored,
+        saved_before_the_restore,
+        stack,
+        ..
+    } = restoration;
+    let files_are_back = format!(
+        "restored {restored}\tthe files as they were before the restore are kept at \
+         {saved_before_the_restore}"
+    );
+    match stack {
+        None => vec![files_are_back],
+        Some(StackFate::LeftAsItWas { reason }) => vec![
+            files_are_back,
+            format!("the stack was left as it is: {}", explanation_of(*reason)),
+        ],
+        Some(StackFate::Returning { to }) => vec![
+            format!(
+                "restoring {restored}\tthe files as they are now will be kept at \
+                 {saved_before_the_restore}"
+            ),
+            format!(
+                "the stack goes back to its state {}",
+                name_of_the_moment(to)
+            ),
+            format!("see how it goes with `artel task show {task}`"),
+        ],
+    }
+}
+
+fn explanation_of(reason: ReasonToLeaveTheStack) -> &'static str {
+    match reason {
+        ReasonToLeaveTheStack::NeverSavedByTheTask => {
+            "the project named no `snapshot` and `restore` commands when the task was created"
+        }
+        ReasonToLeaveTheStack::NotSavedForThePoint => "no state of it was saved for this point",
+    }
+}
+
+fn name_of_the_moment(moment: &StackMoment) -> String {
+    match moment {
+        StackMoment::StartOfStep(step) => format!("at the start of step {step}"),
+        StackMoment::BeforeRestore(restore) => format!("before restore {restore}"),
+    }
 }
 
 fn whereabouts(

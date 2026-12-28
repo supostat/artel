@@ -144,9 +144,9 @@ impl DecisionPoint {
     ) -> Self {
         Self {
             question: format!(
-                "The restore to {} is held, nothing has changed yet: \
-                 the stack as it is now was not saved: {}. \
-                 If you go on without it, nothing will bring the present stack back. \
+                "The restore to {} is held and nothing has changed yet. \
+                 The present stack was not saved: {}. \
+                 If you go on without saving it, nothing will bring it back. \
                  Save it again, go on without it or cancel the restore?",
                 name_of(to),
                 failure.cause()

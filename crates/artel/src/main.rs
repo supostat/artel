@@ -56,7 +56,7 @@ use review_command::ReviewCommand;
 use session_command::SessionCommand;
 use stats_command::StatsCommand;
 use task_command::{RestorePointArguments, TaskCommand};
-use task_lines::{listed_task_line, restoration_line, shown_task_lines};
+use task_lines::{listed_task_line, restoration_lines, shown_task_lines};
 use worktree_command::WorktreeCommand;
 
 fn main() -> ExitCode {
@@ -197,7 +197,10 @@ async fn run_task_command(
                 return Err(ConsoleError::NoRestorePoint);
             };
             let restoration = client.restore_task(&task, restore_point).await?;
-            return print_line(&restoration_line(&restoration));
+            for line in restoration_lines(&task, &restoration) {
+                print_line(&line)?;
+            }
+            return Ok(());
         }
     };
     print_line(&listed_task_line(&changed_task)?)
