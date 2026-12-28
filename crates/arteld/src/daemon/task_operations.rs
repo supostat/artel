@@ -191,6 +191,7 @@ impl Daemon {
                         state: gate_record.state,
                         attempt: gate_record.attempt,
                     }),
+                    condition: run.history.condition_of(step),
                 }
             })
             .collect();

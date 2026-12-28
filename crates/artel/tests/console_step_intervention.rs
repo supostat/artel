@@ -33,6 +33,29 @@ gate = ["false"]
 base_gate = false
 "#;
 
+const STEPS_WITH_CONDITIONS: &str = r#"
+[[step]]
+id = "migrate"
+instruction = "Write the migration."
+when = ["true", "test -d migrations"]
+
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["true"]
+base_gate = false
+when = ["true"]
+
+[[step]]
+id = "document"
+instruction = "Document the feature."
+when = ["test -d docs", "test -d site"]
+
+[[step]]
+id = "review"
+instruction = "Review the feature."
+"#;
+
 fn stage_with_a_task(scenario: &str, steps: &str) -> TaskStage {
     let stage = TaskStage::with_one_agent(arteld(), scenario);
     stage.write_workflow("feature", steps);
@@ -292,6 +315,63 @@ fn printed_steps_are_a_file_that_is_taken_back_with_changes() {
     assert!(
         printed_after_the_change.contains("Write the docs."),
         "{printed_after_the_change}"
+    );
+}
+
+#[test]
+fn condition_ends_the_line_of_its_step_and_is_changed_only_after_the_current_one() {
+    let stage = stage_with_a_task("three_turns", STEPS_WITH_CONDITIONS);
+    stage.events_with_attention(1, "no_ready_signal");
+    let plan_file = stage.root().join("plan.toml");
+
+    let steps_before_the_change = step_lines(&stage);
+    let printed = printed_by(&stage, &["task", "steps", TASK]);
+    fs::write(
+        &plan_file,
+        printed.replace("when = [\"true\"]", "when = [\"false\"]"),
+    )
+    .unwrap();
+    let changed_current_step = refusal(&stage, &["task", "steps", TASK, "--from", "plan.toml"]);
+    fs::write(
+        &plan_file,
+        printed.replace("[\"test -d docs\", \"test -d site\"]", "[\"exit 3\"]"),
+    )
+    .unwrap();
+    printed_by(&stage, &["task", "steps", TASK, "--from", "plan.toml"]);
+    let steps_after_the_change = step_lines(&stage);
+    printed_by(&stage, &["task", "signal-ready", TASK]);
+    stage.events_with_attention(1, "condition_unknown");
+    let steps_at_the_question = step_lines(&stage);
+
+    assert_eq!(
+        steps_before_the_change,
+        [
+            "step\tmigrate\tskipped\tauto\trole implement\tno gate\t\
+             condition not_met: test -d migrations",
+            "step\timplement\tcurrent\tauto\trole implement\tgate not_run: true\t\
+             condition met: true",
+            "step\tdocument\twaiting\tauto\trole implement\tno gate\t\
+             condition not_checked: test -d docs; test -d site",
+            "step\treview\twaiting\tauto\trole implement\tno gate",
+        ]
+    );
+    assert_eq!(printed.matches("when = ").count(), 3, "{printed}");
+    assert_eq!(
+        changed_current_step,
+        "artel: arteld refused: task 1 is on step `implement`: its `when` cannot be \
+         changed, only its `gate`, `quick`, `max_attempts` and `timeout`\n"
+    );
+    assert_eq!(
+        steps_after_the_change[2],
+        "step\tdocument\twaiting\tauto\trole implement\tno gate\tcondition not_checked: exit 3"
+    );
+    assert_eq!(
+        steps_at_the_question[1..3],
+        [
+            "step\timplement\tpassed\tauto\trole implement\tgate passed on attempt 1: true\t\
+             condition met: true",
+            "step\tdocument\tcurrent\tauto\trole implement\tno gate\tcondition unknown: exit 3",
+        ]
     );
 }
 

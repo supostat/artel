@@ -219,8 +219,16 @@ fn step_line(step: &ShownStep) -> Result<String, serde_json::Error> {
             )
         }
     };
+    let condition = match &step.condition {
+        None => String::new(),
+        Some(condition) => format!(
+            "\tcondition {}: {}",
+            wire_name(&condition.state)?,
+            condition.commands.join("; ")
+        ),
+    };
     Ok(format!(
-        "step\t{}\t{}\t{}\trole {}\t{gate}",
+        "step\t{}\t{}\t{}\trole {}\t{gate}{condition}",
         step.id,
         wire_name(&step.progress)?,
         wire_name(&step.mode)?,

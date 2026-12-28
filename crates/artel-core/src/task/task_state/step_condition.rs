@@ -9,8 +9,6 @@ use super::super::pending_leave::PendingLeave;
 use super::super::step_phase::StepPhase;
 use super::TaskState;
 
-const EXIT_CODE_OF_AN_UNMET_CONDITION: i32 = 1;
-
 impl TaskState {
     pub(super) fn runs_the_condition(&self) -> bool {
         self.copy == CopyState::Ready
@@ -47,11 +45,9 @@ impl TaskState {
         };
         match failed_command {
             None => self.move_to(StepPhase::QUIET),
-            Some(FailedCommand {
-                command,
-                exit_code: Some(EXIT_CODE_OF_AN_UNMET_CONDITION),
-                ..
-            }) => self.skip_the_step_for(command),
+            Some(failed_command) if failed_command.leaves_the_condition_unmet() => {
+                self.skip_the_step_for(failed_command.command);
+            }
             broken_command => self.move_to(StepPhase::AtUnknownCondition { broken_command }),
         }
     }

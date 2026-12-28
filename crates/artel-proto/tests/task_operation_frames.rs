@@ -1,9 +1,10 @@
 use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
-    GateState, ListedAttention, ListedTask, Operation, RemovedCopy, Request, Restoration,
-    RestorePoint, ReviewRemark, SavedWork, ShownBranch, ShownCopy, ShownGate, ShownStep, ShownTask,
-    StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate, TaskList, TaskOutcome,
-    TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork, WrittenRemark,
+    ConditionState, GateState, ListedAttention, ListedTask, Operation, RemovedCopy, Request,
+    Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch, ShownCondition, ShownCopy,
+    ShownGate, ShownStep, ShownTask, StepMode, StepProgress, TaskAddress, TaskChangeSteps,
+    TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork,
+    WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -468,6 +469,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 role: "implement".to_owned(),
                 progress: StepProgress::Passed,
                 gate: None,
+                condition: None,
             },
             ShownStep {
                 id: "design".to_owned(),
@@ -475,6 +477,10 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 role: "implement".to_owned(),
                 progress: StepProgress::Skipped,
                 gate: None,
+                condition: Some(ShownCondition {
+                    commands: vec!["test -d design".to_owned()],
+                    state: ConditionState::NotMet,
+                }),
             },
             ShownStep {
                 id: "implement".to_owned(),
@@ -486,6 +492,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                     state: GateState::Failed,
                     attempt: Some(2),
                 }),
+                condition: None,
             },
             ShownStep {
                 id: "review".to_owned(),
@@ -496,6 +503,10 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                     commands: vec!["make lint".to_owned()],
                     state: GateState::NotRun,
                     attempt: None,
+                }),
+                condition: Some(ShownCondition {
+                    commands: vec!["test -d src".to_owned(), "test -f review.md".to_owned()],
+                    state: ConditionState::NotChecked,
                 }),
             },
         ],
@@ -532,7 +543,13 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             },
             "steps": [
                 {"id": "plan", "mode": "dialog", "role": "implement", "progress": "passed"},
-                {"id": "design", "mode": "auto", "role": "implement", "progress": "skipped"},
+                {
+                    "id": "design",
+                    "mode": "auto",
+                    "role": "implement",
+                    "progress": "skipped",
+                    "condition": {"commands": ["test -d design"], "state": "not_met"},
+                },
                 {
                     "id": "implement",
                     "mode": "auto",
@@ -546,11 +563,34 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                     "role": "review",
                     "progress": "waiting",
                     "gate": {"commands": ["make lint"], "state": "not_run"},
+                    "condition": {
+                        "commands": ["test -d src", "test -f review.md"],
+                        "state": "not_checked",
+                    },
                 },
             ],
         })
     );
     assert_eq!(serde_json::from_value::<ShownTask>(json).unwrap(), shown);
+}
+
+#[test]
+fn every_state_of_a_condition_has_its_name() {
+    let states_and_names = [
+        (ConditionState::NotChecked, "not_checked"),
+        (ConditionState::Running, "running"),
+        (ConditionState::Met, "met"),
+        (ConditionState::NotMet, "not_met"),
+        (ConditionState::Unknown, "unknown"),
+    ];
+
+    for (state, name) in states_and_names {
+        assert_eq!(serde_json::to_value(state).unwrap(), json!(name));
+        assert_eq!(
+            serde_json::from_value::<ConditionState>(json!(name)).unwrap(),
+            state
+        );
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@ mod command_list_run;
 mod command_purpose;
 mod command_time_limit;
 mod commands_to_run;
+mod condition_record;
 mod connection;
 mod continued_work;
 mod copies_under_check;

@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
-use artel_core::task::Remark;
+use artel_core::task::{FailedCommand, Remark};
 use artel_proto::{
-    BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, GateState,
-    RemovedCopy, ShownCopy, StepProgress, TaskStep,
+    BodyReference, CheckKind, CheckedBranch, ConditionState, ContinuedTask, CopyScript, Event,
+    EventKind, GateState, RemovedCopy, ShownCondition, ShownCopy, StepProgress, TaskStep,
 };
 use jiff::Timestamp;
 
+use crate::condition_record::ConditionRecord;
 use crate::earlier_session::EarlierSession;
 use crate::finished_step::FinishedStep;
 use crate::removal_by_term::RemovalByTerm;
@@ -38,6 +39,7 @@ pub struct TaskHistory {
     summaries_of_steps: BTreeMap<String, BodyReference>,
     gates_in_the_plan: BTreeMap<String, Vec<String>>,
     gates_of_steps: BTreeMap<String, GateRecord>,
+    conditions_of_steps: BTreeMap<String, ConditionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,7 @@ impl TaskHistory {
             summaries_of_steps: BTreeMap::new(),
             gates_in_the_plan: BTreeMap::new(),
             gates_of_steps: BTreeMap::new(),
+            conditions_of_steps: BTreeMap::new(),
         };
         for event in events {
             history.apply(event);
@@ -172,8 +175,24 @@ impl TaskHistory {
             })
     }
 
+    pub fn condition_of(&self, step: &TaskStep) -> Option<ShownCondition> {
+        if step.when.is_empty() {
+            return None;
+        }
+        Some(match self.conditions_of_steps.get(&step.id) {
+            Some(condition_record) => condition_record.shown(&step.when),
+            None => ShownCondition {
+                commands: step.when.clone(),
+                state: ConditionState::NotChecked,
+            },
+        })
+    }
+
     pub fn apply(&mut self, event: &Event) {
         let occurrence = &event.occurrence;
+        if occurrence.kind == EventKind::DaemonStarted {
+            self.forget_the_condition_cut_short();
+        }
         if occurrence.task != Some(self.task) {
             return;
         }
@@ -267,7 +286,10 @@ impl TaskHistory {
                         },
                     });
             }
-            (EventKind::TaskClosed { .. }, _) => self.closed_at = Some(occurrence.time),
+            (EventKind::TaskClosed { .. }, _) => {
+                self.closed_at = Some(occurrence.time);
+                self.forget_the_condition_cut_short();
+            }
             (EventKind::SessionOpened { session }, _) => {
                 if let (Some(role), Some(agent)) = (&occurrence.role, &occurrence.agent) {
                     self.agents_of_roles.insert(role.clone(), agent.clone());
@@ -299,7 +321,7 @@ impl TaskHistory {
                 }
                 self.last_messages_of_steps.remove(step);
                 self.summaries_of_steps.remove(step);
-                self.forget_the_gates_of_steps_that_wait_again();
+                self.forget_the_checks_of_steps_that_wait_again();
             }
             (EventKind::StepPassed, Some(step)) => {
                 self.finished_steps.push(FinishedStep::Passed(PassedStep {
@@ -329,17 +351,85 @@ impl TaskHistory {
             (EventKind::GateCancelled, Some(step)) => {
                 self.record_gate(step, GateState::Cancelled, occurrence.attempt);
             }
+            (
+                EventKind::CheckCommandStarted {
+                    check: CheckKind::Condition,
+                    ..
+                },
+                Some(step),
+            ) => self.record_condition(
+                step,
+                ConditionRecord::Running {
+                    failed_command: None,
+                },
+            ),
+            (
+                EventKind::CheckCommandFinished {
+                    check: CheckKind::Condition,
+                    command,
+                    exit_code,
+                    timed_out,
+                    ..
+                },
+                Some(step),
+            ) if *exit_code != Some(0) => self.record_condition(
+                step,
+                ConditionRecord::Running {
+                    failed_command: Some(FailedCommand {
+                        command: command.clone(),
+                        exit_code: *exit_code,
+                        timed_out: *timed_out,
+                        output: event.body.clone(),
+                    }),
+                },
+            ),
+            (
+                EventKind::CheckFinished {
+                    check: CheckKind::Condition,
+                    ..
+                },
+                Some(step),
+            ) => self.finish_condition(step),
+            (
+                EventKind::CheckCancelled {
+                    check: CheckKind::Condition,
+                },
+                Some(step),
+            ) => self.record_condition(
+                step,
+                ConditionRecord::Unknown {
+                    broken_command: None,
+                },
+            ),
             _ => {}
         }
     }
 
-    fn forget_the_gates_of_steps_that_wait_again(&mut self) {
-        let finished_steps = &self.finished_steps;
-        self.gates_of_steps.retain(|step_with_a_gate, _| {
-            finished_steps
+    fn forget_the_checks_of_steps_that_wait_again(&mut self) {
+        let is_finished = |step: &str| {
+            self.finished_steps
                 .iter()
-                .any(|finished_step| finished_step.id() == step_with_a_gate)
-        });
+                .any(|finished_step| finished_step.id() == step)
+        };
+        self.gates_of_steps.retain(|step, _| is_finished(step));
+        self.conditions_of_steps.retain(|step, _| is_finished(step));
+    }
+
+    fn forget_the_condition_cut_short(&mut self) {
+        self.conditions_of_steps
+            .retain(|_, condition| !matches!(condition, ConditionRecord::Running { .. }));
+    }
+
+    fn finish_condition(&mut self, step: &str) {
+        if let Some(ConditionRecord::Running { failed_command }) =
+            self.conditions_of_steps.get(step).cloned()
+        {
+            self.record_condition(step, ConditionRecord::finished_after(failed_command));
+        }
+    }
+
+    fn record_condition(&mut self, step: &str, condition: ConditionRecord) {
+        self.conditions_of_steps.insert(step.to_owned(), condition);
     }
 
     fn take_the_gates_of_the_changed_plan(&mut self, gates: BTreeMap<String, Vec<String>>) {

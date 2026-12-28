@@ -8,7 +8,13 @@ pub struct FailedCommand {
     pub output: Option<BodyReference>,
 }
 
+const EXIT_CODE_OF_AN_UNMET_CONDITION: i32 = 1;
+
 impl FailedCommand {
+    pub fn leaves_the_condition_unmet(&self) -> bool {
+        self.exit_code == Some(EXIT_CODE_OF_AN_UNMET_CONDITION)
+    }
+
     pub fn failure(&self) -> String {
         if self.timed_out {
             return format!(

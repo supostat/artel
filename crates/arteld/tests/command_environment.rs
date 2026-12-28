@@ -33,10 +33,11 @@ quick = ["record-environment quick"]
 count = "record-environment count; echo 1"
 "#;
 
-const STEP_WITH_A_RECORDING_GATE: &str = r#"
+const STEP_THAT_RECORDS_ITS_ENVIRONMENT: &str = r#"
 [[step]]
 id = "implement"
 instruction = "Make the check pass."
+when = ["record-environment condition"]
 gate = ["record-environment gate"]
 "#;
 
@@ -185,7 +186,7 @@ fn recording_commands(stage: &TaskStage) -> Vec<String> {
 async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() {
     let stage = stage_with("three_turns");
     stage.write_project_config(EVERY_COMMAND_RECORDS_ITS_ENVIRONMENT);
-    stage.write_workflow("feature", STEP_WITH_A_RECORDING_GATE);
+    stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
     let mut client = client_with_the_project(&stage).await;
 
     let task = created_task(&mut client, "feature").await;
@@ -196,7 +197,14 @@ async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() 
     assert_eq!(
         recording_commands(&stage),
         [
-            "count", "count", "gate", "gate", "quick", "setup", "teardown"
+            "condition",
+            "count",
+            "count",
+            "gate",
+            "gate",
+            "quick",
+            "setup",
+            "teardown"
         ]
     );
     assert_only_the_listed_variables_were_passed(&stage);
@@ -287,7 +295,7 @@ async fn variable_listed_after_a_red_gate_reaches_the_next_one() {
 #[tokio::test]
 async fn failed_setup_and_teardown_name_only_the_variables_of_their_failed_command() {
     let stage = stage_with("single_turn");
-    stage.write_workflow("feature", STEP_WITH_A_RECORDING_GATE);
+    stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
     stage.write_project_config(
         "[safety]\nenv = [\"CACHE_URL\"]\n\n[worktree]\n\
          setup = [\"echo AWS_SECRET_ACCESS_KEY\", \"echo no DATABASE_URL; exit 4\"]\n\
@@ -426,7 +434,7 @@ async fn hint_ends_the_output_in_a_readiness_report_and_changes_no_failed_test()
 #[tokio::test]
 async fn variable_listed_between_two_tasks_reaches_the_agent_of_the_second_one() {
     let stage = stage_with("three_turns");
-    stage.write_workflow("feature", STEP_WITH_A_RECORDING_GATE);
+    stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
     let mut client = client_with_the_project(&stage).await;
 
     created_task(&mut client, "feature").await;
