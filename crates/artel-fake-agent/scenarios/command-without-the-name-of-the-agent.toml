@@ -1,0 +1,6 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "env -u ARTEL_AGENT sh -c 'echo $$ > command.pid; exec sleep 600'"

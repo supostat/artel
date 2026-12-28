@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use artel_agents::Launcher;
 use artel_core::environment::ListedEnvironment;
 use artel_proto::{PlannedRuns, ReadinessCancellation};
 use artel_worktree::ProjectCopies;
@@ -13,6 +14,7 @@ pub struct ReadinessCleanup {
     pub planned: PlannedRuns,
     pub environment: ListedEnvironment,
     pub stop: Arc<ReadinessStop>,
+    pub launcher: Launcher,
     pub reason: ReadinessCancellation,
 }
 
@@ -23,6 +25,7 @@ impl ReadinessCleanup {
             planned: &self.planned,
             environment: &self.environment,
             stop: &self.stop,
+            launcher: &self.launcher,
             tell: &tell,
         };
         let copy_problems = copies_under_check.take_down_what_is_left();

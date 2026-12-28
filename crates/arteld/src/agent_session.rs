@@ -134,7 +134,7 @@ async fn engage_and_serve(
     commands: UnboundedReceiver<SessionCommand>,
     reporter: &Reporter,
 ) {
-    let (engagement, opened_session) = engage(request).await;
+    let (engagement, opened_session) = engage(request, &reporter.task).await;
     if reporter.report_engagement(engagement)
         && let Some(session) = opened_session
     {
@@ -142,7 +142,10 @@ async fn engage_and_serve(
     }
 }
 
-async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpSession>>) {
+async fn engage(
+    request: &SessionRequest,
+    task: &TaskAddress,
+) -> (SessionEngagement, Option<Box<AcpSession>>) {
     let not_engaged = |reason: String| {
         (
             SessionEngagement {
@@ -179,6 +182,8 @@ async fn engage(request: &SessionRequest) -> (SessionEngagement, Option<Box<AcpS
             return Ok(Launched::LiveSession);
         }
         let process = AgentProcess::start(
+            &request.launched_processes,
+            task,
             agent,
             &request.variables_named_by_the_project,
             &request.copy_directory,

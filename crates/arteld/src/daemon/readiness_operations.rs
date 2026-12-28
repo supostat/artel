@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use artel_agents::{LaunchOwner, Launcher};
 use artel_core::environment::ListedEnvironment;
 use artel_core::readiness::ProjectGates;
 use artel_proto::{
@@ -190,6 +191,7 @@ impl Daemon {
             ),
             planned,
             stop: Arc::clone(&stop),
+            launcher: self.launcher_of_the_readiness_check(project),
             reason,
         };
         let tell = self.lead_the_check(project, started_by_event, stop);
@@ -260,7 +262,15 @@ impl Daemon {
             },
             quick_check_limit_milliseconds: milliseconds_of(project_settings.quick_check_timeout()),
             stop,
+            launcher: self.launcher_of_the_readiness_check(project),
         })
+    }
+
+    fn launcher_of_the_readiness_check(&self, project: &str) -> Launcher {
+        self.launched_processes
+            .launcher_for(LaunchOwner::ReadinessCheckOfTheProject {
+                project: project.to_owned(),
+            })
     }
 
     fn record_readiness_news(

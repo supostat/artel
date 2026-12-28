@@ -126,19 +126,17 @@ impl TaskCopy {
             }
             start_of_the_last_command = output.len();
             output.push_str(&format!("$ {command}\n"));
+            let mut shell = Command::new("sh");
+            shell
+                .arg("-c")
+                .arg(command)
+                .env_clear()
+                .envs(environment)
+                .current_dir(&self.directory);
             let EndedCommand {
                 exit_code,
                 output: command_output,
-            } = EndedCommand::of(
-                Command::new("sh")
-                    .arg("-c")
-                    .arg(command)
-                    .env_clear()
-                    .envs(environment)
-                    .current_dir(&self.directory),
-                watch,
-            )
-            .map_err(CopyError::io(&self.directory))?;
+            } = EndedCommand::of(shell, watch).map_err(CopyError::io(&self.directory))?;
             output.push_str(&command_output);
             if !output.ends_with('\n') {
                 output.push('\n');

@@ -104,6 +104,7 @@ impl Daemon {
         time_limit: CommandTimeLimit,
     ) -> Result<(), DaemonError> {
         let environment = self.environment_of_commands(&task.project)?;
+        let launcher = self.launcher_of_commands(task);
         let reports = self.reports.clone();
         self.last_command_list_serial += 1;
         let serial = self.last_command_list_serial;
@@ -113,6 +114,7 @@ impl Daemon {
             directory: directory_of_the_copy(task, run)?,
             environment,
             time_limit,
+            launcher,
         };
         run.work = Some(Work::RunningCommands(CommandListRun::start(
             task.clone(),

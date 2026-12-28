@@ -1,14 +1,14 @@
 mod demo_repository;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
-use std::process::Command;
+use std::io;
+use std::process::{Child, Command};
 
 use artel_worktree::{ScriptWatch, TaskCopy};
 use demo_repository::{DemoRepository, NeverStopped, environment_with_the_path, read, settings_of};
-use rustix::process::{Pid, Signal, kill_process_group};
 
 const TASK: u64 = 7;
 const TITLE: &str = "Fix login";
@@ -228,16 +228,21 @@ impl ScriptWatch for StoppedAfterTheFirstCommand {
         self.a_command_ended.get() && self.by_the_time_limit
     }
 
-    fn command_started(&self, _shell: u32) {}
+    fn start_command(&self, mut command: Command) -> io::Result<Child> {
+        command.spawn()
+    }
 
     fn command_ended(&self) {
         self.a_command_ended.set(true);
     }
 }
 
-struct KilledAtTheStart;
+#[derive(Default)]
+struct WithTheStartedCommands {
+    started_commands: RefCell<Vec<u32>>,
+}
 
-impl ScriptWatch for KilledAtTheStart {
+impl ScriptWatch for WithTheStartedCommands {
     fn stop_is_requested(&self) -> bool {
         false
     }
@@ -246,9 +251,12 @@ impl ScriptWatch for KilledAtTheStart {
         false
     }
 
-    fn command_started(&self, shell: u32) {
-        let group = Pid::from_raw(i32::try_from(shell).unwrap()).unwrap();
-        kill_process_group(group, Signal::KILL).unwrap();
+    fn start_command(&self, mut command: Command) -> io::Result<Child> {
+        let running_command = command.spawn()?;
+        self.started_commands
+            .borrow_mut()
+            .push(running_command.id());
+        Ok(running_command)
     }
 
     fn command_ended(&self) {}
@@ -334,17 +342,22 @@ fn script_whose_time_is_up_does_not_start_the_next_command_and_says_why() {
 }
 
 #[test]
-fn watch_gets_the_leader_of_the_process_group_of_the_command() {
+fn every_command_of_the_script_is_started_by_the_watch() {
     let repository = DemoRepository::new();
     let copy = copy_in(&repository);
+    let watch = WithTheStartedCommands::default();
 
-    let outcome = copy
-        .run_script(
-            &commands(&["sleep 600"]),
-            &environment_with_the_path(),
-            &KilledAtTheStart,
-        )
-        .unwrap();
+    copy.run_script(
+        &commands(&["echo $$ > shells.log", "echo $$ >> shells.log"]),
+        &environment_with_the_path(),
+        &watch,
+    )
+    .unwrap();
 
-    assert_eq!(outcome.exit_code(), None);
+    let shells: Vec<u32> = read(&copy.directory().join("shells.log"))
+        .lines()
+        .map(|shell| shell.parse().unwrap())
+        .collect();
+    assert_eq!(shells.len(), 2);
+    assert_eq!(shells, *watch.started_commands.borrow());
 }

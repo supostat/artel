@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use artel_agents::Launcher;
 use artel_core::environment::ListedEnvironment;
 use artel_core::readiness::{
     CommittedFiles, ConfigDraft, FoundCommands, INSTRUCTION_FILES, InstructionFile, ProjectGates,
@@ -40,6 +41,7 @@ pub struct ReadinessCheck {
     pub limits: RunLimits,
     pub quick_check_limit_milliseconds: u64,
     pub stop: Arc<ReadinessStop>,
+    pub launcher: Launcher,
 }
 
 struct Findings {
@@ -149,6 +151,7 @@ impl ReadinessCheck {
                 planned: &planned,
                 environment: &self.environment,
                 stop: &self.stop,
+                launcher: &self.launcher,
                 tell,
             },
             commit: commit.id(),

@@ -2,8 +2,11 @@ mod demo_repository;
 
 use std::cell::Cell;
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 
 use artel_worktree::{
     BranchLag, BranchSync, Checkpoint, CopyError, ScriptWatch, SyncMethod, SyncOutcome, TaskCopy,
@@ -18,6 +21,7 @@ const TASK: u64 = 7;
 const BRANCH: &str = "task/7-fix-login";
 const MAIN: &str = "refs/heads/main";
 const AFTER_EVENT: u64 = 41;
+const OWN_PROCESS_GROUP: i32 = 0;
 const BOTH_METHODS: [SyncMethod; 2] = [SyncMethod::Rebase, SyncMethod::Merge];
 
 const HOOKS_OF_A_SYNC: [&str; 9] = [
@@ -201,16 +205,18 @@ impl ScriptWatch for KilledDuringTheSigning {
         self.was_killed.get() && self.reason == Reason::TimeLimit
     }
 
-    fn command_started(&self, git: u32) {
+    fn start_command(&self, mut git: Command) -> io::Result<Child> {
+        let running_git = git.process_group(OWN_PROCESS_GROUP).spawn()?;
         while !self.mark.exists() {
             std::thread::yield_now();
         }
-        let group = Pid::from_raw(i32::try_from(git).unwrap()).unwrap();
+        let group = Pid::from_child(&running_git);
         kill_process_group(group, Signal::KILL).unwrap();
         if let Some(lock) = &self.lock_left_behind {
             write(lock, "");
         }
         self.was_killed.set(true);
+        Ok(running_git)
     }
 
     fn command_ended(&self) {}
@@ -227,8 +233,8 @@ impl ScriptWatch for StoppedBeforeTheStart {
         false
     }
 
-    fn command_started(&self, _git: u32) {
-        panic!("git started after the stop");
+    fn start_command(&self, git: Command) -> io::Result<Child> {
+        panic!("{git:?} started after the stop");
     }
 
     fn command_ended(&self) {}

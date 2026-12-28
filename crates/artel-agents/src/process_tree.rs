@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use nix::unistd::getpgid;
 use rustix::process::{Pid, Signal, kill_process_group};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+use super::running_processes::running_processes;
 
 pub fn end_process_tree(leader: Pid) {
     let mut groups_parents_first = vec![leader];
@@ -32,12 +33,7 @@ fn signal_group(group: Pid, signal: Signal) {
 }
 
 fn groups_with_their_descendants(groups: &[Pid]) -> Vec<Pid> {
-    let mut system = System::new();
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        false,
-        ProcessRefreshKind::nothing(),
-    );
+    let system = running_processes();
     let mut newest_generation: Vec<sysinfo::Pid> = system
         .processes()
         .keys()

@@ -16,8 +16,8 @@ use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use artel_agents::ToolServer;
 use artel_agents::harness_tools::HarnessToolsSetup;
+use artel_agents::{LaunchedProcesses, ToolServer};
 use artel_core::data_directory::{ConfigRevision, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{AgentDescription, SharedSettings};
@@ -64,6 +64,7 @@ pub struct Daemon {
     journals: BTreeMap<String, Journal>,
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
+    launched_processes: LaunchedProcesses,
     tasks: BTreeMap<TaskAddress, TaskRun>,
     copy_term_watch: CopyTermWatch,
     settings_histories: BTreeMap<String, SettingsHistory>,
@@ -130,6 +131,7 @@ impl Daemon {
             journals: BTreeMap::new(),
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
+            launched_processes: LaunchedProcesses::default(),
             tasks: BTreeMap::new(),
             copy_term_watch: CopyTermWatch::default(),
             settings_histories: BTreeMap::new(),

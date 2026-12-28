@@ -1,11 +1,10 @@
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
 
-use artel_agents::start_time_of_process;
+use artel_agents::{Launcher, start_time_of_process};
 use artel_core::environment::ListedEnvironment;
 use artel_worktree::CommandOutput;
 use jiff::Timestamp;
@@ -15,8 +14,6 @@ use crate::printed_test_count::printed_test_count;
 use crate::shell_result::ShellResult;
 use crate::shell_stop::ShellStop;
 
-const OWN_PROCESS_GROUP: i32 = 0;
-
 pub struct ShellCommandRun<'run> {
     pub command: &'run str,
     pub directory: &'run Path,
@@ -24,6 +21,7 @@ pub struct ShellCommandRun<'run> {
     pub deadline: Option<Instant>,
     pub prints_the_test_count: bool,
     pub stop: &'run Arc<ShellStop>,
+    pub launcher: &'run Launcher,
 }
 
 impl ShellCommandRun<'_> {
@@ -70,17 +68,17 @@ impl ShellCommandRun<'_> {
         } else {
             None
         };
-        let mut running_command = Command::new("sh")
+        let mut shell = Command::new("sh");
+        shell
             .arg("-c")
             .arg(self.command)
             .env_clear()
             .envs(self.environment.variables())
             .current_dir(self.directory)
-            .process_group(OWN_PROCESS_GROUP)
             .stdin(Stdio::null())
             .stdout(output.writer()?)
-            .stderr(separate_errors.as_ref().unwrap_or(&output).writer()?)
-            .spawn()?;
+            .stderr(separate_errors.as_ref().unwrap_or(&output).writer()?);
+        let mut running_command = self.launcher.launch(shell)?;
         let pid = running_command.id();
         self.stop.watch(pid, self.deadline);
         tell_the_start(pid, start_time_of_process(pid));

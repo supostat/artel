@@ -4,7 +4,9 @@ use std::thread;
 use std::time::Duration;
 
 use artel_agents::harness_tools::HarnessToolCall;
-use artel_agents::{AgentRouter, Casting, EventDraft, SessionEvent, SessionLimits};
+use artel_agents::{
+    AgentRouter, Casting, EventDraft, LaunchOwner, Launcher, SessionEvent, SessionLimits,
+};
 use artel_core::environment::ListedEnvironment;
 use artel_core::settings::{AgentDescription, ProjectSettings};
 use artel_core::task::{Effect, ReadySignal, SessionOpening, TaskCommand};
@@ -125,6 +127,11 @@ impl Daemon {
             project_settings.environment_variables(),
             env::vars_os(),
         ))
+    }
+
+    pub(super) fn launcher_of_commands(&self, task: &TaskAddress) -> Launcher {
+        self.launched_processes
+            .launcher_for(LaunchOwner::CommandOfTheTask { task: task.clone() })
     }
 
     pub(super) fn copies_of(&self, project: &str) -> Result<ProjectCopies, DaemonError> {
@@ -252,6 +259,7 @@ impl Daemon {
         let copies = self.copies_of(&task.project)?;
         let environment = self.environment_of_commands(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
+        let launcher = self.launcher_of_commands(task);
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let branch = match run.history.existing_branch() {
@@ -267,7 +275,7 @@ impl Daemon {
             Some(_) => CopyInTheJournal::Recorded,
             None => CopyInTheJournal::Missing,
         };
-        let (setup, watch) = CopyScriptRun::with_its_watch(time_limit);
+        let (setup, watch) = CopyScriptRun::with_its_watch(time_limit, launcher);
         run.work = Some(Work::PreparingCopy(setup));
         let task = task.clone();
         thread::spawn(move || {
@@ -292,7 +300,8 @@ impl Daemon {
         let environment = self.environment_of_commands(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let reports = self.reports.clone();
-        let (teardown, watch) = CopyScriptRun::with_its_watch(time_limit);
+        let (teardown, watch) =
+            CopyScriptRun::with_its_watch(time_limit, self.launcher_of_commands(task));
         self.run_mut(task)?.work = Some(Work::FoldingCopy {
             _teardown_ends_when_dropped: teardown,
         });
@@ -325,6 +334,7 @@ impl Daemon {
         self.last_session_serial += 1;
         let serial = self.last_session_serial;
         let harness_tools = self.harness_tools_of_session(serial)?;
+        let launched_processes = self.launched_processes.clone();
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let request = SessionRequest {
@@ -338,6 +348,7 @@ impl Daemon {
             agent_of_the_live_session: run.session.as_ref().map(|session| session.agent.clone()),
             last_session_of_the_task: run.history.last_session().cloned(),
             limits: limits_of_a_session(&project_settings),
+            launched_processes,
         };
         let (commands, received_commands) = mpsc::unbounded_channel();
         run.work = Some(Work::OpeningSession {

@@ -40,11 +40,11 @@ impl<'copy> BranchSync<'copy> {
             return Ok(SyncOutcome::Stopped);
         }
         self.copy.save_checkpoint(self.point_before_the_sync())?;
-        let mut command = self
+        let command = self
             .git_of_the_last_committer(method)?
             .command(&method.git_arguments(main_commit));
         let EndedCommand { exit_code, output } =
-            EndedCommand::of(&mut command, watch).map_err(CopyError::io(self.copy.directory()))?;
+            EndedCommand::of(command, watch).map_err(CopyError::io(self.copy.directory()))?;
         if exit_code == Some(0) {
             return Ok(SyncOutcome::Synchronized {
                 commit: self.copy.head_commit()?,

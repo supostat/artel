@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 
 use artel_worktree::{CopySettings, ProjectCopies, ScriptWatch};
 use tempfile::TempDir;
@@ -31,7 +32,9 @@ impl ScriptWatch for NeverStopped {
         false
     }
 
-    fn command_started(&self, _shell: u32) {}
+    fn start_command(&self, mut command: Command) -> io::Result<Child> {
+        command.spawn()
+    }
 
     fn command_ended(&self) {}
 }

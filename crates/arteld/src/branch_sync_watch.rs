@@ -1,3 +1,6 @@
+use std::io;
+use std::process::{Child, Command};
+
 use artel_agents::start_time_of_process;
 use artel_proto::{SyncMethod, TaskAddress};
 use artel_worktree::ScriptWatch;
@@ -24,18 +27,21 @@ impl ScriptWatch for BranchSyncWatch {
         self.git.time_is_up()
     }
 
-    fn command_started(&self, git: u32) {
+    fn start_command(&self, command: Command) -> io::Result<Child> {
+        let running_git = self.git.launch(command)?;
+        let pid = running_git.id();
         let _daemon_may_be_stopping = self.reports.send(WorkReport {
             task: self.task.clone(),
             news: WorkNews::BranchSyncStarted {
                 method: self.method,
                 main_commit: self.main_commit.clone(),
                 after_event: self.after_event,
-                pid: git,
-                started_at: start_time_of_process(git),
+                pid,
+                started_at: start_time_of_process(pid),
             },
         });
-        self.git.command_started(git);
+        self.git.watch(pid);
+        Ok(running_git)
     }
 
     fn command_ended(&self) {

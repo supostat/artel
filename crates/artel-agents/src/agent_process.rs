@@ -4,16 +4,14 @@ use std::process::Stdio;
 
 use artel_core::environment::ListedEnvironment;
 use artel_core::settings::AcpAgent;
-use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
+use artel_proto::{TaskAddress, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 use jiff::Timestamp;
 use rustix::process::Pid;
 use tokio::process::{ChildStdin, ChildStdout, Command};
 
 use super::process_group::ProcessGroup;
 use super::process_start_time::start_time_of_process;
-use super::{AgentProcessError, PushGuard};
-
-const OWN_PROCESS_GROUP: i32 = 0;
+use super::{AgentProcessError, LaunchOwner, LaunchedProcesses, PushGuard};
 
 pub struct AgentProcess {
     pub(crate) pid: u32,
@@ -25,6 +23,8 @@ pub struct AgentProcess {
 
 impl AgentProcess {
     pub async fn start(
+        launched_processes: &LaunchedProcesses,
+        task: &TaskAddress,
         agent: &AcpAgent,
         variables_named_by_the_project: &[String],
         directory: &Path,
@@ -36,19 +36,24 @@ impl AgentProcess {
             program: agent.program().to_owned(),
             source,
         };
-        let mut child = Command::new(agent.program())
+        let mut command = Command::new(agent.program());
+        command
             .args(agent.arguments())
             .current_dir(directory)
             .env_clear()
             .envs(environment.variables())
             .envs(push_guard.environment())
             .env(VARIABLE_WITH_THE_NAME_OF_THE_AGENT, agent.name())
-            .process_group(OWN_PROCESS_GROUP)
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut child = launched_processes
+            .launcher_for(LaunchOwner::AgentOfTheTask {
+                task: task.clone(),
+                agent: agent.name().to_owned(),
+            })
+            .launch(command)
             .map_err(not_started)?;
         let (Some(pid), Some(to_agent), Some(from_agent), Some(stderr)) = (
             child.id(),

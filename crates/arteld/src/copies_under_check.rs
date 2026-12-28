@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use artel_agents::Launcher;
 use artel_core::environment::ListedEnvironment;
 use artel_proto::{CheckStage, CheckedCopy, CopyProblem, MeasuredCommand, PlannedRuns};
 use artel_worktree::{CopyError, ProjectCopies};
@@ -17,6 +18,7 @@ pub struct CopiesUnderCheck<'check> {
     pub planned: &'check PlannedRuns,
     pub environment: &'check ListedEnvironment,
     pub stop: &'check ReadinessStop,
+    pub launcher: &'check Launcher,
     pub tell: &'check dyn Fn(ReadinessNews),
 }
 
@@ -59,6 +61,7 @@ impl CopiesUnderCheck<'_> {
                 deadline: self.deadline_of_a_command(stage, stage_started),
                 prints_the_test_count: stage == CheckStage::TestCount,
                 stop,
+                launcher: self.launcher,
             };
             let finished_command = shell_command_run.run(|pid, started_at| {
                 (self.tell)(ReadinessNews::CommandStarted {

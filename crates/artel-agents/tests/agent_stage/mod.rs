@@ -7,14 +7,14 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use artel_agents::{
-    AcpSession, AgentProcess, LaunchFailure, PermissionBoundary, PushGuard, SessionError,
-    SessionEvent, SessionLimits, SessionSetup,
+    AcpSession, AgentProcess, AgentProcessError, LaunchFailure, LaunchedProcesses,
+    PermissionBoundary, PushGuard, SessionError, SessionEvent, SessionLimits, SessionSetup,
 };
 use artel_core::data_directory::DataDirectory;
 use artel_core::journal::Journal;
 use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
 use artel_fake_agent::{ScenarioState, workspace_binary};
-use artel_proto::EventKind;
+use artel_proto::{EventKind, TaskAddress};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -32,12 +32,14 @@ pub const LIMITS_NO_TURN_REACHES: SessionLimits = SessionLimits {
 pub type Told = (Option<u64>, EventKind, Option<String>);
 
 pub struct AgentStage {
+    pub launched_processes: LaunchedProcesses,
     temporary_directory: TempDir,
 }
 
 impl AgentStage {
     pub fn new() -> Self {
         let stage = Self {
+            launched_processes: LaunchedProcesses::default(),
             temporary_directory: tempfile::tempdir().unwrap(),
         };
         let copy = stage.copy();
@@ -120,17 +122,25 @@ impl AgentStage {
         agent: &AcpAgent,
         setup: SessionSetup,
     ) -> Result<AcpSession, SessionError> {
-        let push_guard = PushGuard::of_repository(&self.copy()).unwrap();
-        let process = AgentProcess::start(agent, &[], &self.copy(), &push_guard)
-            .await
-            .unwrap();
+        let process = self.start(agent).await.unwrap();
         AcpSession::open(process, setup).await
     }
 
     pub async fn launch(&self, agent: &AcpAgent) -> Result<AcpSession, LaunchFailure> {
-        let push_guard = PushGuard::of_repository(&self.copy()).unwrap();
-        let process = AgentProcess::start(agent, &[], &self.copy(), &push_guard).await?;
+        let process = self.start(agent).await?;
         Ok(AcpSession::open(process, self.setup()).await?)
+    }
+
+    async fn start(&self, agent: &AcpAgent) -> Result<AgentProcess, AgentProcessError> {
+        AgentProcess::start(
+            &self.launched_processes,
+            &task_of_the_stage(),
+            agent,
+            &[],
+            &self.copy(),
+            &PushGuard::of_repository(&self.copy()).unwrap(),
+        )
+        .await
     }
 
     pub fn journal(&self) -> Journal {
@@ -141,6 +151,24 @@ impl AgentStage {
 
     fn state_directory_of(&self, agent: &str) -> PathBuf {
         self.root().join("state").join(agent)
+    }
+}
+
+pub fn task_of_the_stage() -> TaskAddress {
+    TaskAddress {
+        project: "demo".to_owned(),
+        task: 1,
+    }
+}
+
+pub fn pid_of_the_agent(session: &AcpSession) -> u32 {
+    match session
+        .opening_drafts()
+        .first()
+        .map(|draft| &draft.occurrence.kind)
+    {
+        Some(EventKind::AgentStarted { pid, .. }) => *pid,
+        another => panic!("the session does not report the start of its agent: {another:?}"),
     }
 }
 

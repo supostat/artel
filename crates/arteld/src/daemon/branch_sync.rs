@@ -23,10 +23,11 @@ impl Daemon {
         let copies = self.copies_of(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
         let after_event = self.journal(&task.project)?.last_sequence_number();
+        let launcher = self.launcher_of_commands(task);
         let reports = self.reports.clone();
         let run = self.run_mut(task)?;
         let branch_of_the_task = branch_in_the_journal(task, run)?;
-        let (sync, git) = CopyScriptRun::with_its_watch(time_limit);
+        let (sync, git) = CopyScriptRun::with_its_watch(time_limit, launcher);
         run.work = Some(Work::SynchronizingBranch(sync));
         let watch = BranchSyncWatch {
             git,

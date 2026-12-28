@@ -132,6 +132,7 @@ impl CommandListThread {
             deadline,
             prints_the_test_count: self.purpose == CommandPurpose::TestCount,
             stop: &self.stop,
+            launcher: &self.commands_to_run.launcher,
         };
         shell_command_run.run(|pid, started_at| {
             self.report(WorkNews::CommandStarted {

@@ -7,7 +7,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use agent_stage::{
-    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, message, rest_of_the_turn,
+    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, message, pid_of_the_agent,
+    rest_of_the_turn, task_of_the_stage,
 };
 use artel_agents::{AcpSession, AgentProcess, PushGuard, SessionEvent};
 use artel_core::environment::VARIABLES_PASSED_ALWAYS;
@@ -172,13 +173,7 @@ async fn the_agent_leads_its_own_process_group_that_ends_with_the_session() {
     let mut session = stage
         .open(&stage.agent_playing("long_command"), stage.setup())
         .await;
-    let Some(EventKind::AgentStarted { pid, .. }) = session
-        .opening_drafts()
-        .first()
-        .map(|draft| draft.occurrence.kind.clone())
-    else {
-        panic!("the session does not report the start of its agent");
-    };
+    let pid = pid_of_the_agent(&session);
     session.prompt(1, "Run the long command").unwrap();
     while processes_of_the_group(pid).len() < 2 {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -226,6 +221,8 @@ async fn the_agent_gets_the_listed_variables_and_the_push_guard_and_nothing_else
             .replace("\"PATH\"", &format!("{named_by_the_agent:?}")),
     );
     let process = AgentProcess::start(
+        &stage.launched_processes,
+        &task_of_the_stage(),
         &acp_agent(&settings, SCRIPTED_AGENT),
         &[named_by_the_project.to_owned()],
         &stage.copy(),

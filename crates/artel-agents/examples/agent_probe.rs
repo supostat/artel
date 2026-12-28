@@ -4,13 +4,14 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use artel_agents::{
-    AcpSession, AgentProcess, PermissionBoundary, PushGuard, SessionEvent, SessionLimits,
-    SessionSetup,
+    AcpSession, AgentProcess, LaunchedProcesses, PermissionBoundary, PushGuard, SessionEvent,
+    SessionLimits, SessionSetup,
 };
 use artel_core::attention::PermissionRequest;
 use artel_core::settings::{
     AcpAgent, AgentDescription, DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings,
 };
+use artel_proto::TaskAddress;
 
 const LONGEST_TURN: Duration = Duration::from_secs(300);
 const LIMITS_OF_THE_PROBE: SessionLimits = SessionLimits {
@@ -93,7 +94,19 @@ async fn open_session(
     previous_session: Option<String>,
 ) -> Result<AcpSession, Failure> {
     let push_guard = PushGuard::of_repository(copy)?;
-    let process = AgentProcess::start(agent, &[], copy, &push_guard).await?;
+    let task_of_the_probe = TaskAddress {
+        project: "probe".to_owned(),
+        task: 1,
+    };
+    let process = AgentProcess::start(
+        &LaunchedProcesses::default(),
+        &task_of_the_probe,
+        agent,
+        &[],
+        copy,
+        &push_guard,
+    )
+    .await?;
     let session = AcpSession::open(
         process,
         SessionSetup {
