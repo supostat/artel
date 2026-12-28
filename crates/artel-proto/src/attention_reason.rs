@@ -18,6 +18,7 @@ pub enum AttentionReason {
     ProviderUnavailable,
     GateProtection,
     BaseGateRed,
+    ConditionUnknown,
     BranchNotReady,
     BranchBehind,
 }

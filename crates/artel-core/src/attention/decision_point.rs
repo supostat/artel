@@ -86,6 +86,35 @@ impl DecisionPoint {
         }
     }
 
+    pub(crate) fn condition_unknown(
+        step: &TaskStep,
+        broken_command: Option<&FailedCommand>,
+    ) -> Self {
+        let cause = broken_command.map_or_else(
+            || "the human stopped the check".to_owned(),
+            FailedCommand::failure,
+        );
+        Self {
+            question: format!(
+                "It is unknown whether the condition of step `{}` is met: {cause}. \
+                 Run the step, check again or abandon the task? \
+                 To skip the step, use `artel task skip`.",
+                step.id
+            ),
+            options: vec![
+                DecisionOption::new(DecisionOption::CONTINUE, "Run the step"),
+                DecisionOption::new(DecisionOption::RETRY, "Check the condition again"),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: broken_command.map(|_| {
+                "Exit code 0 means that the condition is met, 1 that it is not. \
+                 Nothing else is an answer."
+                    .to_owned()
+            }),
+        }
+    }
+
     pub(crate) fn gate_protection(
         step: &TaskStep,
         protected_files: &[String],

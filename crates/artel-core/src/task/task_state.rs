@@ -3,6 +3,7 @@ mod branch_sync;
 mod change_of_steps;
 mod leaving_a_step;
 mod pause;
+mod step_condition;
 
 use std::collections::BTreeMap;
 
@@ -324,6 +325,7 @@ impl TaskState {
             Activity::Entering {
                 step: 0,
                 opening_notes: Vec::new(),
+                checks_the_condition: true,
             }
         };
         Self {
@@ -430,7 +432,7 @@ impl TaskState {
             }
             EventKind::StepReturned { to } => self.return_to_step(to),
             EventKind::StepLeaveRequested(leave) => self.request_the_leave(leave, occurrence),
-            EventKind::StepSkipped => self.skip_step(),
+            EventKind::StepSkipped { .. } => self.skip_step(),
             EventKind::StepsChanged { steps } => self.change_steps(steps, sequence_number),
             EventKind::TaskPaused => self.pause(),
             EventKind::TaskResumed => self.resume(),
@@ -572,6 +574,28 @@ impl TaskState {
                 check: CheckKind::BaseGate,
             } => self.skip_base_gate(occurrence),
             EventKind::CheckCommandFinished {
+                check: CheckKind::Condition,
+                command,
+                exit_code,
+                timed_out,
+                ..
+            } if *exit_code != Some(0) => self.fail_condition_command(
+                FailedCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: *timed_out,
+                    output: body.cloned(),
+                },
+                occurrence,
+            ),
+            EventKind::CheckFinished {
+                check: CheckKind::Condition,
+                ..
+            } => self.finish_condition(occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::Condition,
+            } => self.cancel_condition(occurrence),
+            EventKind::CheckCommandFinished {
                 check: CheckKind::TestCount,
                 command,
                 exit_code,
@@ -691,6 +715,11 @@ impl TaskState {
             BaseGate::Red { .. } | BaseGate::Settled => {}
         }
         match self.phase().cloned() {
+            Some(StepPhase::ConditionRunning { .. }) => {
+                self.move_to(StepPhase::ConditionRunning {
+                    failed_command: None,
+                });
+            }
             Some(StepPhase::TurnRunning { turn, course, .. }) => {
                 self.move_to(StepPhase::TurnOrphaned { turn, course });
             }
@@ -719,6 +748,7 @@ impl TaskState {
         let Activity::Entering {
             step,
             opening_notes,
+            checks_the_condition,
         } = &self.activity
         else {
             return;
@@ -731,6 +761,13 @@ impl TaskState {
             task_title: self.title.clone(),
             instruction: entered_step.instruction.clone(),
         };
+        let phase = if *checks_the_condition && !entered_step.when.is_empty() {
+            StepPhase::ConditionRunning {
+                failed_command: None,
+            }
+        } else {
+            StepPhase::QUIET
+        };
         self.activity = Activity::OnStep(Box::new(StepVisit {
             step: *step,
             mode: entered_step.mode,
@@ -739,7 +776,7 @@ impl TaskState {
             reminded: false,
             failed_turns_in_a_row: 0,
             notes: opening_notes.iter().cloned().chain([instruction]).collect(),
-            phase: StepPhase::QUIET,
+            phase,
             failed_engagement: None,
             agent_of_the_step: None,
             provider_outage: None,
@@ -776,6 +813,7 @@ impl TaskState {
             Activity::Entering {
                 step: next_step,
                 opening_notes: Vec::new(),
+                checks_the_condition: true,
             }
         } else {
             Activity::Closing {
@@ -815,6 +853,7 @@ impl TaskState {
                     remarks: std::mem::take(&mut self.remarks),
                 },
             }],
+            checks_the_condition: false,
         };
     }
 
@@ -1698,6 +1737,12 @@ impl TaskState {
                     self.test_count_command.is_some(),
                 );
             }
+            (AttentionSubject::ConditionUnknown, Some(DecisionOption::CONTINUE)) => {
+                self.run_the_step_without_the_answer();
+            }
+            (AttentionSubject::ConditionUnknown, Some(DecisionOption::RETRY)) => {
+                self.check_the_condition_again();
+            }
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
             }
@@ -1730,6 +1775,7 @@ impl TaskState {
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
+                | AttentionSubject::ConditionUnknown
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind,
                 Some(DecisionOption::ABANDON),
@@ -2119,6 +2165,20 @@ impl TaskState {
                     ),
                     red_commands: red_commands.clone(),
                     failed_count: failed_count.clone(),
+                }
+            }
+            AttentionSubject::ConditionUnknown => {
+                let StepPhase::AtUnknownCondition { broken_command } = self.phase()? else {
+                    return None;
+                };
+                AttentionMatter::ConditionUnknown {
+                    decision_point: DecisionPoint::condition_unknown(
+                        self.current_step()?,
+                        broken_command.as_ref(),
+                    ),
+                    output: broken_command
+                        .as_ref()
+                        .and_then(|broken_command| broken_command.output.clone()),
                 }
             }
             AttentionSubject::AttemptCeiling => {
@@ -2523,6 +2583,31 @@ impl TaskState {
                     passed,
                 },
             ),
+            TaskCommand::RecordConditionCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+            } => Occurrence {
+                duration_milliseconds: Some(duration_milliseconds),
+                ..self.occurrence_of_condition(
+                    time,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::Condition,
+                        command,
+                        exit_code,
+                        timed_out,
+                        tests: None,
+                    },
+                )
+            },
+            TaskCommand::RecordConditionFinished { passed } => self.occurrence_of_condition(
+                time,
+                EventKind::CheckFinished {
+                    check: CheckKind::Condition,
+                    passed,
+                },
+            ),
             TaskCommand::RecordQuickCheckCommand {
                 turn,
                 command,
@@ -2691,6 +2776,13 @@ impl TaskState {
     fn cancellation_of_the_work_of_the_step(&self, time: Timestamp) -> Option<Occurrence> {
         let visit = self.visit()?;
         Some(match &visit.phase {
+            StepPhase::ConditionRunning { .. } if self.runs_the_condition() => self
+                .occurrence_on_current_step(
+                    time,
+                    EventKind::CheckCancelled {
+                        check: CheckKind::Condition,
+                    },
+                ),
             StepPhase::TurnRunning { turn, .. } => {
                 self.occurrence_of_turn(time, *turn, EventKind::TurnStopped)
             }
@@ -2801,13 +2893,15 @@ impl TaskState {
             ) if option == DecisionOption::CONTINUE || option == DecisionOption::ABANDON => {
                 resolved_by_choice(option)
             }
-            (AttentionSubject::BaseGateRed, AttentionAnswer::Option(option))
-                if [
-                    DecisionOption::CONTINUE,
-                    DecisionOption::RETRY,
-                    DecisionOption::ABANDON,
-                ]
-                .contains(&option.as_str()) =>
+            (
+                AttentionSubject::BaseGateRed | AttentionSubject::ConditionUnknown,
+                AttentionAnswer::Option(option),
+            ) if [
+                DecisionOption::CONTINUE,
+                DecisionOption::RETRY,
+                DecisionOption::ABANDON,
+            ]
+            .contains(&option.as_str()) =>
             {
                 resolved_by_choice(option)
             }
@@ -2878,6 +2972,7 @@ impl TaskState {
                 | AttentionSubject::ProviderUnavailable
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
+                | AttentionSubject::ConditionUnknown
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind
                 | AttentionSubject::AgentQuestion { .. }
@@ -2952,6 +3047,10 @@ impl TaskState {
     fn effects_of_visit(&self, visit: &StepVisit) -> Vec<Effect> {
         let step = &self.steps[visit.step];
         match &visit.phase {
+            StepPhase::ConditionRunning { .. } => vec![Effect::CheckCondition {
+                step: step.id.clone(),
+                commands: step.when.clone(),
+            }],
             StepPhase::Standing { .. } if visit.failed_engagement.is_some() => Vec::new(),
             StepPhase::Standing { .. } => match self.due_prompt(visit) {
                 Some(prompt) if self.session_serves(&step.role) => vec![Effect::StartTurn {

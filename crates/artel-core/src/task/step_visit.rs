@@ -8,7 +8,7 @@ use super::provider_outage::ProviderOutage;
 use super::step_agent::StepAgent;
 use super::step_check::StepCheck;
 use super::step_phase::StepPhase;
-use super::{HarnessNote, Remark};
+use super::{HarnessNote, Remark, SkippedStep};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StepVisit {
@@ -35,7 +35,7 @@ impl StepVisit {
             .retain(|note| !matches!(note, HarnessNote::BranchNotReady { .. }));
     }
 
-    pub(super) fn skipped_steps_the_agent_has_not_heard_of(&self) -> Vec<String> {
+    pub(super) fn skipped_steps_the_agent_has_not_heard_of(&self) -> Vec<SkippedStep> {
         self.notes
             .iter()
             .filter_map(|note| match note {

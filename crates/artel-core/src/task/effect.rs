@@ -12,6 +12,10 @@ pub enum Effect {
     CountTests {
         command: String,
     },
+    CheckCondition {
+        step: String,
+        commands: Vec<String>,
+    },
     OpenSession(SessionOpening),
     StartTurn {
         step: String,

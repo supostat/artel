@@ -18,6 +18,7 @@ pub struct Step {
     instruction: String,
     mode: StepMode,
     role: String,
+    when: Vec<String>,
     gate: Vec<String>,
     is_in_the_base_gate: bool,
     quick: Option<Vec<String>>,
@@ -65,6 +66,7 @@ impl Step {
         if step_of_the_task.is_none_or(|step| step.role != role) {
             refuse_role_without_acp_candidates(&role, section.location_of("role"), source.roles)?;
         }
+        let when = commands_of_the_condition(&mut section)?;
         let gate = section.take_texts("gate")?.unwrap_or_default();
         if source.is_a_plan_of_a_task() && section.declares("base_gate") {
             return Err(SettingsError::BaseGateInAPlan {
@@ -113,6 +115,7 @@ impl Step {
             instruction,
             mode,
             role,
+            when,
             gate,
             is_in_the_base_gate,
             quick,
@@ -138,6 +141,10 @@ impl Step {
 
     pub fn role(&self) -> &str {
         &self.role
+    }
+
+    pub fn when(&self) -> &[String] {
+        &self.when
     }
 
     pub fn gate(&self) -> &[String] {
@@ -174,6 +181,7 @@ impl Step {
             instruction: self.instruction.clone(),
             mode: self.mode,
             role: self.role.clone(),
+            when: self.when.clone(),
             gate: self.gate.clone(),
             quick: self.quick().unwrap_or(quick_check_of_the_project).to_vec(),
             approval: self.approval,
@@ -187,6 +195,18 @@ impl Step {
 
 fn is_among(steps: &[Step], id: &str) -> bool {
     steps.iter().any(|step| step.id == id)
+}
+
+fn commands_of_the_condition(section: &mut TableReader<'_>) -> Result<Vec<String>, SettingsError> {
+    let Some(condition) = section.take("when") else {
+        return Ok(Vec::new());
+    };
+    if !condition.is_table() {
+        return condition.into_texts();
+    }
+    Err(section
+        .later_stage_refusal("when", &condition.into_value())
+        .unwrap_or_else(|| section.invalid("when", "a list of strings")))
 }
 
 fn instruction_text(

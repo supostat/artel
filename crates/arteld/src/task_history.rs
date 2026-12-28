@@ -311,7 +311,7 @@ impl TaskHistory {
                         .cloned(),
                 }));
             }
-            (EventKind::StepSkipped, Some(step)) => {
+            (EventKind::StepSkipped { .. }, Some(step)) => {
                 self.finished_steps
                     .push(FinishedStep::Skipped { step: step.clone() });
             }

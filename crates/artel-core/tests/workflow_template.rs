@@ -228,6 +228,29 @@ fn feature_template_of_four_steps_parses() {
 }
 
 #[test]
+fn condition_of_a_step_is_a_list_of_commands_and_an_empty_list_is_no_condition() {
+    for (step_fields, commands_of_the_condition) in [
+        (
+            "when = [\"test -d migrations\", \"make changed\"]",
+            vec!["test -d migrations".to_owned(), "make changed".to_owned()],
+        ),
+        ("when = []", Vec::new()),
+        ("", Vec::new()),
+    ] {
+        let templates_on_disk = TemplatesOnDisk::new();
+        templates_on_disk.write_shared("feature.toml", &feature_with_step_fields(step_fields));
+
+        let feature = templates_on_disk.find("feature").unwrap();
+
+        assert_eq!(feature.steps()[1].when(), commands_of_the_condition);
+        assert_eq!(
+            feature.steps()[1].task_step(&[]).when,
+            commands_of_the_condition
+        );
+    }
+}
+
+#[test]
 fn step_is_in_the_base_gate_unless_the_template_takes_it_out() {
     for (step_fields, commands_of_the_base_gate) in [
         ("gate = [\"cargo test\"]", vec!["cargo test".to_owned()]),
@@ -236,6 +259,10 @@ fn step_is_in_the_base_gate_unless_the_template_takes_it_out() {
             vec!["cargo test".to_owned()],
         ),
         ("gate = [\"cargo test\"]\nbase_gate = false", Vec::new()),
+        (
+            "when = [\"test -d migrations\"]\ngate = [\"cargo test\"]",
+            vec!["cargo test".to_owned()],
+        ),
     ] {
         let templates_on_disk = TemplatesOnDisk::new();
         templates_on_disk.write_shared("feature.toml", &feature_with_step_fields(step_fields));
@@ -311,11 +338,6 @@ fn fields_of_later_stages_are_refused_with_the_stage() {
             "when = { ask = \"Меняет ли задача схему базы данных?\", min_confidence = 0.9 }",
             "step[2].when",
             Stage::Four,
-        ),
-        (
-            "when = [\"test -d migrations\"]",
-            "step[2].when",
-            Stage::OneV,
         ),
         ("scout = true", "step[2].scout", Stage::Four),
         ("on_stuck = \"fresh_eyes\"", "step[2].on_stuck", Stage::Four),
@@ -508,6 +530,9 @@ fn value_outside_the_allowed_ones_is_refused_by_field_name() {
         ("approve = \"sometimes\"", "step[2].approve"),
         ("max_attempts = 0", "step[2].max_attempts"),
         ("max_returns = -1", "step[2].max_returns"),
+        ("when = \"test -d migrations\"", "step[2].when"),
+        ("when = true", "step[2].when"),
+        ("when = [\"test -d migrations\", 1]", "step[2].when"),
         ("gate = \"cargo test\"", "step[2].gate"),
         ("base_gate = \"false\"", "step[2].base_gate"),
         ("base_gate = 0", "step[2].base_gate"),

@@ -1,4 +1,4 @@
-use artel_proto::{EventKind, Occurrence, StepLeave};
+use artel_proto::{EventKind, Occurrence};
 use jiff::Timestamp;
 
 use super::super::pending_leave::PendingLeave;
@@ -23,9 +23,11 @@ impl TaskState {
         self.paused
             && self.is_on_the_last_step()
             && self.visit().is_some_and(|visit| match &visit.leave {
-                Some(PendingLeave::Requested(StepLeave::Skip)) => true,
-                Some(PendingLeave::ChecksBeforeTheSkip) => visit.phase.awaited_subject().is_none(),
-                Some(PendingLeave::Requested(StepLeave::Return { .. })) | None => false,
+                Some(PendingLeave::Skip { .. }) => true,
+                Some(PendingLeave::ChecksBeforeTheSkip { .. }) => {
+                    visit.phase.awaited_subject().is_none()
+                }
+                Some(PendingLeave::Return { .. }) | None => false,
             })
     }
 

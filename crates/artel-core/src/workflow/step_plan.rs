@@ -91,6 +91,7 @@ fn fields_text(step: &TaskStep) -> String {
         ("id", Some(Value::from(step.id.as_str()))),
         ("role", Some(Value::from(step.role.as_str()))),
         ("mode", Some(Value::from(mode))),
+        ("when", (!step.when.is_empty()).then(|| list_of(&step.when))),
         ("gate", Some(list_of(&step.gate))),
         ("quick", Some(list_of(&step.quick))),
         ("approve", approval),

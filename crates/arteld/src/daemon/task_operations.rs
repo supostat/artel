@@ -421,6 +421,10 @@ impl Daemon {
             | AttentionMatter::BranchNotReady {
                 decision_point,
                 output_of_the_sync: output,
+            }
+            | AttentionMatter::ConditionUnknown {
+                decision_point,
+                output,
             } => {
                 show_decision_point(&mut listed, decision_point);
                 if let Some(output) = self.text_of_body(task, output)? {

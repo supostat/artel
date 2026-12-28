@@ -166,7 +166,6 @@ fn top_level_declaration(later_stage_field: &LaterStageField) -> String {
 fn value_of(form: FieldForm) -> String {
     match form {
         FieldForm::AnyValue => "true".to_owned(),
-        FieldForm::CommandList => "[\"test -d migrations\"]".to_owned(),
         FieldForm::Question => "{ ask = \"Меняет ли задача схему базы данных?\" }".to_owned(),
         FieldForm::Text(text) => format!("\"{text}\""),
         FieldForm::RoleWithModelAgent => "\"role-with-a-model-agent\"".to_owned(),
@@ -206,6 +205,17 @@ fn every_row_of_the_table_is_refused_with_its_field_and_its_stage() {
             &declared.file,
         );
     }
+}
+
+#[test]
+fn only_a_question_in_the_condition_of_a_step_belongs_to_a_later_stage() {
+    let forms_of_the_condition: Vec<(FieldForm, Stage)> = LATER_STAGE_FIELDS
+        .iter()
+        .filter(|later_stage_field| later_stage_field.name() == "when")
+        .map(|later_stage_field| (later_stage_field.form(), later_stage_field.stage()))
+        .collect();
+
+    assert_eq!(forms_of_the_condition, [(FieldForm::Question, Stage::Four)]);
 }
 
 #[test]

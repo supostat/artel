@@ -3,7 +3,8 @@ use artel_proto::BodyReference;
 use super::words_of_the_human::words_of_the_human;
 use super::{
     BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, QuestionAnswer, ReadyBranchPurpose,
-    Remark, Rework, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines, remark_list,
+    Remark, Rework, SkippedStep, TestCountFinding, TestCountProblem, UnreadyBranch, last_lines,
+    remark_list,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +34,7 @@ pub enum HarnessNote {
         rework: Rework,
     },
     StepsSkipped {
-        steps: Vec<String>,
+        steps: Vec<SkippedStep>,
     },
     ReturnedByTheHuman {
         from: String,
@@ -307,15 +308,36 @@ fn push_the_remarks(text: &mut String, remarks: &[Remark]) {
     }
 }
 
-fn skipped_steps_text(steps: &[String]) -> String {
+fn skipped_steps_text(steps: &[SkippedStep]) -> String {
+    let skips: Vec<String> = steps
+        .chunk_by(|earlier, later| {
+            earlier.unmet_condition.is_none() && later.unmet_condition.is_none()
+        })
+        .map(text_of_steps_skipped_together)
+        .collect();
+    skips.join("\n\n")
+}
+
+fn text_of_steps_skipped_together(steps: &[SkippedStep]) -> String {
     match steps {
-        [step] => format!(
+        [
+            SkippedStep {
+                step,
+                unmet_condition: Some(command),
+            },
+        ] => {
+            format!("The harness skipped step `{step}`: its condition `{command}` was not met.")
+        }
+        [SkippedStep { step, .. }] => format!(
             "The human skipped step `{step}`. Its work may be unfinished, and nothing checked it."
         ),
-        steps => format!(
-            "The human skipped these steps: `{}`. \
-             Their work may be unfinished, and nothing checked it.",
-            steps.join("`, `")
-        ),
+        steps => {
+            let names: Vec<&str> = steps.iter().map(|skipped| skipped.step.as_str()).collect();
+            format!(
+                "The human skipped these steps: `{}`. \
+                 Their work may be unfinished, and nothing checked it.",
+                names.join("`, `")
+            )
+        }
     }
 }

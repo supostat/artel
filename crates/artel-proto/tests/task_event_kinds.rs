@@ -43,6 +43,7 @@ fn task_created_carries_its_steps_whole() {
                 instruction: "Реализуй.".to_owned(),
                 mode: StepMode::Auto,
                 role: "implement".to_owned(),
+                when: vec!["test -d migrations".to_owned()],
                 gate: vec!["cargo test".to_owned()],
                 quick: vec!["make quick".to_owned()],
                 approval: None,
@@ -56,6 +57,7 @@ fn task_created_carries_its_steps_whole() {
                 instruction: "Покажи результат.".to_owned(),
                 mode: StepMode::Dialog,
                 role: "review".to_owned(),
+                when: Vec::new(),
                 gate: Vec::new(),
                 quick: Vec::new(),
                 approval: Some(Approval::Always),
@@ -110,6 +112,7 @@ fn task_created_carries_its_steps_whole() {
                     "instruction": "Реализуй.",
                     "mode": "auto",
                     "role": "implement",
+                    "when": ["test -d migrations"],
                     "gate": ["cargo test"],
                     "quick": ["make quick"],
                     "return_step": "implement",
@@ -163,6 +166,7 @@ fn changed_steps_are_written_whole() {
             instruction: "Реализуй.".to_owned(),
             mode: StepMode::Auto,
             role: "implement".to_owned(),
+            when: Vec::new(),
             gate: vec!["make test".to_owned()],
             quick: Vec::new(),
             approval: None,
@@ -311,7 +315,12 @@ fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
         (EventKind::DaemonStarted, "daemon_started"),
         (EventKind::StepEntered, "step_entered"),
         (EventKind::StepPassed, "step_passed"),
-        (EventKind::StepSkipped, "step_skipped"),
+        (
+            EventKind::StepSkipped {
+                unmet_condition: None,
+            },
+            "step_skipped",
+        ),
         (EventKind::TaskPaused, "task_paused"),
         (EventKind::TaskResumed, "task_resumed"),
         (EventKind::TurnStarted, "turn_started"),
@@ -332,6 +341,18 @@ fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
 
         assert_eq!(kind_fields(&json), json!({ "type": type_name }));
     }
+}
+
+#[test]
+fn step_skipped_by_its_condition_names_the_command_that_was_not_met() {
+    let json = written_and_read_back(EventKind::StepSkipped {
+        unmet_condition: Some("test -d migrations".to_owned()),
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({ "type": "step_skipped", "unmet_condition": "test -d migrations" })
+    );
 }
 
 #[test]
@@ -546,6 +567,21 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
                 check: CheckKind::BaseGate,
             },
             json!({ "type": "check_cancelled", "check": "base_gate" }),
+        ),
+        (
+            EventKind::CheckCommandFinished {
+                check: CheckKind::Condition,
+                command: "test -d migrations".to_owned(),
+                exit_code: Some(1),
+                timed_out: false,
+                tests: None,
+            },
+            json!({
+                "type": "check_command_finished",
+                "check": "condition",
+                "command": "test -d migrations",
+                "exit_code": 1,
+            }),
         ),
     ];
 

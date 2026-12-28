@@ -12,12 +12,6 @@ pub struct LaterStageField {
 
 pub const LATER_STAGE_FIELDS: &[LaterStageField] = &[
     LaterStageField::of_any_value(Stage::OneB, FieldPlace::Step, "spawn"),
-    LaterStageField::new(
-        Stage::OneV,
-        FieldPlace::Step,
-        "when",
-        FieldForm::CommandList,
-    ),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Gate, "retry_flaky"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "snapshot"),
     LaterStageField::of_any_value(Stage::OneV, FieldPlace::Worktree, "restore"),

@@ -6,5 +6,6 @@ pub enum CheckKind {
     Quick,
     BaseGate,
     TestCount,
+    Condition,
     Readiness,
 }

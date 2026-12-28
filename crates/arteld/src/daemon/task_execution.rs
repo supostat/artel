@@ -203,6 +203,9 @@ impl Daemon {
             Some(Effect::PrepareCopy) => self.prepare_copy(task),
             Some(Effect::RunBaseGate { commands }) => self.run_base_gate(task, commands),
             Some(Effect::CountTests { command }) => self.count_tests(task, command),
+            Some(Effect::CheckCondition { step, commands }) => {
+                self.check_condition(task, step, commands)
+            }
             Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),

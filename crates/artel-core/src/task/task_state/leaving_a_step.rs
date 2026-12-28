@@ -9,7 +9,7 @@ use super::super::step_phase::StepPhase;
 use super::super::step_visit::StepVisit;
 use super::super::sync_after_check::SyncAfterCheck;
 use super::super::turn_course::TurnCourse;
-use super::super::{HarnessNote, Remark, TaskCommandRefusal};
+use super::super::{HarnessNote, Remark, SkippedStep, TaskCommandRefusal};
 use super::TaskState;
 
 impl TaskState {
@@ -56,26 +56,31 @@ impl TaskState {
         if !self.is_written_on_the_current_step(occurrence) {
             return;
         }
+        self.give_up_the_condition_that_has_not_begun();
         if let Activity::OnStep(visit) = &mut self.activity {
-            visit.leave = Some(PendingLeave::Requested(leave.clone()));
+            visit.leave = Some(PendingLeave::asked_by_the_human(leave));
         }
     }
 
     pub(super) fn next_move_of_the_leave(&self, time: Timestamp) -> Option<Occurrence> {
         let visit = self.visit()?;
         let leave_of_the_step = match visit.leave.as_ref()? {
-            PendingLeave::Requested(_) if visit.phase.runs_work_to_stop_before_a_leave() => {
+            PendingLeave::Skip { .. } | PendingLeave::Return { .. }
+                if visit.phase.runs_work_to_stop_before_a_leave() =>
+            {
                 return self.stop_of_the_work_before_the_leave(visit, time);
             }
-            PendingLeave::Requested(StepLeave::Return { to, .. }) => {
-                EventKind::StepReturned { to: to.clone() }
+            PendingLeave::Return { to, .. } => EventKind::StepReturned { to: to.clone() },
+            PendingLeave::Skip { .. } if self.is_on_the_last_step() => return None,
+            PendingLeave::ChecksBeforeTheSkip { .. }
+                if !matches!(visit.phase, StepPhase::Passing(_)) =>
+            {
+                return None;
             }
-            PendingLeave::Requested(StepLeave::Skip) if self.is_on_the_last_step() => return None,
-            PendingLeave::Requested(StepLeave::Skip) => EventKind::StepSkipped,
-            PendingLeave::ChecksBeforeTheSkip if matches!(visit.phase, StepPhase::Passing(_)) => {
-                EventKind::StepSkipped
-            }
-            PendingLeave::ChecksBeforeTheSkip => return None,
+            PendingLeave::Skip { unmet_condition }
+            | PendingLeave::ChecksBeforeTheSkip { unmet_condition } => EventKind::StepSkipped {
+                unmet_condition: unmet_condition.clone(),
+            },
         };
         Some(self.occurrence_on_current_step(time, leave_of_the_step))
     }
@@ -106,15 +111,22 @@ impl TaskState {
         let Some(visit) = self.visit().cloned() else {
             return;
         };
-        match (&visit.leave, &visit.phase) {
-            (Some(PendingLeave::Requested(StepLeave::Skip)), _) => {}
-            (Some(PendingLeave::ChecksBeforeTheSkip), StepPhase::Passing(accepted)) => {
+        let unmet_condition = match (&visit.leave, &visit.phase) {
+            (Some(PendingLeave::Skip { unmet_condition }), _) => unmet_condition.clone(),
+            (
+                Some(PendingLeave::ChecksBeforeTheSkip { unmet_condition }),
+                StepPhase::Passing(accepted),
+            ) => {
                 self.compare_from_now_on_with(accepted);
+                unmet_condition.clone()
             }
             _ => return,
-        }
+        };
         let mut skipped_steps = visit.skipped_steps_the_agent_has_not_heard_of();
-        skipped_steps.push(self.steps[visit.step].id.clone());
+        skipped_steps.push(SkippedStep {
+            step: self.steps[visit.step].id.clone(),
+            unmet_condition,
+        });
         self.questions.clear();
         self.remarks.clear();
         let next_step = visit.step + 1;
@@ -126,6 +138,7 @@ impl TaskState {
             Activity::Entering {
                 step: next_step,
                 opening_notes,
+                checks_the_condition: true,
             }
         } else {
             Activity::Closing {
@@ -138,7 +151,7 @@ impl TaskState {
         let Some(visit) = self.visit().cloned() else {
             return;
         };
-        let Some(PendingLeave::Requested(StepLeave::Return { to, remark })) = &visit.leave else {
+        let Some(PendingLeave::Return { to, remark }) = &visit.leave else {
             return;
         };
         let Some(return_step) = self.steps.iter().position(|step| &step.id == to) else {
@@ -165,6 +178,7 @@ impl TaskState {
         self.activity = Activity::Entering {
             step: return_step,
             opening_notes,
+            checks_the_condition: false,
         };
     }
 
@@ -173,13 +187,13 @@ impl TaskState {
         return_step: usize,
         visit: &StepVisit,
     ) -> Option<HarnessNote> {
-        let steps: Vec<String> = visit
+        let steps: Vec<SkippedStep> = visit
             .skipped_steps_the_agent_has_not_heard_of()
             .into_iter()
             .filter(|skipped| {
                 self.steps[..return_step]
                     .iter()
-                    .any(|step| &step.id == skipped)
+                    .any(|step| step.id == skipped.step)
             })
             .collect();
         (!steps.is_empty()).then_some(HarnessNote::StepsSkipped { steps })
@@ -190,7 +204,7 @@ impl TaskState {
             return;
         };
         match &visit.leave {
-            Some(PendingLeave::Requested(StepLeave::Skip))
+            Some(PendingLeave::Skip { unmet_condition })
                 if self.is_on_the_last_step()
                     && self.copy == CopyState::Ready
                     && !visit.phase.runs_work_to_stop_before_a_leave() =>
@@ -198,10 +212,10 @@ impl TaskState {
                 if self.holds_unsent_messages() {
                     self.stay_on_the_last_step();
                 } else {
-                    self.start_the_checks_before_the_skip();
+                    self.start_the_checks_before_the_skip(unmet_condition.clone());
                 }
             }
-            Some(PendingLeave::ChecksBeforeTheSkip)
+            Some(PendingLeave::ChecksBeforeTheSkip { .. })
                 if matches!(visit.phase, StepPhase::Standing { .. }) =>
             {
                 self.stay_on_the_last_step();
@@ -210,12 +224,12 @@ impl TaskState {
         }
     }
 
-    fn start_the_checks_before_the_skip(&mut self) {
+    fn start_the_checks_before_the_skip(&mut self, unmet_condition: Option<String>) {
         self.questions.clear();
         self.leave_the_used_up_attempt_behind();
         self.give_up_the_branch_check_after_the_gate();
         if let Activity::OnStep(visit) = &mut self.activity {
-            visit.leave = Some(PendingLeave::ChecksBeforeTheSkip);
+            visit.leave = Some(PendingLeave::ChecksBeforeTheSkip { unmet_condition });
         }
         let phase = if self.branch_the_step_has_to_leave_ready().is_some() {
             StepPhase::BranchCheckRunning {
@@ -250,14 +264,31 @@ impl TaskState {
     }
 
     fn stay_on_the_last_step(&mut self) {
+        let begins_its_work_with_the_messages =
+            self.is_skipped_for_an_unmet_condition() && self.holds_unsent_messages();
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.leave = None;
-            if visit.phase == StepPhase::QUIET {
+            if visit.phase == StepPhase::QUIET && !begins_its_work_with_the_messages {
                 visit.phase = StepPhase::Standing {
                     cause: Standstill::StoppedByTheHuman,
                 };
             }
         }
+    }
+
+    fn is_skipped_for_an_unmet_condition(&self) -> bool {
+        self.visit().is_some_and(|visit| {
+            matches!(
+                visit.leave,
+                Some(
+                    PendingLeave::Skip {
+                        unmet_condition: Some(_)
+                    } | PendingLeave::ChecksBeforeTheSkip {
+                        unmet_condition: Some(_)
+                    }
+                )
+            )
+        })
     }
 
     pub(super) fn is_on_the_last_step(&self) -> bool {
@@ -270,12 +301,17 @@ impl TaskState {
     }
 
     pub(super) fn is_asked_to_leave_the_step_at_once(&self) -> bool {
-        self.visit()
-            .is_some_and(|visit| matches!(visit.leave, Some(PendingLeave::Requested(_))))
+        self.visit().is_some_and(|visit| {
+            matches!(
+                visit.leave,
+                Some(PendingLeave::Skip { .. } | PendingLeave::Return { .. })
+            )
+        })
     }
 
     pub(super) fn checks_the_last_step_before_its_skip(&self) -> bool {
-        self.visit()
-            .is_some_and(|visit| visit.leave == Some(PendingLeave::ChecksBeforeTheSkip))
+        self.visit().is_some_and(|visit| {
+            matches!(visit.leave, Some(PendingLeave::ChecksBeforeTheSkip { .. }))
+        })
     }
 }

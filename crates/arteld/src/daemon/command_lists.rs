@@ -29,6 +29,21 @@ impl Daemon {
         )
     }
 
+    pub(super) fn check_condition(
+        &mut self,
+        task: &TaskAddress,
+        step: String,
+        commands: Vec<String>,
+    ) -> Result<(), DaemonError> {
+        let time_limit_of_a_command = self.project_settings(&task.project)?.gate_timeout();
+        self.run_commands(
+            task,
+            CommandPurpose::Condition { step },
+            commands,
+            CommandTimeLimit::OfEachCommand(time_limit_of_a_command),
+        )
+    }
+
     pub(super) fn count_tests(
         &mut self,
         task: &TaskAddress,
@@ -118,9 +133,15 @@ impl Daemon {
         pid: u32,
         started_at: Option<Timestamp>,
     ) -> Result<(), DaemonError> {
-        let command_started = match purpose {
+        let command_started = match &purpose {
             CommandPurpose::BaseGate => EventKind::CheckCommandStarted {
                 check: CheckKind::BaseGate,
+                command,
+                pid,
+                started_at,
+            },
+            CommandPurpose::Condition { .. } => EventKind::CheckCommandStarted {
+                check: CheckKind::Condition,
                 command,
                 pid,
                 started_at,
@@ -176,6 +197,12 @@ impl Daemon {
                     timed_out,
                     duration_milliseconds,
                 },
+                CommandPurpose::Condition { .. } => TaskCommand::RecordConditionCommand {
+                    command,
+                    exit_code,
+                    timed_out,
+                    duration_milliseconds,
+                },
                 CommandPurpose::Gate { attempt } => TaskCommand::RecordGateCommand {
                     attempt,
                     command,
@@ -201,9 +228,16 @@ impl Daemon {
             self.handle(task, result, Some(output.as_bytes()))?;
             return Ok(());
         }
-        let result_of_a_stopped_list = match purpose {
+        let result_of_a_stopped_list = match &purpose {
             CommandPurpose::BaseGate => EventKind::CheckCommandFinished {
                 check: CheckKind::BaseGate,
+                command,
+                exit_code,
+                timed_out,
+                tests,
+            },
+            CommandPurpose::Condition { .. } => EventKind::CheckCommandFinished {
+                check: CheckKind::Condition,
                 command,
                 exit_code,
                 timed_out,
@@ -253,6 +287,7 @@ impl Daemon {
             run.work = None;
             let result = match purpose {
                 CommandPurpose::BaseGate => TaskCommand::RecordBaseGateFinished { passed },
+                CommandPurpose::Condition { .. } => TaskCommand::RecordConditionFinished { passed },
                 CommandPurpose::Gate { attempt } => {
                     TaskCommand::RecordGateFinished { attempt, passed }
                 }
@@ -264,9 +299,13 @@ impl Daemon {
             self.handle(task, result, None)?;
             return Ok(());
         }
-        let result_of_a_stopped_list = match purpose {
+        let result_of_a_stopped_list = match &purpose {
             CommandPurpose::BaseGate => EventKind::CheckFinished {
                 check: CheckKind::BaseGate,
+                passed,
+            },
+            CommandPurpose::Condition { .. } => EventKind::CheckFinished {
+                check: CheckKind::Condition,
                 passed,
             },
             CommandPurpose::Gate { .. } => EventKind::GateFinished { passed },

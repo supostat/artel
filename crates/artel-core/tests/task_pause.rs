@@ -249,7 +249,12 @@ fn step_skipped_on_pause_gives_way_to_the_next_one_whose_turn_waits() {
 
     assert_eq!(
         kinds(&events)[1..],
-        [EventKind::StepSkipped, EventKind::StepEntered]
+        [
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
+            EventKind::StepEntered
+        ]
     );
     assert_eq!(current_step_of(&task), Some("implement"));
     assert!(task.state().is_paused());
@@ -279,7 +284,12 @@ fn last_step_skipped_on_pause_closes_the_task_only_after_the_pause() {
     );
     assert_eq!(
         kinds(&events_after_the_pause)[..2],
-        [EventKind::TaskResumed, EventKind::StepSkipped]
+        [
+            EventKind::TaskResumed,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            }
+        ]
     );
     assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
     assert!(!task.state().skips_its_last_step_after_the_pause());

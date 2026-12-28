@@ -1,4 +1,4 @@
-use artel_proto::{EventKind, Occurrence, StepLeave, TaskStep};
+use artel_proto::{EventKind, Occurrence, TaskStep};
 use jiff::Timestamp;
 
 use super::super::TaskCommandRefusal;
@@ -151,8 +151,9 @@ impl TaskState {
         if let Activity::OnStep(visit) = &mut self.activity
             && !is_still_the_last_step
             && !matches!(visit.phase, StepPhase::Passing(_))
+            && let Some(PendingLeave::ChecksBeforeTheSkip { unmet_condition }) = visit.leave.clone()
         {
-            visit.leave = Some(PendingLeave::Requested(StepLeave::Skip));
+            visit.leave = Some(PendingLeave::Skip { unmet_condition });
         }
     }
 

@@ -13,6 +13,12 @@ use super::{BranchObstacle, FailedCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StepPhase {
+    ConditionRunning {
+        failed_command: Option<FailedCommand>,
+    },
+    AtUnknownCondition {
+        broken_command: Option<FailedCommand>,
+    },
     Standing {
         cause: Standstill,
     },
@@ -69,7 +75,8 @@ impl StepPhase {
     pub(super) fn runs_work_to_stop_before_a_leave(&self) -> bool {
         matches!(
             self,
-            Self::TurnRunning { .. }
+            Self::ConditionRunning { .. }
+                | Self::TurnRunning { .. }
                 | Self::TurnOrphaned { .. }
                 | Self::QuickCheckRunning(_)
                 | Self::BranchSyncRunning { .. }
@@ -97,6 +104,7 @@ impl StepPhase {
 
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
+            Self::AtUnknownCondition { .. } => Some(AttentionSubject::ConditionUnknown),
             Self::AtBranchBehind { .. } => Some(AttentionSubject::BranchBehind),
             Self::AtBranchNotReady { .. } => Some(AttentionSubject::BranchNotReady),
             Self::AtGateProtection(_) => Some(AttentionSubject::GateProtection),
@@ -126,6 +134,7 @@ impl StepPhase {
                     | Standstill::ProviderPause { .. }
                     | Standstill::ProviderUnavailable,
             }
+            | Self::ConditionRunning { .. }
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }
             | Self::QuickCheckRunning(_)

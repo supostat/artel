@@ -40,7 +40,7 @@ impl CommandListRun {
         let command_list_thread = CommandListThread {
             task,
             serial,
-            purpose,
+            purpose: purpose.clone(),
             commands_to_run,
             reports,
             stop: Arc::clone(&stop),
@@ -57,8 +57,8 @@ impl CommandListRun {
         self.serial
     }
 
-    pub fn purpose(&self) -> CommandPurpose {
-        self.purpose
+    pub fn purpose(&self) -> &CommandPurpose {
+        &self.purpose
     }
 }
 
@@ -80,6 +80,7 @@ impl CommandListThread {
             let is_green = match self.purpose {
                 CommandPurpose::TestCount => finished_command.tests.is_some(),
                 CommandPurpose::BaseGate
+                | CommandPurpose::Condition { .. }
                 | CommandPurpose::Gate { .. }
                 | CommandPurpose::QuickCheck { .. } => finished_command.exit_code == Some(0),
             };
@@ -87,11 +88,13 @@ impl CommandListThread {
             passed &= is_green;
             self.report(WorkNews::CommandFinished {
                 command_list: self.serial,
-                purpose: self.purpose,
+                purpose: self.purpose.clone(),
                 finished_command,
             });
             match self.purpose {
-                CommandPurpose::Gate { .. } if !is_green => break,
+                CommandPurpose::Condition { .. } | CommandPurpose::Gate { .. } if !is_green => {
+                    break;
+                }
                 CommandPurpose::BaseGate
                 | CommandPurpose::QuickCheck { .. }
                 | CommandPurpose::TestCount
@@ -101,6 +104,7 @@ impl CommandListThread {
                 }
                 CommandPurpose::QuickCheck { .. } if timed_out => break,
                 CommandPurpose::BaseGate
+                | CommandPurpose::Condition { .. }
                 | CommandPurpose::Gate { .. }
                 | CommandPurpose::QuickCheck { .. }
                 | CommandPurpose::TestCount => {}
@@ -108,7 +112,7 @@ impl CommandListThread {
         }
         self.report(WorkNews::CommandListFinished {
             command_list: self.serial,
-            purpose: self.purpose,
+            purpose: self.purpose.clone(),
             passed,
         });
     }
@@ -132,7 +136,7 @@ impl CommandListThread {
         shell_command_run.run(|pid, started_at| {
             self.report(WorkNews::CommandStarted {
                 command_list: self.serial,
-                purpose: self.purpose,
+                purpose: self.purpose.clone(),
                 command: command.to_owned(),
                 pid,
                 started_at,

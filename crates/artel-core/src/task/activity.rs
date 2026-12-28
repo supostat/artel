@@ -8,6 +8,7 @@ pub(super) enum Activity {
     Entering {
         step: usize,
         opening_notes: Vec<HarnessNote>,
+        checks_the_condition: bool,
     },
     OnStep(Box<StepVisit>),
     Closing {

@@ -2,7 +2,8 @@ mod task_in_journal;
 
 use artel_core::attention::{AgentQuestion, AttentionAnswer, DecisionPoint, PermissionRequest};
 use artel_core::task::{
-    Effect, HarnessNote, ReadySignal, Remark, TaskCommand, TaskCommandRefusal, TurnPrompt,
+    Effect, HarnessNote, ReadySignal, Remark, SkippedStep, TaskCommand, TaskCommandRefusal,
+    TurnPrompt,
 };
 use artel_proto::{
     AttentionReason, BranchLag, CheckKind, CheckedBranch, Event, EventKind, FinishedSync,
@@ -151,7 +152,13 @@ fn instruction(text: &str) -> HarnessNote {
 
 fn skipped(steps: &[&str]) -> HarnessNote {
     HarnessNote::StepsSkipped {
-        steps: owned(steps),
+        steps: steps
+            .iter()
+            .map(|step| SkippedStep {
+                step: (*step).to_owned(),
+                unmet_condition: None,
+            })
+            .collect(),
     }
 }
 
@@ -323,7 +330,9 @@ fn skipped_step_gives_way_to_the_next_one_which_begins_with_a_word_about_it() {
         kinds(&events),
         [
             requested_skip(),
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered
         ]
     );
@@ -499,7 +508,9 @@ fn step_is_left_only_after_its_turn_has_ended() {
         &kinds(&events)[..],
         [
             EventKind::TurnEnded { .. },
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     ));
@@ -558,7 +569,9 @@ fn gate_of_a_step_being_left_is_cancelled() {
         [
             requested_skip(),
             EventKind::GateCancelled,
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     );
@@ -581,7 +594,9 @@ fn quick_check_of_a_step_being_left_is_cancelled() {
             EventKind::CheckCancelled {
                 check: CheckKind::Quick
             },
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     );
@@ -603,7 +618,9 @@ fn count_of_the_tests_of_a_step_being_left_is_cancelled() {
             EventKind::CheckCancelled {
                 check: CheckKind::TestCount
             },
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     );
@@ -621,7 +638,9 @@ fn sync_of_a_step_being_left_is_cancelled() {
         [
             requested_skip(),
             EventKind::BranchSyncCancelled,
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     );
@@ -641,7 +660,9 @@ fn restart_of_the_daemon_completes_the_leave_and_keeps_the_words_of_the_cut_turn
         [
             EventKind::DaemonStarted,
             PLAIN_INTERRUPTION,
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     );
@@ -698,7 +719,9 @@ fn base_gate_goes_on_when_the_step_is_skipped() {
         kinds(&events),
         [
             requested_skip(),
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered
         ]
     );
@@ -807,7 +830,9 @@ fn last_step_is_skipped_without_its_gate_and_its_approval() {
         &kinds(&events)[..],
         [
             EventKind::StepChecked { .. },
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::TaskClosed {
                 outcome: TaskOutcome::Done,
                 steps: 0,
@@ -1160,7 +1185,9 @@ fn question_and_permission_request_of_the_left_step_are_closed_at_once() {
         &kinds(&events)[..],
         [
             EventKind::TurnEnded { .. },
-            EventKind::StepSkipped,
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
             EventKind::StepEntered,
         ]
     ));

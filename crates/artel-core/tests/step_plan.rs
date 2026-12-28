@@ -33,6 +33,7 @@ quick = []
 [[step]]
 id = "implement"
 instruction = "Реализуй план:\n\n1. код\n2. тесты"
+when = ["test -d migrations", "grep -q \"x y\" 'file'"]
 gate = ["make test", "grep -q \"x y\" 'file'"]
 timeout = "90s"
 max_attempts = 5
@@ -163,6 +164,14 @@ fn plan_with(task: &TaskInJournal, before: &str, after: &str) -> String {
 fn replace_in_the_plan(task: &mut TaskInJournal, before: &str, after: &str) -> Vec<EventKind> {
     let plan = plan_with(task, before, after);
     change_steps(task, &plan).unwrap()
+}
+
+fn give_the_next_step_a_condition(task: &mut TaskInJournal) {
+    replace_in_the_plan(
+        task,
+        "id = \"polish\"\n",
+        "id = \"polish\"\nwhen = [\"make changed\"]\n",
+    );
 }
 
 fn add_a_step(task: &mut TaskInJournal) -> Vec<EventKind> {
@@ -352,6 +361,10 @@ fn printed_plan_is_taken_back_without_a_change() {
 
     assert_eq!(read.steps, steps, "{printed}");
     assert_eq!(steps[1].quick, ["make quick"]);
+    assert_eq!(
+        steps[1].when,
+        ["test -d migrations", "grep -q \"x y\" 'file'"]
+    );
     assert_eq!(events, []);
 }
 
@@ -371,6 +384,7 @@ timeout = "90s"
 [[step]]
 id = "check"
 instruction = "Проверь."
+when = ["test -d migrations", "make changed"]
 approve = true
 on_fail = "implement"
 max_returns = 1
@@ -416,6 +430,7 @@ instruction = """
 id = "check"
 role = "implement"
 mode = "auto"
+when = ["test -d migrations", "make changed"]
 gate = []
 quick = []
 approve = true
@@ -466,6 +481,40 @@ fn steps_after_the_current_one_are_added_moved_changed_and_removed() {
 }
 
 #[test]
+fn condition_is_added_changed_and_taken_away_at_the_steps_that_wait() {
+    let mut task = task_on_its_second_step();
+    let condition_of_the_next_step = |task: &TaskInJournal| task.state().steps()[2].when.clone();
+
+    give_the_next_step_a_condition(&mut task);
+    let added = condition_of_the_next_step(&task);
+    replace_in_the_plan(&mut task, "[\"make changed\"]", "[\"test -d migrations\"]");
+    let changed = condition_of_the_next_step(&task);
+    replace_in_the_plan(&mut task, "when = [\"test -d migrations\"]\n", "");
+    let taken_away = condition_of_the_next_step(&task);
+
+    assert_eq!(added, ["make changed"]);
+    assert_eq!(changed, ["test -d migrations"]);
+    assert_eq!(taken_away, Vec::<String>::new());
+}
+
+#[test]
+fn condition_given_to_a_waiting_step_is_checked_when_the_task_reaches_it() {
+    let mut task = task_on_its_second_step();
+    give_the_next_step_a_condition(&mut task);
+
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.finish_the_gate(true);
+
+    assert_eq!(
+        task.only_effect(),
+        Effect::CheckCondition {
+            step: "polish".to_owned(),
+            commands: owned(&["make changed"]),
+        }
+    );
+}
+
+#[test]
 fn removed_steps_are_never_entered_and_the_task_closes_after_the_current_one() {
     let mut task = task_on_its_second_step();
     remove_the_step(&mut task, "polish");
@@ -508,6 +557,17 @@ fn steps_already_reached_keep_their_places_and_the_refusal_names_the_step_and_th
             },
         ),
         (
+            printed.replace(
+                "id = \"plan\"\n",
+                "id = \"plan\"\nwhen = [\"make changed\"]\n",
+            ),
+            TaskCommandRefusal::FinishedStepCannotChange {
+                task: TASK_NUMBER,
+                step: "plan".to_owned(),
+                field: "when",
+            },
+        ),
+        (
             joined(head, &[implement, polish, docs]),
             stays_in_its_place("plan"),
         ),
@@ -525,7 +585,7 @@ fn steps_already_reached_keep_their_places_and_the_refusal_names_the_step_and_th
 }
 
 #[test]
-fn current_step_keeps_its_instruction_role_mode_and_approval() {
+fn current_step_keeps_its_instruction_role_mode_condition_and_approval() {
     let mut task = task_before_its_first_turn(APPROVED_GATE);
     let state_before = task.state().clone();
 
@@ -533,6 +593,11 @@ fn current_step_keeps_its_instruction_role_mode_and_approval() {
         ("\"Реализуй.\"", "\"Реализуй иначе.\"", "instruction"),
         ("role = \"implement\"", "role = \"review\"", "role"),
         ("mode = \"auto\"", "mode = \"dialog\"", "mode"),
+        (
+            "mode = \"auto\"",
+            "mode = \"auto\"\nwhen = [\"make changed\"]",
+            "when",
+        ),
         ("approve = true\n", "", "approve"),
         (
             "approve = true",
@@ -839,7 +904,12 @@ fn step_added_after_a_skipped_last_one_lets_the_skip_go_on_at_once() {
     assert_eq!(check_before_the_skip, check_of_the_branch());
     assert_eq!(
         events[1..],
-        [EventKind::StepSkipped, EventKind::StepEntered]
+        [
+            EventKind::StepSkipped {
+                unmet_condition: None
+            },
+            EventKind::StepEntered
+        ]
     );
     assert_eq!(current_step_of(&task), "extra");
 }

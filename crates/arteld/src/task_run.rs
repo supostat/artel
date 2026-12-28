@@ -125,17 +125,21 @@ impl TaskRun {
                 Some(Effect::StartTurn { turn: due, .. }),
             ) => turn == due,
             (Some(Work::RunningCommands(command_list)), Some(Effect::RunBaseGate { .. })) => {
-                command_list.purpose() == CommandPurpose::BaseGate
+                command_list.purpose() == &CommandPurpose::BaseGate
             }
+            (
+                Some(Work::RunningCommands(command_list)),
+                Some(Effect::CheckCondition { step, .. }),
+            ) => command_list.purpose() == &CommandPurpose::Condition { step: step.clone() },
             (Some(Work::RunningCommands(command_list)), Some(Effect::RunGate { attempt, .. })) => {
-                command_list.purpose() == CommandPurpose::Gate { attempt: *attempt }
+                command_list.purpose() == &CommandPurpose::Gate { attempt: *attempt }
             }
             (
                 Some(Work::RunningCommands(command_list)),
                 Some(Effect::RunQuickCheck { turn, .. }),
-            ) => command_list.purpose() == CommandPurpose::QuickCheck { turn: *turn },
+            ) => command_list.purpose() == &CommandPurpose::QuickCheck { turn: *turn },
             (Some(Work::RunningCommands(command_list)), Some(Effect::CountTests { .. })) => {
-                command_list.purpose() == CommandPurpose::TestCount
+                command_list.purpose() == &CommandPurpose::TestCount
             }
             (Some(Work::CheckingBranch { .. }), Some(Effect::CheckBranch { .. }))
             | (Some(Work::CheckingStep { .. }), Some(Effect::CheckStep { .. })) => true,

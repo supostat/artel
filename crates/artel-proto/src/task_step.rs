@@ -8,6 +8,8 @@ pub struct TaskStep {
     pub instruction: String,
     pub mode: StepMode,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
     pub gate: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quick: Vec<String>,

@@ -52,7 +52,10 @@ pub enum EventKind {
         to: String,
     },
     StepLeaveRequested(StepLeave),
-    StepSkipped,
+    StepSkipped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unmet_condition: Option<String>,
+    },
     TaskPaused,
     TaskResumed,
     StepsChanged {
