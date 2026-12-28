@@ -529,7 +529,8 @@ async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_c
 
     assert_eq!(
         without_remarks,
-        "task web/1 has no remarks: add what the next task is to work on and reopen it then"
+        "task web/1 has no remarks: say what the next task is to work on with \
+         `artel review remark web/1 TEXT`, then reopen it"
     );
     assert!(
         with_an_unknown_template.contains("ghost"),

@@ -122,7 +122,10 @@ pub enum DaemonError {
     },
     #[error("task {task} has no branch to go on with: it was closed before its copy was created")]
     TaskWithoutBranch { task: TaskAddress },
-    #[error("task {task} has no remarks: add what the next task is to work on and reopen it then")]
+    #[error(
+        "task {task} has no remarks: say what the next task is to work on with \
+         `artel review remark {task} TEXT`, then reopen it"
+    )]
     NoRemarksToWorkOn { task: TaskAddress },
     #[error(
         "the files of task {task} cannot be carried over to a new one: {obstacle}. \

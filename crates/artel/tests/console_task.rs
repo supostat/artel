@@ -690,7 +690,8 @@ fn closed_task_with_remarks_is_reopened_and_both_tasks_show_the_link() {
         (
             Some(1),
             "artel: arteld refused: task web/1 has no remarks: \
-             add what the next task is to work on and reopen it then\n"
+             say what the next task is to work on with \
+             `artel review remark web/1 TEXT`, then reopen it\n"
         )
     );
     assert_eq!(remarked, "web/1\tdone\tAdd the cursor\n");
