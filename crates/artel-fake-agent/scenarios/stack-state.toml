@@ -1,0 +1,59 @@
+load_session = true
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Add the table of the subscribers."]
+
+[[turn.action]]
+write_file = { path = "migrations/2.sql", content = "create table subscribers;\n" }
+
+[[turn.action]]
+run = "cat migrations/2.sql >> base.sql"
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the subscribers'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "Migration 2 adds the subscribers." } }
+
+[[turn]]
+expect = ["Give every subscriber a cursor."]
+
+[[turn.action]]
+write_file = { path = "migrations/3.sql", content = "alter table subscribers add cursor;\n" }
+
+[[turn.action]]
+run = "cat migrations/3.sql >> base.sql"
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "half of the notes\n" }
+
+[[turn]]
+expect = ["The turn ended without a ready signal"]
+
+[[turn.action]]
+write_file = { path = "migrations/4.sql", content = "drop table subscribers;\n" }
+
+[[turn.action]]
+run = "cat migrations/4.sql >> base.sql"
+
+[[turn.action]]
+run = "rm notes.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Drop the subscribers'"
+
+[[turn]]
+expect = ["Keep the subscribers and apply migration 3 again"]
+
+[[turn.action]]
+run = "cat migrations/3.sql >> base.sql"
+
+[[turn.action]]
+write_file = { path = "notes.txt", content = "notes of the cursor\n" }
+
+[[turn.action]]
+run = "git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Describe the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "Every subscriber has a cursor." } }
