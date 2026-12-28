@@ -57,6 +57,7 @@ impl TaskState {
             return;
         }
         self.give_up_the_condition_that_has_not_begun();
+        self.give_up_the_stack_snapshot_that_has_not_begun();
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.leave = Some(PendingLeave::asked_by_the_human(leave));
         }

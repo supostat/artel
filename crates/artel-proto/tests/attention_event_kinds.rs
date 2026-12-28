@@ -44,6 +44,10 @@ fn every_reason_of_attention_is_written_in_snake_case() {
         (AttentionReason::GateProtection, "gate_protection"),
         (AttentionReason::BaseGateRed, "base_gate_red"),
         (AttentionReason::ConditionUnknown, "condition_unknown"),
+        (
+            AttentionReason::StackSnapshotFailed,
+            "stack_snapshot_failed",
+        ),
         (AttentionReason::BranchNotReady, "branch_not_ready"),
         (AttentionReason::BranchBehind, "branch_behind"),
     ] {

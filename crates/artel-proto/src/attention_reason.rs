@@ -19,6 +19,7 @@ pub enum AttentionReason {
     GateProtection,
     BaseGateRed,
     ConditionUnknown,
+    StackSnapshotFailed,
     BranchNotReady,
     BranchBehind,
 }

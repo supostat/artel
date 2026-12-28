@@ -18,6 +18,7 @@ mod roles;
 mod safety_settings;
 mod settings_error;
 mod shared_settings;
+mod stack_state_commands;
 mod stage;
 mod table_reader;
 mod time_limit;
@@ -38,6 +39,7 @@ pub use role::Role;
 pub use roles::Roles;
 pub use settings_error::SettingsError;
 pub use shared_settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
+pub use stack_state_commands::StackStateCommands;
 pub use stage::Stage;
 
 pub(crate) use named_variables::can_be_named_in_a_list;

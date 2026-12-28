@@ -427,6 +427,10 @@ impl Daemon {
             | AttentionMatter::ConditionUnknown {
                 decision_point,
                 output,
+            }
+            | AttentionMatter::StackSnapshotFailed {
+                decision_point,
+                output,
             } => {
                 show_decision_point(&mut listed, decision_point);
                 if let Some(output) = self.text_of_body(task, output)? {

@@ -3,6 +3,7 @@ use jiff::Timestamp;
 
 use super::attention_subject::AttentionSubject;
 use super::quick_check::QuickCheck;
+use super::stack_commands_failure::StackCommandsFailure;
 use super::standstill::Standstill;
 use super::step_check::StepCheck;
 use super::sync_after_check::SyncAfterCheck;
@@ -18,6 +19,14 @@ pub(super) enum StepPhase {
     },
     AtUnknownCondition {
         broken_command: Option<FailedCommand>,
+    },
+    StackSnapshotRunning {
+        failed_command: Option<FailedCommand>,
+        then: Standstill,
+    },
+    AtFailedStackSnapshot {
+        failure: StackCommandsFailure,
+        then: Standstill,
     },
     Standing {
         cause: Standstill,
@@ -76,6 +85,7 @@ impl StepPhase {
         matches!(
             self,
             Self::ConditionRunning { .. }
+                | Self::StackSnapshotRunning { .. }
                 | Self::TurnRunning { .. }
                 | Self::TurnOrphaned { .. }
                 | Self::QuickCheckRunning(_)
@@ -105,6 +115,7 @@ impl StepPhase {
     pub(super) fn awaited_subject(&self) -> Option<AttentionSubject> {
         match self {
             Self::AtUnknownCondition { .. } => Some(AttentionSubject::ConditionUnknown),
+            Self::AtFailedStackSnapshot { .. } => Some(AttentionSubject::StackSnapshotFailed),
             Self::AtBranchBehind { .. } => Some(AttentionSubject::BranchBehind),
             Self::AtBranchNotReady { .. } => Some(AttentionSubject::BranchNotReady),
             Self::AtGateProtection(_) => Some(AttentionSubject::GateProtection),
@@ -135,6 +146,7 @@ impl StepPhase {
                     | Standstill::ProviderUnavailable,
             }
             | Self::ConditionRunning { .. }
+            | Self::StackSnapshotRunning { .. }
             | Self::TurnRunning { .. }
             | Self::TurnOrphaned { .. }
             | Self::QuickCheckRunning(_)

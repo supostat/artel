@@ -22,9 +22,11 @@ use crate::agent_session::AgentSession;
 use crate::branch_for_the_copy::BranchForTheCopy;
 use crate::branch_point::BranchPoint;
 use crate::changes_of_the_copy::ChangesOfTheCopy;
+use crate::command_list_run::wait_for_the_end_of;
 use crate::copy_preparation::{CopyInTheJournal, CopyPreparation};
 use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
+use crate::empty_private_folder::remove_the_folder_if_it_is_there;
 use crate::finished_copy_script::FinishedCopyScript;
 use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
@@ -213,6 +215,7 @@ impl Daemon {
             Some(Effect::CheckCondition { step, commands }) => {
                 self.check_condition(task, step, commands)
             }
+            Some(Effect::SaveStackState { number }) => self.save_stack_state(task, number),
             Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
             Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
             Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
@@ -299,14 +302,21 @@ impl Daemon {
         let copies = self.copies_of(&task.project)?;
         let environment = self.environment_of_commands(&task.project)?;
         let time_limit = self.project_settings(&task.project)?.copy_script_timeout();
+        let stack_states = self
+            .data_directory
+            .project_directory(&task.project)?
+            .stack_states_of_task(task.task);
         let reports = self.reports.clone();
         let (teardown, watch) =
             CopyScriptRun::with_its_watch(time_limit, self.launcher_of_commands(task));
-        self.run_mut(task)?.work = Some(Work::FoldingCopy {
+        let run = self.run_mut(task)?;
+        run.work = Some(Work::FoldingCopy {
             _teardown_ends_when_dropped: teardown,
         });
+        let last_command_list = run.last_command_list.take();
         let task = task.clone();
         thread::spawn(move || {
+            wait_for_the_end_of(last_command_list);
             let teardown = copy_of_task(&copies, task.task)
                 .and_then(|copy| {
                     FinishedCopyScript::of(&copy, copies.teardown(), &environment, &watch)
@@ -316,6 +326,13 @@ impl Daemon {
                         "teardown could not run: {failure}"
                     ))
                 });
+            let teardown = match remove_the_folder_if_it_is_there(&stack_states) {
+                Ok(()) => teardown,
+                Err(failure) => teardown.with_a_last_line(&format!(
+                    "the saved states of the stack in {} could not be removed: {failure}",
+                    stack_states.display()
+                )),
+            };
             let _daemon_may_be_stopping = reports.send(WorkReport {
                 task,
                 news: WorkNews::CopyFolded(teardown),

@@ -219,6 +219,17 @@ fn only_a_question_in_the_condition_of_a_step_belongs_to_a_later_stage() {
 }
 
 #[test]
+fn repeat_of_a_red_gate_is_the_only_field_left_for_the_stage_of_the_core() {
+    let fields_of_the_stage: Vec<(FieldPlace, &str)> = LATER_STAGE_FIELDS
+        .iter()
+        .filter(|later_stage_field| later_stage_field.stage() == Stage::OneV)
+        .map(|later_stage_field| (later_stage_field.place(), later_stage_field.name()))
+        .collect();
+
+    assert_eq!(fields_of_the_stage, [(FieldPlace::Gate, "retry_flaky")]);
+}
+
+#[test]
 fn secret_and_net_allow_of_the_safety_section_belong_to_the_fifth_stage() {
     let fields_of_the_section: Vec<(&str, Stage)> = LATER_STAGE_FIELDS
         .iter()

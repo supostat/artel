@@ -7,7 +7,8 @@ use super::gate_settings::GateSettings;
 use super::safety_settings::SafetySettings;
 use super::worktree_settings::WorktreeSettings;
 use super::{
-    CopyTerm, DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, TableReader,
+    CopyTerm, DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, StackStateCommands,
+    TableReader,
 };
 use crate::data_directory::ProjectDirectory;
 
@@ -89,6 +90,10 @@ impl ProjectSettings {
 
     pub fn copy_term(&self) -> Option<CopyTerm> {
         self.worktree.copy_term
+    }
+
+    pub fn stack_state_commands(&self) -> Option<&StackStateCommands> {
+        self.worktree.stack_state_commands.as_ref()
     }
 
     pub fn gate_output_tail(&self) -> u32 {

@@ -3,6 +3,8 @@ use std::path::{Component, Path, PathBuf};
 
 use super::DataDirectoryError;
 
+const STACK_STATES_BESIDE_THE_COPIES: &str = ".stack";
+
 #[derive(Debug, Clone)]
 pub struct ProjectDirectory {
     name: String,
@@ -44,6 +46,17 @@ impl ProjectDirectory {
 
     pub fn worktrees_directory(&self) -> PathBuf {
         self.root.join("worktrees")
+    }
+
+    pub fn stack_states_of_task(&self, task: u64) -> PathBuf {
+        self.worktrees_directory()
+            .join(STACK_STATES_BESIDE_THE_COPIES)
+            .join(task.to_string())
+    }
+
+    pub fn stack_state(&self, task: u64, number: u64) -> PathBuf {
+        self.stack_states_of_task(task)
+            .join(format!("{}-{task}-{number}", self.name))
     }
 }
 

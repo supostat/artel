@@ -28,6 +28,13 @@ impl FinishedCopyScript {
         })
     }
 
+    pub fn with_a_last_line(self, line: &str) -> Self {
+        Self {
+            output: output_with_a_hint(&self.output, Some(line)),
+            ..self
+        }
+    }
+
     pub fn that_could_not_run(failure: String) -> Self {
         Self {
             exit_code: None,

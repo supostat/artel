@@ -3,8 +3,8 @@ use artel_proto::{BranchLag, TaskStep};
 use super::{DecisionHandling, DecisionOption};
 use crate::settings::DecisionMode;
 use crate::task::{
-    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, ReadyBranchPurpose, TestCountFinding,
-    UnreadyBranch,
+    BranchObstacle, FailedCommand, FailedSync, MisplacedCopy, ReadyBranchPurpose,
+    StackCommandsFailure, TestCountFinding, UnreadyBranch,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +112,29 @@ impl DecisionPoint {
                  Nothing else is an answer."
                     .to_owned()
             }),
+        }
+    }
+
+    pub(crate) fn stack_snapshot_failed(step: &TaskStep, failure: &StackCommandsFailure) -> Self {
+        Self {
+            question: format!(
+                "The state of the stack was not saved at the start of step `{}`: {}. \
+                 Save it again, run the step without it or abandon the task?",
+                step.id,
+                failure.cause()
+            ),
+            options: vec![
+                DecisionOption::new(
+                    DecisionOption::CONTINUE,
+                    "Run the step without a saved state",
+                ),
+                DecisionOption::new(DecisionOption::RETRY, "Save the state again"),
+                DecisionOption::new(DecisionOption::ABANDON, "Abandon the task"),
+            ],
+            recommended: None,
+            rationale: Some(
+                "Without it a restore to a turn of this step returns only the files.".to_owned(),
+            ),
         }
     }
 

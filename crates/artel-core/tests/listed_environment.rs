@@ -3,6 +3,7 @@ mod loaded_settings;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
+use std::path::Path;
 
 use artel_core::environment::{ListedEnvironment, VARIABLES_PASSED_ALWAYS, output_with_a_hint};
 use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
@@ -305,11 +306,27 @@ fn variables_of_the_shell_and_of_the_harness_are_never_hinted_at() {
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_KEY_0",
         "ARTEL_AGENT",
+        "ARTEL_STACK_STATE",
     ];
     let environment = environment_of_commands("", &names.map(|name| (name, "set")));
 
     assert!(environment.not_passed().is_empty());
     assert_eq!(environment.hint_after_a_failure(&names.join(" ")), None);
+}
+
+#[test]
+fn folder_of_the_stack_state_reaches_only_the_commands_that_are_given_it() {
+    let of_the_daemon = [("PATH", "/bin"), ("ARTEL_STACK_STATE", "/of/the/daemon")];
+
+    let of_a_gate = environment_of_commands("", &of_the_daemon);
+    let of_a_snapshot = environment_of_commands("", &of_the_daemon)
+        .with_the_stack_state_in(Path::new("/states/demo-7-42"));
+
+    assert_eq!(of_a_gate.variables(), &variables(&[("PATH", "/bin")]));
+    assert_eq!(
+        of_a_snapshot.variables(),
+        &variables(&[("PATH", "/bin"), ("ARTEL_STACK_STATE", "/states/demo-7-42")])
+    );
 }
 
 #[test]

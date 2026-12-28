@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use artel_core::task::TaskCommand;
-use artel_proto::{CheckKind, EventKind, Occurrence, TaskAddress};
+use artel_proto::{EventKind, Occurrence, TaskAddress};
 use jiff::Timestamp;
 
 use super::Daemon;
@@ -96,6 +96,28 @@ impl Daemon {
         )
     }
 
+    pub(super) fn save_stack_state(
+        &mut self,
+        task: &TaskAddress,
+        number: u64,
+    ) -> Result<(), DaemonError> {
+        let project_settings = self.project_settings(&task.project)?;
+        let Some(stack_state_commands) = project_settings.stack_state_commands() else {
+            self.handle(
+                task,
+                TaskCommand::RecordStackSnapshotFinished { passed: false },
+                None,
+            )?;
+            return Ok(());
+        };
+        self.run_commands(
+            task,
+            CommandPurpose::StackSnapshot { number },
+            stack_state_commands.snapshot().to_vec(),
+            CommandTimeLimit::OfTheWholeList(project_settings.copy_script_timeout()),
+        )
+    }
+
     fn run_commands(
         &mut self,
         task: &TaskAddress,
@@ -105,6 +127,7 @@ impl Daemon {
     ) -> Result<(), DaemonError> {
         let environment = self.environment_of_commands(&task.project)?;
         let launcher = self.launcher_of_commands(task);
+        let project_directory = self.data_directory.project_directory(&task.project)?;
         let reports = self.reports.clone();
         self.last_command_list_serial += 1;
         let serial = self.last_command_list_serial;
@@ -115,14 +138,27 @@ impl Daemon {
             environment,
             time_limit,
             launcher,
+            folder_to_fill: None,
         };
-        run.work = Some(Work::RunningCommands(CommandListRun::start(
+        let commands_to_run = match purpose {
+            CommandPurpose::StackSnapshot { number } => commands_to_run
+                .that_save_the_stack_in(project_directory.stack_state(task.task, number)),
+            CommandPurpose::BaseGate
+            | CommandPurpose::Condition { .. }
+            | CommandPurpose::Gate { .. }
+            | CommandPurpose::QuickCheck { .. }
+            | CommandPurpose::TestCount => commands_to_run,
+        };
+        let (command_list, thread) = CommandListRun::start(
             task.clone(),
             serial,
             purpose,
             commands_to_run,
+            run.last_command_list.take(),
             reports,
-        )));
+        );
+        run.work = Some(Work::RunningCommands(command_list));
+        run.last_command_list = Some(thread);
         Ok(())
     }
 
@@ -135,32 +171,14 @@ impl Daemon {
         pid: u32,
         started_at: Option<Timestamp>,
     ) -> Result<(), DaemonError> {
-        let command_started = match &purpose {
-            CommandPurpose::BaseGate => EventKind::CheckCommandStarted {
-                check: CheckKind::BaseGate,
+        let command_started = match purpose.check() {
+            Some(check) => EventKind::CheckCommandStarted {
+                check,
                 command,
                 pid,
                 started_at,
             },
-            CommandPurpose::Condition { .. } => EventKind::CheckCommandStarted {
-                check: CheckKind::Condition,
-                command,
-                pid,
-                started_at,
-            },
-            CommandPurpose::Gate { .. } => EventKind::GateStarted {
-                command,
-                pid,
-                started_at,
-            },
-            CommandPurpose::QuickCheck { .. } => EventKind::CheckCommandStarted {
-                check: CheckKind::Quick,
-                command,
-                pid,
-                started_at,
-            },
-            CommandPurpose::TestCount => EventKind::CheckCommandStarted {
-                check: CheckKind::TestCount,
+            None => EventKind::GateStarted {
                 command,
                 pid,
                 started_at,
@@ -205,6 +223,12 @@ impl Daemon {
                     timed_out,
                     duration_milliseconds,
                 },
+                CommandPurpose::StackSnapshot { .. } => TaskCommand::RecordStackSnapshotCommand {
+                    command,
+                    exit_code,
+                    timed_out,
+                    duration_milliseconds,
+                },
                 CommandPurpose::Gate { attempt } => TaskCommand::RecordGateCommand {
                     attempt,
                     command,
@@ -230,39 +254,18 @@ impl Daemon {
             self.handle(task, result, Some(output.as_bytes()))?;
             return Ok(());
         }
-        let result_of_a_stopped_list = match &purpose {
-            CommandPurpose::BaseGate => EventKind::CheckCommandFinished {
-                check: CheckKind::BaseGate,
+        let result_of_a_stopped_list = match purpose.check() {
+            Some(check) => EventKind::CheckCommandFinished {
+                check,
                 command,
                 exit_code,
                 timed_out,
                 tests,
             },
-            CommandPurpose::Condition { .. } => EventKind::CheckCommandFinished {
-                check: CheckKind::Condition,
+            None => EventKind::GateCommandFinished {
                 command,
                 exit_code,
                 timed_out,
-                tests,
-            },
-            CommandPurpose::Gate { .. } => EventKind::GateCommandFinished {
-                command,
-                exit_code,
-                timed_out,
-            },
-            CommandPurpose::QuickCheck { .. } => EventKind::CheckCommandFinished {
-                check: CheckKind::Quick,
-                command,
-                exit_code,
-                timed_out,
-                tests,
-            },
-            CommandPurpose::TestCount => EventKind::CheckCommandFinished {
-                check: CheckKind::TestCount,
-                command,
-                exit_code,
-                timed_out,
-                tests,
             },
         };
         let command_of_a_stopped_list = Occurrence {
@@ -290,6 +293,9 @@ impl Daemon {
             let result = match purpose {
                 CommandPurpose::BaseGate => TaskCommand::RecordBaseGateFinished { passed },
                 CommandPurpose::Condition { .. } => TaskCommand::RecordConditionFinished { passed },
+                CommandPurpose::StackSnapshot { .. } => {
+                    TaskCommand::RecordStackSnapshotFinished { passed }
+                }
                 CommandPurpose::Gate { attempt } => {
                     TaskCommand::RecordGateFinished { attempt, passed }
                 }
@@ -301,24 +307,9 @@ impl Daemon {
             self.handle(task, result, None)?;
             return Ok(());
         }
-        let result_of_a_stopped_list = match &purpose {
-            CommandPurpose::BaseGate => EventKind::CheckFinished {
-                check: CheckKind::BaseGate,
-                passed,
-            },
-            CommandPurpose::Condition { .. } => EventKind::CheckFinished {
-                check: CheckKind::Condition,
-                passed,
-            },
-            CommandPurpose::Gate { .. } => EventKind::GateFinished { passed },
-            CommandPurpose::QuickCheck { .. } => EventKind::CheckFinished {
-                check: CheckKind::Quick,
-                passed,
-            },
-            CommandPurpose::TestCount => EventKind::CheckFinished {
-                check: CheckKind::TestCount,
-                passed,
-            },
+        let result_of_a_stopped_list = match purpose.check() {
+            Some(check) => EventKind::CheckFinished { check, passed },
+            None => EventKind::GateFinished { passed },
         };
         self.record(
             &task.project,

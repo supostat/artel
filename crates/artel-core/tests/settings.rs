@@ -292,13 +292,117 @@ key_the_core_does_not_know = "the copy crate refuses it by name"
 
 #[test]
 fn worktree_key_of_a_later_stage_is_refused_before_the_section_is_handed_over() {
-    let refusal = project_refusal(AGENTS, "[worktree]\nsnapshot = \"pg_dump\"");
+    let refusal = project_refusal(AGENTS, "[worktree]\nrun = \"make serve\"");
 
     assert!(
         matches!(refusal, SettingsError::LaterStageField { .. }),
         "{refusal}"
     );
-    assert_names_field(&refusal, "worktree.snapshot");
+    assert_names_field(&refusal, "worktree.run");
+}
+
+#[test]
+fn commands_that_save_and_return_the_stack_are_read_apart_from_the_section_of_the_copies() {
+    let settings_on_disk = SettingsOnDisk::with_project_config(
+        AGENTS,
+        r#"
+[worktree]
+setup = ["make deps"]
+snapshot = ["make dump", "make dump-queue"]
+restore = ["make load"]
+"#,
+    );
+
+    let project_settings = settings_on_disk.load_project().unwrap();
+
+    let commands = project_settings.stack_state_commands().unwrap();
+    assert_eq!(commands.snapshot(), ["make dump", "make dump-queue"]);
+    assert_eq!(commands.restore(), ["make load"]);
+    let fields_of_the_copies: Vec<&String> = project_settings.worktree_section().keys().collect();
+    assert_eq!(fields_of_the_copies, ["setup"]);
+}
+
+#[test]
+fn project_without_commands_for_the_stack_or_with_empty_lists_has_none() {
+    for project_config in [
+        "",
+        "[worktree]\nsetup = [\"make deps\"]",
+        "[worktree]\nsnapshot = []",
+        "[worktree]\nrestore = []",
+        "[worktree]\nsnapshot = []\nrestore = []",
+    ] {
+        let settings_on_disk = SettingsOnDisk::with_project_config(AGENTS, project_config);
+
+        let project_settings = settings_on_disk.load_project().unwrap();
+
+        assert_eq!(
+            project_settings.stack_state_commands(),
+            None,
+            "{project_config:?}"
+        );
+    }
+}
+
+#[test]
+fn one_of_the_two_keys_of_the_stack_is_refused_with_the_name_of_the_missing_one() {
+    for (project_config, field, missing) in [
+        (
+            "snapshot = [\"make dump\"]",
+            "worktree.snapshot",
+            "`restore`",
+        ),
+        (
+            "snapshot = [\"make dump\"]\nrestore = []",
+            "worktree.snapshot",
+            "`restore`",
+        ),
+        (
+            "restore = [\"make load\"]",
+            "worktree.restore",
+            "`snapshot`",
+        ),
+        (
+            "snapshot = []\nrestore = [\"make load\"]",
+            "worktree.restore",
+            "`snapshot`",
+        ),
+    ] {
+        let refusal = project_refusal(AGENTS, &format!("[worktree]\n{project_config}"));
+
+        assert!(
+            matches!(refusal, SettingsError::StackStateNeedsBothFields { .. }),
+            "{refusal}"
+        );
+        assert_names_field(&refusal, field);
+        let message = refusal.to_string();
+        assert!(message.contains(&format!("needs {missing} ")), "{message}");
+    }
+}
+
+#[test]
+fn commands_of_the_stack_are_lists_even_when_there_is_only_one() {
+    for (project_config, field) in [
+        (
+            "snapshot = \"make dump\"\nrestore = [\"make load\"]",
+            "worktree.snapshot",
+        ),
+        (
+            "snapshot = [\"make dump\"]\nrestore = \"make load\"",
+            "worktree.restore",
+        ),
+        (
+            "snapshot = [\"make dump\", 1]\nrestore = [\"make load\"]",
+            "worktree.snapshot",
+        ),
+    ] {
+        let refusal = project_refusal(AGENTS, &format!("[worktree]\n{project_config}"));
+
+        let SettingsError::InvalidValue { expected, .. } = &refusal else {
+            panic!("{refusal}");
+        };
+        assert_eq!(*expected, "a list of strings");
+        assert_names_field(&refusal, field);
+    }
 }
 
 #[test]
@@ -586,6 +690,7 @@ fn environment_of_an_agent_and_of_a_project_cannot_name_the_variables_of_the_har
         "GIT_CONFIG_KEY_0",
         "GIT_CONFIG_VALUE_0",
         "ARTEL_AGENT",
+        "ARTEL_STACK_STATE",
     ] {
         for (field, refusal) in refusals_of_the_environment_variable(reserved_variable) {
             let SettingsError::ReservedEnvironmentVariable { variable, .. } = &refusal else {

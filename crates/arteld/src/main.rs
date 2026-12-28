@@ -24,6 +24,7 @@ mod daemon_lock;
 mod dated_copy;
 mod earlier_session;
 mod earlier_task;
+mod empty_private_folder;
 mod expired_copy;
 mod feed_scope;
 mod finished_command;

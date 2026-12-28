@@ -1,3 +1,5 @@
+use std::thread::JoinHandle;
+
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
 use artel_proto::{Event, ShownBranch, StepProgress, TaskOutcome, TaskStep};
@@ -15,6 +17,7 @@ pub struct TaskRun {
     pub state: TaskState,
     pub history: TaskHistory,
     pub work: Option<Work>,
+    pub last_command_list: Option<JoinHandle<()>>,
     pub session: Option<AgentSession>,
     pub provider_pause: Option<ProviderPause>,
     pub stalled: Option<String>,
@@ -55,6 +58,7 @@ impl TaskRun {
             state: TaskState::fold(task, events)?,
             history: TaskHistory::of(task, events),
             work: None,
+            last_command_list: None,
             session: None,
             provider_pause: None,
             stalled: None,
@@ -127,6 +131,10 @@ impl TaskRun {
                 Some(Work::RunningCommands(command_list)),
                 Some(Effect::CheckCondition { step, .. }),
             ) => command_list.purpose() == &CommandPurpose::Condition { step: step.clone() },
+            (
+                Some(Work::RunningCommands(command_list)),
+                Some(Effect::SaveStackState { number }),
+            ) => command_list.purpose() == &CommandPurpose::StackSnapshot { number: *number },
             (Some(Work::RunningCommands(command_list)), Some(Effect::RunGate { attempt, .. })) => {
                 command_list.purpose() == &CommandPurpose::Gate { attempt: *attempt }
             }

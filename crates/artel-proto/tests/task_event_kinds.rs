@@ -98,6 +98,7 @@ fn task_created_carries_its_steps_whole() {
                 line: None,
             },
         ],
+        stack_state: true,
     });
 
     assert_eq!(
@@ -154,6 +155,7 @@ fn task_created_carries_its_steps_whole() {
                 { "text": "Курсор теряется.", "file": "src/journal.rs", "line": 42 },
                 { "text": "Нет теста на обрыв." },
             ],
+            "stack_state": true,
         })
     );
 }
@@ -247,6 +249,7 @@ fn every_policy_of_the_sync_is_written_by_the_name_it_has_in_the_settings() {
             branch: None,
             continues: None,
             remarks: Vec::new(),
+            stack_state: false,
         });
 
         assert_eq!(json["sync"], written);
@@ -278,6 +281,7 @@ fn task_created_by_an_earlier_version_reads_as_a_task_on_a_new_branch_that_conti
             branch: None,
             continues: None,
             remarks: Vec::new(),
+            stack_state: false,
         }
     );
     assert_eq!(
@@ -582,6 +586,33 @@ fn check_kinds_name_the_check_and_carry_their_own_fields() {
                 "command": "test -d migrations",
                 "exit_code": 1,
             }),
+        ),
+        (
+            EventKind::CheckCommandStarted {
+                check: CheckKind::StackSnapshot,
+                command: "make dump".to_owned(),
+                pid: 4242,
+                started_at: None,
+            },
+            json!({
+                "type": "check_command_started",
+                "check": "stack_snapshot",
+                "command": "make dump",
+                "pid": 4242,
+            }),
+        ),
+        (
+            EventKind::CheckFinished {
+                check: CheckKind::StackSnapshot,
+                passed: true,
+            },
+            json!({ "type": "check_finished", "check": "stack_snapshot", "passed": true }),
+        ),
+        (
+            EventKind::CheckCancelled {
+                check: CheckKind::StackSnapshot,
+            },
+            json!({ "type": "check_cancelled", "check": "stack_snapshot" }),
         ),
     ];
 

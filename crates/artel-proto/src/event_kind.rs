@@ -48,6 +48,8 @@ pub enum EventKind {
         continues: Option<ContinuedTask>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remarks: Vec<WrittenRemark>,
+        #[serde(default, skip_serializing_if = "Not::not")]
+        stack_state: bool,
     },
     StepEntered,
     StepPassed,

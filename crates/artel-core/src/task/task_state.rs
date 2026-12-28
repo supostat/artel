@@ -3,6 +3,7 @@ mod branch_sync;
 mod change_of_steps;
 mod leaving_a_step;
 mod pause;
+mod stack_snapshot;
 mod step_condition;
 
 use std::collections::BTreeMap;
@@ -43,8 +44,8 @@ use super::turn_failure::TurnFailure;
 use super::turn_signal::TurnSignal;
 use super::{
     BranchObstacle, Continuation, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer,
-    QueuedMessage, ReadySignal, Remark, Rework, SessionOpening, TaskCommand, TaskCommandRefusal,
-    TestCountFinding, TurnPrompt,
+    QueuedMessage, ReadySignal, Remark, Rework, SavedStackState, SessionOpening, TaskCommand,
+    TaskCommandRefusal, TestCountFinding, TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
@@ -75,6 +76,9 @@ pub struct TaskState {
     known_test_count: KnownTestCount,
     copy: CopyState,
     base_gate: BaseGate,
+    has_a_stack_state: bool,
+    stack_state: Option<SavedStackState>,
+    stack_states_of_turns: BTreeMap<u64, SavedStackState>,
     session: Option<Session>,
     last_turn: u64,
     activity: Activity,
@@ -134,6 +138,7 @@ impl TaskState {
             finish: Some(project_settings.finish()),
             sync: Some(project_settings.sync()),
             accepted_work,
+            has_a_stack_state: project_settings.stack_state_commands().is_some(),
         };
         let state = Self::new(number, plan.clone());
         let created = state.occurrence(
@@ -150,6 +155,7 @@ impl TaskState {
                 branch: existing_branch,
                 continues,
                 remarks: remarks.into_iter().map(WrittenRemark::from).collect(),
+                stack_state: plan.has_a_stack_state,
             },
         );
         let mut occurrences = vec![created];
@@ -311,6 +317,7 @@ impl TaskState {
             finish,
             sync,
             accepted_work,
+            has_a_stack_state,
         } = plan;
         let known_test_count = accepted_work
             .as_ref()
@@ -346,6 +353,9 @@ impl TaskState {
             base_gate: BaseGate::not_run_yet(&base_gate_commands, counts_tests_at_the_base),
             base_gate_commands,
             test_count_command,
+            has_a_stack_state,
+            stack_state: None,
+            stack_states_of_turns: BTreeMap::new(),
             session: None,
             last_turn: 0,
             activity,
@@ -382,6 +392,7 @@ impl TaskState {
                 finish,
                 sync,
                 continues,
+                stack_state,
                 ..
             } => Some(Self {
                 steps_set_by_event: event.sequence_number,
@@ -396,6 +407,7 @@ impl TaskState {
                         finish: *finish,
                         sync: *sync,
                         accepted_work: accepted_work_of(continues.as_ref()),
+                        has_a_stack_state: *stack_state,
                     },
                 )
             }),
@@ -425,7 +437,7 @@ impl TaskState {
             return;
         }
         match &occurrence.kind {
-            EventKind::StepEntered => self.enter_step(occurrence),
+            EventKind::StepEntered => self.enter_step(occurrence, sequence_number),
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { .. } if self.is_leaving_the_step() => {
                 self.return_as_the_human_asked();
@@ -596,6 +608,28 @@ impl TaskState {
                 check: CheckKind::Condition,
             } => self.cancel_condition(occurrence),
             EventKind::CheckCommandFinished {
+                check: CheckKind::StackSnapshot,
+                command,
+                exit_code,
+                timed_out,
+                ..
+            } if *exit_code != Some(0) => self.fail_stack_snapshot_command(
+                FailedCommand {
+                    command: command.clone(),
+                    exit_code: *exit_code,
+                    timed_out: *timed_out,
+                    output: body.cloned(),
+                },
+                occurrence,
+            ),
+            EventKind::CheckFinished {
+                check: CheckKind::StackSnapshot,
+                passed,
+            } => self.finish_stack_snapshot(*passed, occurrence),
+            EventKind::CheckCancelled {
+                check: CheckKind::StackSnapshot,
+            } => self.cancel_stack_snapshot(occurrence),
+            EventKind::CheckCommandFinished {
                 check: CheckKind::TestCount,
                 command,
                 exit_code,
@@ -704,6 +738,7 @@ impl TaskState {
             | EventKind::Unrecognized => {}
         }
         self.go_on_with_the_skip_of_the_last_step();
+        self.save_the_stack_before_the_work_of_the_step();
         self.forget_the_failed_engagement_unless_a_turn_is_due();
         self.count_the_wait_for_the_human(occurrence.time);
     }
@@ -719,6 +754,12 @@ impl TaskState {
             Some(StepPhase::ConditionRunning { .. }) => {
                 self.move_to(StepPhase::ConditionRunning {
                     failed_command: None,
+                });
+            }
+            Some(StepPhase::StackSnapshotRunning { then, .. }) => {
+                self.move_to(StepPhase::StackSnapshotRunning {
+                    failed_command: None,
+                    then,
                 });
             }
             Some(StepPhase::TurnRunning { turn, course, .. }) => {
@@ -745,7 +786,7 @@ impl TaskState {
         }
     }
 
-    fn enter_step(&mut self, occurrence: &Occurrence) {
+    fn enter_step(&mut self, occurrence: &Occurrence, sequence_number: u64) {
         let Activity::Entering {
             step,
             opening_notes,
@@ -771,6 +812,7 @@ impl TaskState {
         };
         self.activity = Activity::OnStep(Box::new(StepVisit {
             step: *step,
+            entered_by_event: sequence_number,
             mode: entered_step.mode,
             attempt: 1,
             attempts_allowed: u64::from(entered_step.max_attempts),
@@ -785,7 +827,9 @@ impl TaskState {
             approval_in_force: None,
             branch_check_after_the_gate: None,
             leave: None,
+            stack_is_to_be_saved: self.has_a_stack_state,
         }));
+        self.stack_state = None;
         if let Some(session) = &mut self.session {
             session.awaits_a_new_choice_of_the_agent = session.stands_in_for_a_refused_agent;
         }
@@ -1144,6 +1188,10 @@ impl TaskState {
         self.answers_to_deliver.clear();
         self.red_commands_of_the_last_quick_check.clear();
         self.messages.send_all_with(next_turn);
+        if let Some(stack_state) = &self.stack_state {
+            self.stack_states_of_turns
+                .insert(next_turn, stack_state.clone());
+        }
         if let Activity::OnStep(visit) = &mut self.activity {
             visit.notes.clear();
             visit.phase = StepPhase::TurnRunning {
@@ -1744,6 +1792,12 @@ impl TaskState {
             (AttentionSubject::ConditionUnknown, Some(DecisionOption::RETRY)) => {
                 self.check_the_condition_again();
             }
+            (AttentionSubject::StackSnapshotFailed, Some(DecisionOption::CONTINUE)) => {
+                self.run_the_step_without_a_saved_stack();
+            }
+            (AttentionSubject::StackSnapshotFailed, Some(DecisionOption::RETRY)) => {
+                self.save_the_stack_again();
+            }
             (AttentionSubject::CopySetupFailed, Some(DecisionOption::RETRY)) => {
                 self.copy = CopyState::Unprepared;
             }
@@ -1777,6 +1831,7 @@ impl TaskState {
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
                 | AttentionSubject::ConditionUnknown
+                | AttentionSubject::StackSnapshotFailed
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind,
                 Some(DecisionOption::ABANDON),
@@ -2180,6 +2235,18 @@ impl TaskState {
                     output: broken_command
                         .as_ref()
                         .and_then(|broken_command| broken_command.output.clone()),
+                }
+            }
+            AttentionSubject::StackSnapshotFailed => {
+                let StepPhase::AtFailedStackSnapshot { failure, .. } = self.phase()? else {
+                    return None;
+                };
+                AttentionMatter::StackSnapshotFailed {
+                    decision_point: DecisionPoint::stack_snapshot_failed(
+                        self.current_step()?,
+                        failure,
+                    ),
+                    output: failure.output(),
                 }
             }
             AttentionSubject::AttemptCeiling => {
@@ -2609,6 +2676,32 @@ impl TaskState {
                     passed,
                 },
             ),
+            TaskCommand::RecordStackSnapshotCommand {
+                command,
+                exit_code,
+                timed_out,
+                duration_milliseconds,
+            } => Occurrence {
+                duration_milliseconds: Some(duration_milliseconds),
+                ..self.occurrence_of_stack_snapshot(
+                    time,
+                    EventKind::CheckCommandFinished {
+                        check: CheckKind::StackSnapshot,
+                        command,
+                        exit_code,
+                        timed_out,
+                        tests: None,
+                    },
+                )
+            },
+            TaskCommand::RecordStackSnapshotFinished { passed } => self
+                .occurrence_of_stack_snapshot(
+                    time,
+                    EventKind::CheckFinished {
+                        check: CheckKind::StackSnapshot,
+                        passed,
+                    },
+                ),
             TaskCommand::RecordQuickCheckCommand {
                 turn,
                 command,
@@ -2784,6 +2877,13 @@ impl TaskState {
                         check: CheckKind::Condition,
                     },
                 ),
+            StepPhase::StackSnapshotRunning { .. } if self.runs_the_stack_snapshot() => self
+                .occurrence_on_current_step(
+                    time,
+                    EventKind::CheckCancelled {
+                        check: CheckKind::StackSnapshot,
+                    },
+                ),
             StepPhase::TurnRunning { turn, .. } => {
                 self.occurrence_of_turn(time, *turn, EventKind::TurnStopped)
             }
@@ -2895,7 +2995,9 @@ impl TaskState {
                 resolved_by_choice(option)
             }
             (
-                AttentionSubject::BaseGateRed | AttentionSubject::ConditionUnknown,
+                AttentionSubject::BaseGateRed
+                | AttentionSubject::ConditionUnknown
+                | AttentionSubject::StackSnapshotFailed,
                 AttentionAnswer::Option(option),
             ) if [
                 DecisionOption::CONTINUE,
@@ -2974,6 +3076,7 @@ impl TaskState {
                 | AttentionSubject::GateProtection
                 | AttentionSubject::BaseGateRed
                 | AttentionSubject::ConditionUnknown
+                | AttentionSubject::StackSnapshotFailed
                 | AttentionSubject::BranchNotReady
                 | AttentionSubject::BranchBehind
                 | AttentionSubject::AgentQuestion { .. }
@@ -3051,6 +3154,9 @@ impl TaskState {
             StepPhase::ConditionRunning { .. } => vec![Effect::CheckCondition {
                 step: step.id.clone(),
                 commands: step.when.clone(),
+            }],
+            StepPhase::StackSnapshotRunning { .. } => vec![Effect::SaveStackState {
+                number: visit.entered_by_event,
             }],
             StepPhase::Standing { .. } if visit.failed_engagement.is_some() => Vec::new(),
             StepPhase::Standing { .. } => match self.due_prompt(visit) {

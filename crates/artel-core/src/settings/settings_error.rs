@@ -43,6 +43,14 @@ pub enum SettingsError {
         location: FieldLocation,
         variable: String,
     },
+    #[error(
+        "{location} needs `{missing}` in the same section: \
+         what one of them saves the other returns"
+    )]
+    StackStateNeedsBothFields {
+        location: FieldLocation,
+        missing: &'static str,
+    },
     #[error("{location} lists no candidates")]
     RoleWithoutCandidates { location: FieldLocation },
     #[error("{location} names agent `{agent}`, which [agents] does not describe")]

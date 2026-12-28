@@ -6,7 +6,10 @@ mod task_stage;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 
-use artel_proto::{Event, EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
+use artel_proto::{
+    Event, EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
+    VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE,
+};
 use daemon_stage::write;
 use recorded_environments::{
     recorded_environments, write_the_program_that_records_its_environment,
@@ -208,6 +211,50 @@ async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() 
         ]
     );
     assert_only_the_listed_variables_were_passed(&stage);
+    assert_eq!(
+        environments_of_agents(&stage),
+        [environment_of_the_agent(listed_environment(&stage))]
+    );
+}
+
+#[tokio::test]
+async fn command_that_saves_the_stack_gets_the_listed_environment_and_the_place_of_the_state() {
+    let stage = stage_with("three_turns");
+    stage.write_project_config(&EVERY_COMMAND_RECORDS_ITS_ENVIRONMENT.replace(
+        "[worktree]\n",
+        "[worktree]\nsnapshot = [\"record-environment snapshot\"]\n\
+             restore = [\"record-environment restore\"]\n",
+    ));
+    stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
+    let mut client = client_with_the_project(&stage).await;
+
+    let task = created_task(&mut client, "feature").await;
+    stage.events_with_attention(1, "no_ready_signal");
+    soon(client.signal_ready(&task)).await.unwrap();
+    let events = stage.events_with(2, "copy_script_finished");
+
+    let (of_the_snapshots, of_other_commands): (Vec<_>, Vec<_>) = environments_of_commands(&stage)
+        .into_iter()
+        .partition(|(command, _)| command == "snapshot");
+    let entry_into_the_step = events_named(&events, "step_entered")[0].sequence_number;
+    let place_of_the_state = stage
+        .stage
+        .data_directory()
+        .join(format!("projects/{PROJECT}/worktrees/.stack/{}", task.task))
+        .join(format!("{PROJECT}-{}-{entry_into_the_step}", task.task));
+    let mut environment_of_the_snapshot = listed_environment(&stage);
+    environment_of_the_snapshot.insert(
+        VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE.to_owned(),
+        place_of_the_state.display().to_string(),
+    );
+    assert_eq!(
+        of_the_snapshots,
+        [("snapshot".to_owned(), environment_of_the_snapshot)]
+    );
+    assert_eq!(of_other_commands.len(), 8);
+    for (command, environment) in of_other_commands {
+        assert_eq!(environment, listed_environment(&stage), "{command}");
+    }
     assert_eq!(
         environments_of_agents(&stage),
         [environment_of_the_agent(listed_environment(&stage))]

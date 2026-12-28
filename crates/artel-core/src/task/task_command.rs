@@ -83,6 +83,15 @@ pub enum TaskCommand {
     RecordConditionFinished {
         passed: bool,
     },
+    RecordStackSnapshotCommand {
+        command: String,
+        exit_code: Option<i32>,
+        timed_out: bool,
+        duration_milliseconds: u64,
+    },
+    RecordStackSnapshotFinished {
+        passed: bool,
+    },
     RecordQuickCheckCommand {
         turn: u64,
         command: String,

@@ -7,5 +7,6 @@ pub enum CheckKind {
     BaseGate,
     TestCount,
     Condition,
+    StackSnapshot,
     Readiness,
 }

@@ -11,4 +11,15 @@ pub struct CommandsToRun {
     pub environment: ListedEnvironment,
     pub time_limit: CommandTimeLimit,
     pub launcher: Launcher,
+    pub folder_to_fill: Option<PathBuf>,
+}
+
+impl CommandsToRun {
+    pub fn that_save_the_stack_in(self, folder: PathBuf) -> Self {
+        Self {
+            environment: self.environment.with_the_stack_state_in(&folder),
+            folder_to_fill: Some(folder),
+            ..self
+        }
+    }
 }

@@ -16,6 +16,9 @@ pub enum Effect {
         step: String,
         commands: Vec<String>,
     },
+    SaveStackState {
+        number: u64,
+    },
     OpenSession(SessionOpening),
     StartTurn {
         step: String,

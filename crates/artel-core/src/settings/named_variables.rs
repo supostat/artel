@@ -1,4 +1,4 @@
-use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
+use artel_proto::{VARIABLE_WITH_THE_NAME_OF_THE_AGENT, VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE};
 
 use super::{SettingsError, TableReader};
 
@@ -40,5 +40,6 @@ fn is_a_name_without_a_value(variable: &str) -> bool {
 
 fn is_set_by_the_harness(variable: &str) -> bool {
     variable == VARIABLE_WITH_THE_NAME_OF_THE_AGENT
+        || variable == VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE
         || variable.starts_with(GIT_SETTINGS_OF_THE_HARNESS)
 }

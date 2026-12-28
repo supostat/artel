@@ -13,6 +13,7 @@ use super::{HarnessNote, Remark, SkippedStep};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StepVisit {
     pub(super) step: usize,
+    pub(super) entered_by_event: u64,
     pub(super) mode: StepMode,
     pub(super) attempt: u64,
     pub(super) attempts_allowed: u64,
@@ -27,6 +28,7 @@ pub(super) struct StepVisit {
     pub(super) approval_in_force: Option<StepCheck>,
     pub(super) branch_check_after_the_gate: Option<BranchCheckAfterTheGate>,
     pub(super) leave: Option<PendingLeave>,
+    pub(super) stack_is_to_be_saved: bool,
 }
 
 impl StepVisit {

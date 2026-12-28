@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::path::Path;
+
+use artel_proto::VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE;
 
 use super::whole_word::has_the_whole_word;
 use crate::settings::{AcpAgent, can_be_named_in_a_list};
@@ -53,6 +56,14 @@ impl ListedEnvironment {
             named_by_the_project,
             variables_of_the_daemon,
         )
+    }
+
+    pub fn with_the_stack_state_in(mut self, folder: &Path) -> Self {
+        self.variables.insert(
+            VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE.to_owned(),
+            folder.into(),
+        );
+        self
     }
 
     pub fn named_by_the_project(&self) -> &[String] {
