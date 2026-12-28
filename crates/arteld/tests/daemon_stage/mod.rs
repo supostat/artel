@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use artel_proto::{Event, EventKind};
+use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
 pub const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -237,13 +238,12 @@ impl DaemonStage {
 }
 
 impl RunningDaemon {
-    pub fn stop_with(mut self, signal: &str) -> DaemonExit {
-        let sent = Command::new("kill")
-            .arg(format!("-{signal}"))
-            .arg(self.process.id().to_string())
-            .status()
-            .unwrap();
-        assert!(sent.success(), "signal {signal} was not sent");
+    pub fn send(&self, signal: Signal) {
+        kill_process(Pid::from_child(&self.process), signal).unwrap();
+    }
+
+    pub fn stop_with(mut self, signal: Signal) -> DaemonExit {
+        self.send(signal);
         let waiting_since = Instant::now();
         loop {
             if let Some(status) = self.process.try_wait().unwrap() {
@@ -254,20 +254,21 @@ impl RunningDaemon {
             }
             assert!(
                 waiting_since.elapsed() < LONGEST_WAIT,
-                "arteld keeps running after {signal}"
+                "arteld keeps running after {signal:?}"
             );
             thread::sleep(PAUSE_BETWEEN_LOOKS);
         }
     }
 
-    pub fn stop(self) {
-        let exit = self.stop_with("TERM");
+    pub fn stop(self) -> DaemonExit {
+        let exit = self.stop_with(Signal::TERM);
         assert!(
             exit.status.success(),
             "arteld left with {}: {}",
             exit.status,
             exit.printed_errors
         );
+        exit
     }
 }
 

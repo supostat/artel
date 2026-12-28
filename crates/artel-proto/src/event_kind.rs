@@ -25,6 +25,9 @@ pub enum EventKind {
         file: String,
         dropped_bytes: u64,
     },
+    OperatorChannelRefused {
+        operation: String,
+    },
     TaskCreated {
         title: String,
         workflow: String,

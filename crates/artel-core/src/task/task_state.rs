@@ -671,6 +671,7 @@ impl TaskState {
             | EventKind::ProjectRegistered { .. }
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
+            | EventKind::OperatorChannelRefused { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::CopyRemoved { .. }
             | EventKind::CopyKept { .. }

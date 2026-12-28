@@ -2,9 +2,9 @@ use artel_proto::{
     AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
     ConditionState, GateState, ListedAttention, ListedTask, Operation, RemovedCopy, Request,
     Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch, ShownCondition, ShownCopy,
-    ShownGate, ShownStep, ShownTask, StepMode, StepProgress, TaskAddress, TaskChangeSteps,
-    TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork,
-    WrittenRemark,
+    ShownGate, ShownRefusal, ShownStep, ShownTask, StepMode, StepProgress, TaskAddress,
+    TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep,
+    UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -510,6 +510,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
                 }),
             },
         ],
+        refusals: Vec::new(),
         remarks: Vec::new(),
         stalled: None,
     };
@@ -614,6 +615,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         removed_copy: None,
         branch: None,
         steps: Vec::new(),
+        refusals: Vec::new(),
         remarks: vec![
             WrittenRemark {
                 text: "Name the cursor".to_owned(),
@@ -721,6 +723,52 @@ fn a_shown_task_of_an_earlier_daemon_says_nothing_about_a_removed_copy() {
     let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
 
     assert_eq!(shown.removed_copy, None);
+}
+
+#[test]
+fn a_shown_task_names_who_was_refused_which_operation_and_how_many_times() {
+    let mut frame = frame_of_a_done_task();
+    frame["refusals"] = json!([
+        {
+            "operation": "review.approve",
+            "agent": "scripted",
+            "times": 2,
+            "last_at": "2026-12-28T10:00:00Z",
+        },
+        {"operation": "task.list", "times": 1, "last_at": "2026-12-28T10:05:00Z"},
+    ]);
+
+    let shown: ShownTask = serde_json::from_value(frame.clone()).unwrap();
+
+    assert_eq!(
+        shown.refusals,
+        [
+            ShownRefusal {
+                operation: "review.approve".to_owned(),
+                agent: Some("scripted".to_owned()),
+                times: 2,
+                last_at: "2026-12-28T10:00:00Z".parse().unwrap(),
+            },
+            ShownRefusal {
+                operation: "task.list".to_owned(),
+                agent: None,
+                times: 1,
+                last_at: "2026-12-28T10:05:00Z".parse().unwrap(),
+            },
+        ]
+    );
+    assert_eq!(serde_json::to_value(&shown).unwrap(), frame);
+}
+
+#[test]
+fn a_shown_task_of_an_earlier_daemon_says_nothing_about_refusals() {
+    let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
+
+    assert_eq!(shown.refusals, []);
+    assert_eq!(
+        serde_json::to_value(&shown).unwrap(),
+        frame_of_a_done_task()
+    );
 }
 
 #[test]

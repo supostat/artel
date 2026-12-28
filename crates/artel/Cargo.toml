@@ -19,4 +19,5 @@ tokio = { workspace = true, features = ["rt"] }
 artel-fake-agent.workspace = true
 artel-worktree.workspace = true
 jiff.workspace = true
+rustix.workspace = true
 tempfile.workspace = true

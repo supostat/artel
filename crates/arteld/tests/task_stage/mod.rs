@@ -3,7 +3,6 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +10,7 @@ use std::time::{Duration, Instant};
 use artel_fake_agent::{ScenarioState, workspace_binary};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
+use rustix::process::{Pid, Signal, test_kill_process};
 
 use crate::daemon_stage::{DaemonStage, LONGEST_WAIT, RunningDaemon, git, write};
 
@@ -289,12 +289,19 @@ impl TaskStage {
         write(&self.root().join("checkpoint-may-pass"), "");
     }
 
-    pub fn stop_daemon(&mut self) {
-        self.daemon.take().expect("arteld runs").stop();
+    pub fn stop_daemon(&mut self) -> String {
+        self.daemon
+            .take()
+            .expect("arteld runs")
+            .stop()
+            .printed_errors
     }
 
     pub fn kill_daemon(&mut self) {
-        self.daemon.take().expect("arteld runs").stop_with("KILL");
+        self.daemon
+            .take()
+            .expect("arteld runs")
+            .stop_with(Signal::KILL);
     }
 
     pub fn start_daemon_again(&mut self) {
@@ -359,13 +366,8 @@ pub fn attentions_raised<'events>(events: &'events [Event], reason: &str) -> Vec
 }
 
 pub fn process_is_alive(pid: u32) -> bool {
-    Command::new("kill")
-        .arg("-0")
-        .arg(pid.to_string())
-        .output()
-        .unwrap()
-        .status
-        .success()
+    let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    test_kill_process(pid).is_ok()
 }
 
 pub fn wait_until(awaited: &str, is_reached: impl Fn() -> bool) {

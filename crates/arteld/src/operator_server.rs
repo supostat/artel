@@ -30,7 +30,9 @@ pub async fn serve(
             accepted = socket.accept() => match accepted {
                 Ok(stream) => {
                     last_connection += 1;
-                    attach(&mut daemon, last_connection, stream, from_clients.clone());
+                    tokio::task::block_in_place(|| {
+                        attach(&mut daemon, last_connection, stream, from_clients.clone());
+                    });
                 }
                 Err(source) => eprintln!("arteld: a client could not be accepted: {source}"),
             },
@@ -66,11 +68,17 @@ fn attach(
     stream: UnixStream,
     from_clients: UnboundedSender<FromClient>,
 ) {
+    let pid_of_the_client = pid_on_the_other_end_of(&stream);
     let (from_the_client, to_the_client) = stream.into_split();
     let (lines_to_the_client, queued_lines) = mpsc::unbounded_channel();
-    daemon.open_connection(connection, lines_to_the_client);
+    daemon.open_connection(connection, pid_of_the_client, lines_to_the_client);
     tokio::spawn(read_lines(connection, from_the_client, from_clients));
     tokio::spawn(write_lines(to_the_client, queued_lines));
+}
+
+fn pid_on_the_other_end_of(stream: &UnixStream) -> Option<u32> {
+    let credentials = stream.peer_cred().ok()?;
+    u32::try_from(credentials.pid()?).ok()
 }
 
 async fn read_lines(

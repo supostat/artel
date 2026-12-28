@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use artel_core::task::{FailedCommand, Remark};
 use artel_proto::{
     BodyReference, CheckKind, CheckedBranch, ConditionState, ContinuedTask, CopyScript, Event,
-    EventKind, GateState, RemovedCopy, ShownCondition, ShownCopy, StepProgress, TaskStep,
+    EventKind, GateState, RemovedCopy, ShownCondition, ShownCopy, ShownRefusal, StepProgress,
+    TaskStep,
 };
 use jiff::Timestamp;
 
@@ -40,6 +41,7 @@ pub struct TaskHistory {
     gates_in_the_plan: BTreeMap<String, Vec<String>>,
     gates_of_steps: BTreeMap<String, GateRecord>,
     conditions_of_steps: BTreeMap<String, ConditionRecord>,
+    refusals: Vec<ShownRefusal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,7 @@ impl TaskHistory {
             gates_in_the_plan: BTreeMap::new(),
             gates_of_steps: BTreeMap::new(),
             conditions_of_steps: BTreeMap::new(),
+            refusals: Vec::new(),
         };
         for event in events {
             history.apply(event);
@@ -186,6 +189,10 @@ impl TaskHistory {
                 state: ConditionState::NotChecked,
             },
         })
+    }
+
+    pub fn refusals(&self) -> &[ShownRefusal] {
+        &self.refusals
     }
 
     pub fn apply(&mut self, event: &Event) {
@@ -401,7 +408,29 @@ impl TaskHistory {
                     broken_command: None,
                 },
             ),
+            (EventKind::OperatorChannelRefused { operation }, _) => {
+                self.count_the_refusal(operation, occurrence.agent.as_ref(), occurrence.time);
+            }
             _ => {}
+        }
+    }
+
+    fn count_the_refusal(&mut self, operation: &str, agent: Option<&String>, moment: Timestamp) {
+        let earlier_refusal = self
+            .refusals
+            .iter_mut()
+            .find(|refusal| refusal.operation == operation && refusal.agent.as_ref() == agent);
+        match earlier_refusal {
+            Some(refusal) => {
+                refusal.times += 1;
+                refusal.last_at = moment;
+            }
+            None => self.refusals.push(ShownRefusal {
+                operation: operation.to_owned(),
+                agent: agent.cloned(),
+                times: 1,
+                last_at: moment,
+            }),
         }
     }
 

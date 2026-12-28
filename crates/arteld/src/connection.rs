@@ -1,17 +1,23 @@
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::feed_scope::FeedScope;
+use crate::refused_client::RefusedClient;
 
 pub struct Connection {
     lines_to_the_client: UnboundedSender<String>,
+    pub refused_client: Option<RefusedClient>,
     pub greeted: bool,
     pub feed_scope: Option<FeedScope>,
 }
 
 impl Connection {
-    pub fn new(lines_to_the_client: UnboundedSender<String>) -> Self {
+    pub fn new(
+        lines_to_the_client: UnboundedSender<String>,
+        refused_client: Option<RefusedClient>,
+    ) -> Self {
         Self {
             lines_to_the_client,
+            refused_client,
             greeted: false,
             feed_scope: None,
         }

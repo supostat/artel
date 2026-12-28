@@ -947,3 +947,36 @@ fn request_to_leave_a_step_says_where_the_task_goes() {
         assert_eq!(kind_fields(&json), fields);
     }
 }
+
+#[test]
+fn refusal_of_the_operator_channel_names_the_operation_and_whose_process_asked_for_it() {
+    let refused = EventKind::OperatorChannelRefused {
+        operation: "review.approve".to_owned(),
+    };
+    let mut event = event_of_task_seven(refused.clone());
+    event.occurrence.step = Some("implement".to_owned());
+    event.occurrence.role = Some("backend".to_owned());
+    event.occurrence.agent = Some("scripted".to_owned());
+
+    let of_the_agent = serde_json::to_value(&event).unwrap();
+    let of_a_command_of_the_project = written_and_read_back(refused);
+
+    assert_eq!(
+        kind_fields(&of_the_agent),
+        json!({
+            "type": "operator_channel_refused",
+            "operation": "review.approve",
+            "step": "implement",
+            "role": "backend",
+            "agent": "scripted",
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<Event>(of_the_agent).unwrap(),
+        event
+    );
+    assert_eq!(
+        kind_fields(&of_a_command_of_the_project),
+        json!({"type": "operator_channel_refused", "operation": "review.approve"})
+    );
+}

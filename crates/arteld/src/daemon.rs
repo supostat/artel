@@ -3,6 +3,7 @@ mod branch_sync;
 mod command_lists;
 mod copy_terms;
 mod dialogue_operations;
+mod operator_refusals;
 mod readiness_operations;
 mod step_check;
 mod step_plans;
@@ -17,7 +18,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
-use artel_agents::{LaunchedProcesses, ToolServer};
+use artel_agents::{LaunchedProcesses, ProcessOrigin, ToolServer};
 use artel_core::data_directory::{ConfigRevision, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{AgentDescription, SharedSettings};
@@ -45,6 +46,7 @@ use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
 use crate::readiness_history::ReadinessHistory;
 use crate::readiness_progress::ReadinessProgress;
+use crate::refused_client::RefusedClient;
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
@@ -185,10 +187,16 @@ impl Daemon {
     pub fn open_connection(
         &mut self,
         connection: u64,
+        pid_of_the_client: Option<u32>,
         lines_to_the_client: UnboundedSender<String>,
     ) {
-        self.connections
-            .insert(connection, Connection::new(lines_to_the_client));
+        let origin = pid_of_the_client.map_or(ProcessOrigin::Unidentified, |pid| {
+            self.launched_processes.origin_of(pid)
+        });
+        self.connections.insert(
+            connection,
+            Connection::new(lines_to_the_client, RefusedClient::with_origin(origin)),
+        );
     }
 
     pub fn close_connection(&mut self, connection: u64) {
@@ -228,6 +236,7 @@ impl Daemon {
 
     fn perform(&mut self, connection: u64, operation: Operation) -> Result<Answer, ResponseError> {
         if !matches!(operation, Operation::Hello(_)) {
+            self.refuse_everyone_but_the_human(connection, &operation)?;
             if !self.connection(connection)?.greeted {
                 return Err(ResponseError::refused(format!(
                     "`{}` came before `hello`: the protocol versions are not compared yet",

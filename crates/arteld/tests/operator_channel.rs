@@ -15,6 +15,7 @@ use artel_proto::{
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
 use jiff::Timestamp;
+use rustix::process::Signal;
 use serde_json::{Value, json};
 
 fn stage() -> DaemonStage {
@@ -292,18 +293,18 @@ fn a_socket_path_longer_than_the_system_allows_stops_the_start() {
 fn sigterm_and_sigint_end_the_daemon_with_success_and_remove_the_socket() {
     let stage = stage();
 
-    for signal in ["TERM", "INT"] {
+    for signal in [Signal::TERM, Signal::INT] {
         let daemon = stage.start_daemon();
 
         let exit = daemon.stop_with(signal);
 
         assert!(
             exit.status.success(),
-            "after {signal}: {} {}",
+            "after {signal:?}: {} {}",
             exit.status,
             exit.printed_errors
         );
-        assert!(!stage.operator_socket().exists(), "after {signal}");
+        assert!(!stage.operator_socket().exists(), "after {signal:?}");
     }
 }
 

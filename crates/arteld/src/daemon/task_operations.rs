@@ -224,6 +224,7 @@ impl Daemon {
                 .map(|removal| removal.removed_copy.clone()),
             branch: run.shown_branch(),
             steps,
+            refusals: run.history.refusals().to_vec(),
             remarks,
             stalled: run.stalled.clone(),
         })

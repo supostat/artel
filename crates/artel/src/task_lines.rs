@@ -1,6 +1,6 @@
 use artel_proto::{
     BranchCommit, CheckedBranch, ListedTask, RemovedCopy, Restoration, SavedWork, ShownBranch,
-    ShownStep, ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
+    ShownRefusal, ShownStep, ShownTask, TaskOutcome, UncommittedWork, WrittenRemark,
 };
 
 use crate::wire_name::wire_name;
@@ -69,6 +69,7 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     for step in &task.steps {
         lines.push(step_line(step)?);
     }
+    lines.extend(task.refusals.iter().map(refusal_line));
     lines.extend(task.remarks.iter().flat_map(remark_lines));
     Ok(lines)
 }
@@ -96,6 +97,17 @@ fn removed_copy_line(removed_copy: &RemovedCopy) -> String {
         line.push_str(&format!("\tuncommitted changes in {checkpoint}"));
     }
     line
+}
+
+fn refusal_line(refusal: &ShownRefusal) -> String {
+    let who = refusal.agent.as_ref().map_or_else(
+        || "a command of the project".to_owned(),
+        |agent| format!("agent {agent}"),
+    );
+    format!(
+        "refused\t{}\t{who}\t{}, last at {}",
+        refusal.operation, refusal.times, refusal.last_at
+    )
 }
 
 fn remark_lines(remark: &WrittenRemark) -> Vec<String> {

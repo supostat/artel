@@ -1,0 +1,10 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+
+[[turn.action]]
+run = "env -u ARTEL_AGENT commands-of-the-agent > /dev/null 2>&1"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
