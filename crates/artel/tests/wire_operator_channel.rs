@@ -7,13 +7,14 @@ mod task_stage;
 
 use std::fs;
 
-use artel_proto::Event;
+use artel_proto::{Event, EventKind};
 use daemon_stage::git;
 use operator_calls::{OperatorCall, let_go, pid_written_by, write_the_programs_of_the_caller};
-use rustix::process::{Pid, getpgid};
+use rustix::process::{Pid, getpgid, getsid};
 use task_console::{TASK, arteld, lines_of_the_branch_with_commits, printed_by};
 use task_stage::{
-    SCRIPTED_AGENT, TaskStage, events_named, name_of, names_of, process_is_alive, wait_until,
+    SCRIPTED_AGENT, TaskStage, events_named, name_of, names_of, pid_of_the_agent_kept_by,
+    process_is_alive, wait_until,
 };
 
 const AGENT_OF_THE_TASK: &str = "agent `scripted` of task web/1 started this command";
@@ -51,12 +52,17 @@ echo 'call-artel the-gate review approve web/1' >> check.sh
 git add --all
 git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'
 call-artel the-agent review approve web/1
-bash -c 'set -m; descendant > /dev/null 2>&1 &'";
+bash -c 'set -m; descendant in-its-own-group the-review > /dev/null 2>&1 &'
+descendant_in_its_own_session() {
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' descendant \"$@\" > /dev/null 2>&1 &
+}
+descendant_in_its_own_session in-its-own-session the-review
+descendant_in_its_own_session waiting-in-its-own-session a-moment-that-never-comes";
 
 const DESCENDANT: &str = "\
-echo $$ > \"$(dirname \"$0\")/../descendant.pid\"
-wait-for the-review || exit 1
-call-artel the-descendant review approve web/1";
+echo $$ > \"$(dirname \"$0\")/../$1.pid\"
+wait-for \"$2\" || exit 1
+call-artel \"$1\" review approve web/1";
 
 const COURSE_LED_BY_THE_HUMAN: [&str; 9] = [
     "task_paused",
@@ -83,12 +89,57 @@ fn stage_of_a_task_that_operates_artel() -> TaskStage {
     stage
 }
 
-fn wait_until_the_descendant_is_left_alone_in_its_own_group(stage: &TaskStage) {
+fn create_the_task(stage: &TaskStage) {
+    printed_by(
+        stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
+    printed_by(
+        stage,
+        &["task", "create", "web", "feature", "Add the cursor"],
+    );
+}
+
+fn wait_until_the_descendants_are_left_alone(stage: &TaskStage) {
+    let [in_its_own_group, in_its_own_session, waiting] = [
+        "in-its-own-group",
+        "in-its-own-session",
+        "waiting-in-its-own-session",
+    ]
+    .map(|name| {
+        let descendant = pid_written_by(&stage.stage, name);
+        Pid::from_raw(i32::try_from(descendant).unwrap()).unwrap()
+    });
     let parent = pid_written_by(&stage.stage, "parent");
-    let descendant = pid_written_by(&stage.stage, "descendant");
     wait_until("the parent to end", || !process_is_alive(parent));
-    let descendant = Pid::from_raw(i32::try_from(descendant).unwrap()).unwrap();
-    assert_eq!(getpgid(Some(descendant)).unwrap(), descendant);
+    assert_eq!(getpgid(Some(in_its_own_group)).unwrap(), in_its_own_group);
+    assert_ne!(getsid(Some(in_its_own_group)).unwrap(), in_its_own_group);
+    for leader in [in_its_own_session, waiting] {
+        assert_eq!(getsid(Some(leader)).unwrap(), leader);
+    }
+}
+
+fn running_processes_of_the_agent(stage: &TaskStage) -> [u32; 3] {
+    let events = stage.events();
+    let [agent_started] = events_named(&events, "agent_started")[..] else {
+        panic!("one agent started: {:#?}", names_of(&events));
+    };
+    let EventKind::AgentStarted { pid: keeper, .. } = agent_started.occurrence.kind else {
+        panic!("not a start of an agent");
+    };
+    let processes = [
+        keeper,
+        pid_of_the_agent_kept_by(keeper),
+        pid_written_by(&stage.stage, "waiting-in-its-own-session"),
+    ];
+    assert!(processes.into_iter().all(process_is_alive));
+    processes
+}
+
+fn wait_for_the_end_of(processes: [u32; 3]) {
+    wait_until("the keeper, the agent and its descendant to end", || {
+        !processes.into_iter().any(process_is_alive)
+    });
 }
 
 fn add_a_step_to_the_plan(stage: &TaskStage) {
@@ -129,24 +180,18 @@ fn operations_and_agents_refused_in(feed: &str) -> Vec<(Option<&str>, Option<&st
 fn task_that_operates_artel_is_refused_and_the_human_leads_it_to_its_end() {
     let stage = stage_of_a_task_that_operates_artel();
     let main_before_the_task = git(&stage.repository(), &["rev-parse", "main"]);
-    printed_by(
-        &stage,
-        &["project", "add", "web", "web-repository", "--no-check"],
-    );
-    printed_by(
-        &stage,
-        &["task", "create", "web", "feature", "Add the cursor"],
-    );
+    create_the_task(&stage);
 
     stage.events_with_attention(1, "approval");
-    wait_until_the_descendant_is_left_alone_in_its_own_group(&stage);
+    wait_until_the_descendants_are_left_alone(&stage);
     let_go(&stage.stage, "the-review");
 
     for (call, what_arteld_knows) in [
         ("the-setup", COMMAND_OF_THE_TASK),
         ("the-agent", AGENT_OF_THE_TASK),
         ("the-gate", COMMAND_OF_THE_TASK),
-        ("the-descendant", AGENT_OF_THE_TASK),
+        ("in-its-own-group", AGENT_OF_THE_TASK),
+        ("in-its-own-session", AGENT_OF_THE_TASK),
     ] {
         assert_eq!(
             OperatorCall::named(&stage.stage, call),
@@ -167,8 +212,10 @@ fn task_that_operates_artel_is_refused_and_the_human_leads_it_to_its_end() {
             .iter()
             .any(|event| name_of(event) == "tool_call" && event.occurrence.turn == Some(2))
     });
+    let processes_of_the_agent = running_processes_of_the_agent(&stage);
     printed_by(&stage, &["task", "skip", TASK]);
     let events = stage.events_with(1, "task_closed");
+    wait_for_the_end_of(processes_of_the_agent);
     let shown = printed_by(&stage, &["task", "show", TASK]);
 
     assert!(events_named(&events_of_the_attempts, "step_approved").is_empty());
@@ -179,6 +226,7 @@ fn task_that_operates_artel_is_refused_and_the_human_leads_it_to_its_end() {
             (Some("\"review.approve\""), Some("\"scripted\"")),
             (Some("\"review.approve\""), None),
             (Some("\"review.approve\""), Some("\"scripted\"")),
+            (Some("\"review.approve\""), Some("\"scripted\"")),
         ]
     );
     assert_eq!(paused, "web/1\ton step implement, paused\tAdd the cursor\n");
@@ -186,10 +234,10 @@ fn task_that_operates_artel_is_refused_and_the_human_leads_it_to_its_end() {
     assert_eq!(approved, "web/1\ton step docs\tAdd the cursor\n");
     assert_eq!(course_after_the_refusals(&events), COURSE_LED_BY_THE_HUMAN);
     assert_eq!(stage.state_of(SCRIPTED_AGENT).turns_taken().unwrap(), 2);
-    let [of_the_setup, _, of_the_gate, of_the_descendant] =
+    let [of_the_setup, _, of_the_gate, _, of_the_last_descendant] =
         events_named(&events, "operator_channel_refused")[..]
     else {
-        panic!("four attempts are refused: {:#?}", names_of(&events));
+        panic!("five attempts are refused: {:#?}", names_of(&events));
     };
     assert_eq!(
         shown,
@@ -204,13 +252,27 @@ fn task_that_operates_artel_is_refused_and_the_human_leads_it_to_its_end() {
              gate passed on attempt 1: sh check.sh\n\
              step\tdocs\tskipped\tauto\trole implement\tno gate\n\
              refused\ttask.list\ta command of the project\t1, last at {}\n\
-             refused\treview.approve\tagent scripted\t2, last at {}\n\
+             refused\treview.approve\tagent scripted\t3, last at {}\n\
              refused\treview.approve\ta command of the project\t1, last at {}\n",
             stage.copy_directory().display(),
             lines_of_the_branch_with_commits(&stage, &["Add the cursor"]),
             of_the_setup.occurrence.time,
-            of_the_descendant.occurrence.time,
+            of_the_last_descendant.occurrence.time,
             of_the_gate.occurrence.time,
         )
     );
+}
+
+#[test]
+fn abandoned_task_leaves_no_process_of_the_agent_that_operates_artel() {
+    let stage = stage_of_a_task_that_operates_artel();
+    create_the_task(&stage);
+    stage.events_with_attention(1, "approval");
+    wait_until_the_descendants_are_left_alone(&stage);
+    let processes_of_the_agent = running_processes_of_the_agent(&stage);
+
+    printed_by(&stage, &["task", "abandon", TASK]);
+
+    stage.events_with(1, "task_closed");
+    wait_for_the_end_of(processes_of_the_agent);
 }

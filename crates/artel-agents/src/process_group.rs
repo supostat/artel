@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use rustix::io::retry_on_intr;
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr};
@@ -44,6 +45,12 @@ impl ProcessGroup {
         end_process_tree(self.leader);
     }
 
+    fn wait_until_the_leader_can_be_reaped(&self) {
+        let wait_without_reaping = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let _the_leader_may_be_reaped_already =
+            retry_on_intr(|| waitid(WaitId::Pid(self.leader), wait_without_reaping));
+    }
+
     pub(crate) async fn stop(mut self) -> StoppedGroup {
         end_process_tree(self.leader);
         let exit_of_the_keeper = match self.child.wait().await {
@@ -76,6 +83,7 @@ impl Drop for ProcessGroup {
         let leader_is_not_reaped = self.child.id().is_some();
         if leader_is_not_reaped {
             end_process_tree(self.leader);
+            self.wait_until_the_leader_can_be_reaped();
         }
     }
 }

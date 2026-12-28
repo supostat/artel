@@ -14,6 +14,8 @@ use artel_agents::{AcpSession, AgentProcess, PushGuard, SessionEvent};
 use artel_core::environment::VARIABLES_PASSED_ALWAYS;
 use artel_proto::{EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 use jiff::Timestamp;
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 
 const VARIABLES_SET_BY_THE_SHELL: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
@@ -197,6 +199,20 @@ async fn the_group_of_the_agent_is_led_by_its_keeper_and_ends_with_the_session()
 
     assert!(group_during_the_turn.contains(&pid.to_string()));
     assert_eq!(group_after_the_session, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_keeper_does_not_stay_unreaped_once_its_session_is_dropped() {
+    let stage = AgentStage::new();
+    let session = stage
+        .open(&stage.agent_playing("three_turns"), stage.setup())
+        .await;
+    let keeper = Pid::from_raw(i32::try_from(pid_of_the_keeper(&session)).unwrap()).unwrap();
+    assert_eq!(test_kill_process(keeper), Ok(()));
+
+    drop(session);
+
+    assert_eq!(test_kill_process(keeper), Err(Errno::SRCH));
 }
 
 fn variables_of_the_test_itself<'names>(
