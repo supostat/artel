@@ -378,6 +378,12 @@ impl ReadinessCheck {
             passed: self.environment.variables().keys().cloned().collect(),
             named_but_not_set: self.environment.named_but_not_set(),
             not_passed: findings.variables_not_passed.clone(),
+            may_be_needed: self
+                .environment
+                .may_be_needed()
+                .filter(|name| !findings.mention_the_variable(name))
+                .cloned()
+                .collect(),
         }
     }
 
@@ -442,6 +448,12 @@ impl Findings {
             secrets: &self.secrets,
             variables_not_passed: &self.variables_not_passed,
         }
+    }
+
+    fn mention_the_variable(&self, name: &str) -> bool {
+        self.variables_not_passed
+            .iter()
+            .any(|variable| variable.name == name)
     }
 }
 

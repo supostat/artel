@@ -11,6 +11,23 @@ pub const VARIABLES_PASSED_ALWAYS: [&str; 10] = [
 
 const VARIABLES_OF_THE_SHELL_ITSELF: [&str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"];
 
+const VARIABLES_PROGRAMS_MISS_WITHOUT_NAMING_THEM: [&str; 14] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "SSH_AUTH_SOCK",
+];
+
 #[derive(Clone)]
 pub struct ListedEnvironment {
     named_by_the_project: Vec<String>,
@@ -59,6 +76,12 @@ impl ListedEnvironment {
             .collect()
     }
 
+    pub fn may_be_needed(&self) -> impl Iterator<Item = &String> {
+        self.not_passed
+            .iter()
+            .filter(|name| VARIABLES_PROGRAMS_MISS_WITHOUT_NAMING_THEM.contains(&name.as_str()))
+    }
+
     pub fn hint_after_a_failure(&self, command_and_its_output: &str) -> Option<String> {
         let text = text_without_terminal_codes(command_and_its_output);
         let mentioned: Vec<String> = self
@@ -71,7 +94,7 @@ impl ListedEnvironment {
         let mut hint = String::new();
         if !mentioned.is_empty() {
             hint.push_str(&format!(
-                "artel: set in arteld but not passed to the command: {}. To pass a variable, name it in `env` of [safety] in config.toml of the project.\n",
+                "artel: the command or its output mentions {}: set in arteld but not passed. If the command needs such a variable, name it in `env` of [safety] in config.toml of the project.\n",
                 mentioned.join(", ")
             ));
         }

@@ -244,6 +244,12 @@ fn environment_lines(point: &EnvironmentPoint) -> Vec<String> {
             variable.file, variable.name
         )
     }));
+    if !point.may_be_needed.is_empty() {
+        lines.push(format!(
+            "\tremark\tset in arteld but not passed to commands: {}. A program that needs such a variable often fails without naming it: {PLACE_FOR_VARIABLES}",
+            point.may_be_needed.join(", ")
+        ));
+    }
     lines
 }
 

@@ -73,8 +73,9 @@ fn write_a_step_with_the_gate(stage: &TaskStage, command: &str) {
 
 fn hint_about_variables_not_passed(names: &str) -> String {
     format!(
-        "artel: set in arteld but not passed to the command: {names}. \
-         To pass a variable, name it in `env` of [safety] in config.toml of the project.\n"
+        "artel: the command or its output mentions {names}: set in arteld but not passed. \
+         If the command needs such a variable, \
+         name it in `env` of [safety] in config.toml of the project.\n"
     )
 }
 

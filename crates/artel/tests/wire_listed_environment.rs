@@ -56,8 +56,8 @@ repeatability\tproblem
 \tproblem\t`sh scripts/test.sh` is red in both copies
 \tend of the output\tboth copies
 \t\tDATABASE_URL is not set
-\t\tartel: set in arteld but not passed to the command: DATABASE_URL. \
-To pass a variable, name it in `env` of [safety] in config.toml of the project.
+\t\tartel: the command or its output mentions DATABASE_URL: set in arteld but not passed. \
+If the command needs such a variable, name it in `env` of [safety] in config.toml of the project.
 ";
 
 const LIST_PROPOSED_BY_THE_DRAFT: &str = "

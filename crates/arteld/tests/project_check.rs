@@ -298,9 +298,13 @@ async fn variables_that_the_commit_names_but_the_commands_do_not_get_are_remarks
         ("DATABASE_URL", OsString::from(SECRET_VALUE)),
         ("QUEUE_URL", OsString::from(SECRET_VALUE)),
         ("MAIL_URL", OsString::from(SECRET_VALUE)),
+        ("HTTPS_PROXY", OsString::from(SECRET_VALUE)),
+        ("SSH_AUTH_SOCK", OsString::from(SECRET_VALUE)),
+        ("SSL_CERT_FILE", OsString::from(SECRET_VALUE)),
     ];
     stage.start_daemon_again_with_only(&variables);
     stage.commit_into_repository("app/models.py", "url = os.environ['DATABASE_URL']\n");
+    stage.commit_into_repository("docs/deploy.md", "Set SSL_CERT_FILE first.\n");
     stage.commit_into_repository("config/db.yml", "url: $DATABASE_URL\nqueue: $queue_url\n");
     stage.commit_into_repository(".gitignore", "QUEUE_URL\n");
     stage.commit_into_repository(".dockerignore", "MAIL_URL\n");
@@ -308,7 +312,9 @@ async fn variables_that_the_commit_names_but_the_commands_do_not_get_are_remarks
 
     finished_check(&stage, &mut client).await;
     let without_a_list = soon(client.project_readiness(PROJECT)).await.unwrap();
-    stage.write_project_config("[safety]\nenv = [\"DATABASE_URL\", \"CACHE_URL\"]\n");
+    let config_with_a_list =
+        "[safety]\nenv = [\"DATABASE_URL\", \"CACHE_URL\", \"HTTPS_PROXY\", \"SSL_CERT_FILE\"]\n";
+    stage.write_project_config(config_with_a_list);
     finished_check(&stage, &mut client).await;
     let with_a_list = soon(client.project_readiness(PROJECT)).await.unwrap();
 
@@ -320,33 +326,44 @@ async fn variables_that_the_commit_names_but_the_commands_do_not_get_are_remarks
             state: PointState::Ok,
             passed: names(&["HOME", "PATH"]),
             named_but_not_set: Vec::new(),
-            not_passed: vec![MentionedVariable {
-                name: "DATABASE_URL".to_owned(),
-                file: "app/models.py".to_owned(),
-            }],
+            not_passed: vec![
+                MentionedVariable {
+                    name: "DATABASE_URL".to_owned(),
+                    file: "app/models.py".to_owned(),
+                },
+                MentionedVariable {
+                    name: "SSL_CERT_FILE".to_owned(),
+                    file: "docs/deploy.md".to_owned(),
+                },
+            ],
+            may_be_needed: names(&["HTTPS_PROXY", "SSH_AUTH_SOCK"]),
         }
     );
     assert_eq!(
         with_a_list.quick.environment,
         EnvironmentPoint {
             state: PointState::Ok,
-            passed: names(&["DATABASE_URL", "HOME", "PATH"]),
+            passed: names(&[
+                "DATABASE_URL",
+                "HOME",
+                "HTTPS_PROXY",
+                "PATH",
+                "SSL_CERT_FILE"
+            ]),
             named_but_not_set: names(&["CACHE_URL"]),
             not_passed: Vec::new(),
+            may_be_needed: names(&["SSH_AUTH_SOCK"]),
         }
     );
     assert!(
         without_a_list
             .draft
-            .contains("\n[safety]\n# Proposed by `artel project check`:\n# Not turned on, the check went without these variables:\n# env = [\"DATABASE_URL\"]\n"),
+            .contains("\n[safety]\n# Proposed by `artel project check`:\n# Not turned on, the check went without these variables:\n# env = [\"DATABASE_URL\", \"SSL_CERT_FILE\"]\n"),
         "{}",
         without_a_list.draft
     );
     assert!(
-        with_a_list
-            .draft
-            .starts_with("[safety]\nenv = [\"DATABASE_URL\", \"CACHE_URL\"]\n")
-            && !with_a_list.draft.contains("# env"),
+        with_a_list.draft.starts_with(config_with_a_list) && !with_a_list.draft.contains("# env"),
         "{}",
         with_a_list.draft
     );

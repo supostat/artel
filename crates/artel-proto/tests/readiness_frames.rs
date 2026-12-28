@@ -92,6 +92,7 @@ fn points_with_every_finding() -> QuickPoints {
                 name: "DATABASE_URL".to_owned(),
                 file: "config/database.yml".to_owned(),
             }],
+            may_be_needed: texts(&["HTTPS_PROXY"]),
         },
     }
 }
@@ -128,6 +129,7 @@ fn points_without_findings() -> QuickPoints {
             passed: Vec::new(),
             named_but_not_set: Vec::new(),
             not_passed: Vec::new(),
+            may_be_needed: Vec::new(),
         },
     }
 }
@@ -282,6 +284,7 @@ fn the_found_points_are_typed_findings_next_to_the_state_of_their_point() {
                 "passed": ["HOME", "PATH"],
                 "named_but_not_set": ["QUEUE_URL"],
                 "not_passed": [{"name": "DATABASE_URL", "file": "config/database.yml"}],
+                "may_be_needed": ["HTTPS_PROXY"],
             },
         })
     );

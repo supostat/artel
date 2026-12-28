@@ -254,6 +254,8 @@ fn variables_that_the_commands_lack_are_remarks_that_do_not_change_the_code() {
         ("PATH", stage.stage.path_with_the_programs()),
         ("CACHE_URL", OsString::from(SECRET_VALUE)),
         ("DATABASE_URL", OsString::from(SECRET_VALUE)),
+        ("HTTPS_PROXY", OsString::from(SECRET_VALUE)),
+        ("SSH_AUTH_SOCK", OsString::from(SECRET_VALUE)),
     ];
     stage.start_daemon_again_with_only(&variables);
     printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
@@ -266,6 +268,9 @@ fn variables_that_the_commands_lack_are_remarks_that_do_not_change_the_code() {
 \tpassed\tCACHE_URL, HOME, PATH
 \tremark\tQUEUE_URL is named in `env` of [safety], but it is not set in arteld
 \tremark\tconfig/db.yml mentions DATABASE_URL, which is set in arteld but not passed to commands: \
+             name it in `env` of [safety] in config.toml
+\tremark\tset in arteld but not passed to commands: HTTPS_PROXY, SSH_AUTH_SOCK. \
+             A program that needs such a variable often fails without naming it: \
              name it in `env` of [safety] in config.toml
 first copy\t"
         ),

@@ -70,8 +70,9 @@ fn hint_after(command_and_its_output: &str) -> Option<String> {
 
 fn hint_about_variables_not_passed(names: &str) -> String {
     format!(
-        "artel: set in arteld but not passed to the command: {names}. \
-         To pass a variable, name it in `env` of [safety] in config.toml of the project.\n"
+        "artel: the command or its output mentions {names}: set in arteld but not passed. \
+         If the command needs such a variable, \
+         name it in `env` of [safety] in config.toml of the project.\n"
     )
 }
 
@@ -259,6 +260,38 @@ fn listed_variable_that_the_daemon_lacks_is_hinted_at_after_every_failure() {
             hint_about_variables_not_passed("DATABASE_URL"),
             hint_about_variables_not_set("QUEUE_URL, CACHE_URL")
         ))
+    );
+}
+
+#[test]
+fn proxies_certificates_and_the_ssh_agent_may_be_needed_until_the_project_names_them() {
+    let of_the_daemon = [
+        ("PATH", "/bin"),
+        ("DATABASE_URL", "db"),
+        ("HTTPS_PROXY", "proxy"),
+        ("https_proxy", "proxy"),
+        ("NODE_EXTRA_CA_CERTS", "/certificates"),
+        ("SSH_AUTH_SOCK", "/socket"),
+    ];
+
+    let without_a_list = environment_of_commands("", &of_the_daemon);
+    let with_a_list = environment_of_commands(
+        "[safety]\nenv = [\"HTTPS_PROXY\", \"https_proxy\", \"NO_PROXY\"]",
+        &of_the_daemon,
+    );
+
+    assert_eq!(
+        without_a_list.may_be_needed().collect::<Vec<_>>(),
+        [
+            "HTTPS_PROXY",
+            "NODE_EXTRA_CA_CERTS",
+            "SSH_AUTH_SOCK",
+            "https_proxy"
+        ]
+    );
+    assert_eq!(
+        with_a_list.may_be_needed().collect::<Vec<_>>(),
+        ["NODE_EXTRA_CA_CERTS", "SSH_AUTH_SOCK"]
     );
 }
 
