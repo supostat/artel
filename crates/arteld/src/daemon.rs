@@ -128,6 +128,8 @@ impl Daemon {
     ) -> Result<Self, DaemonError> {
         let shared_config = SharedConfig::on_the_disk(config_directory);
         let settings = SharedSettings::of(&shared_config, home_directory)?;
+        let mut daemon_record = DaemonRecord::read(config_directory, home_directory)?;
+        refuse_another_data_directory(&settings, &daemon_record)?;
         let data_directory_to_serve = DataDirectory::at(settings.data_directory());
         OperatorSocket::refuse_a_path_that_does_not_fit(
             &data_directory_to_serve.operator_socket(),
@@ -141,7 +143,6 @@ impl Daemon {
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
-        let mut daemon_record = DaemonRecord::read(config_directory, home_directory)?;
         let mut journals = opened_journals(
             data_directory.projects_with_a_journal()?,
             &data_directory,
@@ -784,6 +785,20 @@ impl Daemon {
         self.connections
             .get_mut(&connection)
             .ok_or_else(connection_is_closed)
+    }
+}
+
+fn refuse_another_data_directory(
+    settings: &SharedSettings,
+    daemon_record: &DaemonRecord,
+) -> Result<(), DaemonError> {
+    match daemon_record.data_directory() {
+        Some(kept) if kept != settings.data_directory() => Err(DaemonError::AnotherDataDirectory {
+            configured: settings.data_directory().to_owned(),
+            kept: kept.to_owned(),
+            record: daemon_record.directory().to_owned(),
+        }),
+        Some(_) | None => Ok(()),
     }
 }
 

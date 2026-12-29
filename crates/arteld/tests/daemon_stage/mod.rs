@@ -111,17 +111,26 @@ impl DaemonStage {
     }
 
     pub fn start_daemon(&self) -> RunningDaemon {
-        self.listening_daemon(self.daemon_process())
+        self.listening_daemon(self.daemon_process(), &self.operator_socket())
+    }
+
+    pub fn start_daemon_with_data_in(&self, data_directory: &Path) -> RunningDaemon {
+        self.listening_daemon(
+            self.daemon_process(),
+            &DataDirectory::at(data_directory).operator_socket(),
+        )
     }
 
     pub fn start_daemon_with_only(&self, variables: &[(&str, OsString)]) -> RunningDaemon {
-        self.listening_daemon(self.daemon_process_with_only(variables))
+        self.listening_daemon(
+            self.daemon_process_with_only(variables),
+            &self.operator_socket(),
+        )
     }
 
-    fn listening_daemon(&self, mut process: Child) -> RunningDaemon {
-        let socket = self.operator_socket();
+    fn listening_daemon(&self, mut process: Child, socket: &Path) -> RunningDaemon {
         let waiting_since = Instant::now();
-        while UnixStream::connect(&socket).is_err() {
+        while UnixStream::connect(socket).is_err() {
             if let Some(status) = process.try_wait().unwrap() {
                 panic!(
                     "arteld left with {status} before it listened: {}",

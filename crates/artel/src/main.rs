@@ -7,6 +7,7 @@ mod command;
 mod command_line;
 mod console_error;
 mod copy_line;
+mod data_directory_of_arteld;
 mod duration_text;
 mod feed_line;
 mod gate_tally_line;
@@ -33,7 +34,7 @@ use std::path::{self, PathBuf};
 use std::process::ExitCode;
 
 use artel_core::data_directory::DataDirectory;
-use artel_core::settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
+use artel_core::settings::DEFAULT_CONFIG_DIRECTORY_IN_HOME;
 use artel_proto::{
     AgentReach, AnsweredAttention, ChosenAnswer, ListedAgent, ListedMessage, MessageDelivery,
     OperatorClient, RestorePoint, ReviewRemark, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
@@ -47,6 +48,7 @@ use command::Command;
 use command_line::CommandLine;
 use console_error::ConsoleError;
 use copy_line::copy_line;
+use data_directory_of_arteld::DataDirectoryOfArteld;
 use feed_line::feed_line;
 use gate_tally_line::gate_tally_line;
 use message_lines::message_lines;
@@ -85,8 +87,12 @@ async fn run(command_line: CommandLine) -> Result<ExitCode, ConsoleError> {
     let config_directory = command_line
         .config_dir
         .unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
-    let settings = SharedSettings::load(&config_directory, &home_directory)?;
-    let operator_socket = DataDirectory::at(settings.data_directory()).operator_socket();
+    let DataDirectoryOfArteld { path, warning } =
+        DataDirectoryOfArteld::find(&config_directory, &home_directory)?;
+    if let Some(warning) = warning {
+        eprintln!("artel: warning: {warning}");
+    }
+    let operator_socket = DataDirectory::at(path).operator_socket();
     let client = OperatorClient::connect(&operator_socket).await?;
     match command_line.command {
         Command::Project(project_command) => {

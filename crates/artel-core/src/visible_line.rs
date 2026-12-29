@@ -1,3 +1,9 @@
+use std::path::Path;
+
+pub fn visible_path(path: &Path) -> String {
+    visible_line(path.as_os_str().as_encoded_bytes())
+}
+
 pub fn visible_line(line: &[u8]) -> String {
     let mut visible = String::with_capacity(line.len());
     for chunk in line.utf8_chunks() {

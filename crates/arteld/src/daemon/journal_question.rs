@@ -1,4 +1,4 @@
-use artel_core::visible_line::visible_line;
+use artel_core::visible_line::{visible_line, visible_path};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer,
     ListedAttention, ResponseError,
@@ -23,7 +23,7 @@ impl Daemon {
                             "arteld cannot verify the journal of project `{project}` in the data \
                              directory {}: {}. New work and the closing of tasks wait for your \
                              answer. Do you accept the journal as it is now?",
-                            self.shown_data_directory(),
+                            visible_path(self.data_directory.root()),
                             unverified.cause()
                         ),
                         AttentionOption {
@@ -91,10 +91,6 @@ impl Daemon {
             self.drive_every_task();
         }
         Answer::of(AnsweredAttention::Recorded)
-    }
-
-    fn shown_data_directory(&self) -> String {
-        visible_line(self.data_directory.root().as_os_str().as_encoded_bytes())
     }
 
     fn shown_findings(

@@ -581,20 +581,29 @@ async fn files_that_came_back_by_themselves_close_the_question_without_a_choice(
 async fn shared_config_that_cannot_be_served_is_not_accepted_and_the_question_stays() {
     let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
     let accepted_config = living.stage.stage.shared_config();
-    let moved = format!("data_dir = {:?}\n", living.stage.root().join("other-data"));
+    let other_data = living.stage.root().join("other-data");
+    let moved = format!("data_dir = {other_data:?}\n");
+    let reason_against_the_move = format!(
+        "by the shared config the data directory is now {}, but this arteld serves {} \
+         and does not change its data directory",
+        other_data.display(),
+        living.stage.stage.data_directory().display()
+    );
 
     for (text, reason) in [
         ("data_dir = [broken", "config.toml"),
-        (moved.as_str(), "restart arteld"),
+        (moved.as_str(), reason_against_the_move.as_str()),
     ] {
         fs::write(living.stage.stage.shared_config_file(), text).unwrap();
         let refusal = refusal_of(answer_about_the_files(&mut client, "accept").await);
         assert!(refusal.contains(reason), "{refusal}");
+        assert!(!refusal.contains("restart"), "{refusal}");
         assert!(question_about_the_files(&mut client).await.is_some());
         assert_eq!(soon(client.list_projects()).await.unwrap().len(), 1);
     }
     answer_about_the_files(&mut client, "revert").await.unwrap();
 
+    assert!(!other_data.exists());
     assert_eq!(living.stage.stage.shared_config(), accepted_config);
     assert_eq!(living.events_named("unaccepted_files_found").len(), 1);
 }

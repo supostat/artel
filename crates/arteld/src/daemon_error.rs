@@ -7,6 +7,7 @@ use artel_core::data_directory::DataDirectoryError;
 use artel_core::journal::JournalError;
 use artel_core::settings::SettingsError;
 use artel_core::task::TaskCommandRefusal;
+use artel_core::visible_line::visible_path;
 use artel_proto::{ResponseError, TaskAddress};
 use artel_worktree::{CopyError, CopySettingsError};
 use thiserror::Error;
@@ -66,7 +67,23 @@ pub enum DaemonError {
     #[error("{file}: `projects` is not a table, a project cannot be added to it")]
     ProjectsAreNotATable { file: PathBuf },
     #[error(
-        "data_dir in the shared config now names {configured}, this daemon serves {served}: restart arteld"
+        "by the shared config the data directory is {}, but arteld keeps its data in {}: \
+         put `data_dir` back, or, if you chose the new directory yourself, remove {} \
+         and start arteld again",
+        visible_path(.configured),
+        visible_path(.kept),
+        visible_path(.record)
+    )]
+    AnotherDataDirectory {
+        configured: PathBuf,
+        kept: PathBuf,
+        record: PathBuf,
+    },
+    #[error(
+        "by the shared config the data directory is now {}, but this arteld serves {} \
+         and does not change its data directory",
+        visible_path(.configured),
+        visible_path(.served)
     )]
     DataDirectoryMoved {
         configured: PathBuf,

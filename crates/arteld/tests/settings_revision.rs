@@ -278,7 +278,7 @@ async fn a_broken_shared_config_refuses_the_operation_and_the_daemon_keeps_its_s
 }
 
 #[tokio::test]
-async fn a_shared_config_that_moves_the_data_directory_is_refused_until_a_restart() {
+async fn a_shared_config_that_moves_the_data_directory_is_refused_until_it_is_put_back() {
     let stage = stage();
     let _daemon = stage.start_daemon();
     register(&stage, "demo").await;
@@ -293,7 +293,10 @@ async fn a_shared_config_that_moves_the_data_directory_is_refused_until_a_restar
     let Err(ClientError::Refused { message }) = refused else {
         panic!("a refusal was expected, got {refused:?}");
     };
-    assert!(message.ends_with("restart arteld"), "{message}");
+    assert!(
+        message.ends_with("and does not change its data directory"),
+        "{message}"
+    );
     assert_eq!(listed.len(), 1);
     assert_eq!(stage.events_of("demo"), events);
     assert!(!stage.root().join("other-data").exists());

@@ -1,6 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
+use artel_core::daemon_record::DaemonRecordError;
 use artel_core::settings::SettingsError;
 use artel_proto::ClientError;
 use thiserror::Error;
@@ -13,6 +14,8 @@ pub enum ConsoleError {
     HomeNotSet,
     #[error(transparent)]
     Settings(#[from] SettingsError),
+    #[error(transparent)]
+    DaemonRecord(#[from] DaemonRecordError),
     #[error(transparent)]
     Client(#[from] ClientError),
     #[error("project path {path}: {source}")]
