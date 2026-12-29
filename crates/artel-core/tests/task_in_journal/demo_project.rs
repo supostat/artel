@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{ProjectSettings, SharedSettings};
@@ -51,9 +52,8 @@ impl DemoProject {
                 .join("data/projects/demo/config.toml"),
             project_config,
         );
-        let shared_settings =
-            SharedSettings::load(&config_directory, &temporary_directory.path().join("home"))
-                .unwrap();
+        let home_directory = temporary_directory.path().join("home");
+        let shared_settings = SharedSettings::load(&config_directory, &home_directory).unwrap();
         let data_directory =
             DataDirectory::initialize(temporary_directory.path().join("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
@@ -68,7 +68,8 @@ impl DemoProject {
         )
         .unwrap();
         let opened_at: Timestamp = "2026-12-23T10:00:00Z".parse().unwrap();
-        let journal = Journal::open(&project_directory, opened_at).unwrap();
+        let daemon_record = DaemonRecord::read(&config_directory, &home_directory).unwrap();
+        let journal = Journal::begin(&project_directory, &daemon_record, opened_at).unwrap();
         Self {
             _temporary_directory: temporary_directory,
             journal,

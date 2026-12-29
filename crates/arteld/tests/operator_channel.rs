@@ -6,8 +6,6 @@ use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use artel_core::data_directory::DataDirectory;
-use artel_core::journal::Journal;
 use artel_proto::{
     AgentReach, ClientError, Event, EventFeed, EventKind, KnownCapabilities, ListedProject,
     Occurrence, OperatorClient, PROTOCOL_VERSION,
@@ -553,11 +551,9 @@ async fn agents_are_listed_with_their_reach_and_the_capabilities_last_seen_in_th
     stage.write_shared_config(
         "\n[agents.claude]\nkind = \"acp\"\ncommand = [\"claude-acp\", \"--stdio\"]\nargs = [\"--no-memory\"]\nmodel = \"opus\"\nenv = [\"HOME\"]\n\n[agents.local-small]\nkind = \"model\"\nendpoint = \"http://localhost:11434\"\nkey_env = \"MODEL_KEY\"\n\n[projects.demo]\npath = \"/work/demo\"\n",
     );
-    let data_directory = DataDirectory::initialize(stage.data_directory()).unwrap();
     let earlier: Timestamp = "2026-12-20T10:00:00Z".parse().unwrap();
     let later: Timestamp = "2026-12-21T10:00:00Z".parse().unwrap();
-    let mut journal =
-        Journal::open(&data_directory.project_directory("demo").unwrap(), earlier).unwrap();
+    let mut journal = stage.begin_journal_of("demo");
     for (declared_at, load_session, modes) in [
         (later, true, vec!["code".to_owned(), "ask".to_owned()]),
         (earlier, false, vec![]),

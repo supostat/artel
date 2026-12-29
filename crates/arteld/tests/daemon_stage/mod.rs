@@ -14,7 +14,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use artel_core::daemon_record::DaemonRecord;
+use artel_core::data_directory::{DataDirectory, ProjectDirectory};
+use artel_core::journal::Journal;
 use artel_proto::{Event, EventKind};
+use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
@@ -178,6 +182,41 @@ impl DaemonStage {
 
     pub fn uncommitted_changes_of_data(&self) -> String {
         git(&self.data_directory(), &["status", "--porcelain"])
+    }
+
+    pub fn daemon_record(&self) -> DaemonRecord {
+        DaemonRecord::read(&self.config_directory(), &self.home_directory()).unwrap()
+    }
+
+    pub fn forget_the_daemon_record(&self) {
+        fs::remove_dir_all(self.daemon_record().directory()).unwrap();
+    }
+
+    pub fn begin_journal_of(&self, project: &str) -> Journal {
+        self.daemon_record()
+            .keep_the_data_directory(&self.data_directory())
+            .unwrap();
+        Journal::begin(
+            &self.project_directory(project),
+            &self.daemon_record(),
+            Timestamp::now(),
+        )
+        .unwrap()
+    }
+
+    pub fn open_journal_of(&self, project: &str) -> Journal {
+        Journal::open(
+            &self.project_directory(project),
+            &self.daemon_record(),
+            Timestamp::now(),
+        )
+        .unwrap()
+    }
+
+    fn project_directory(&self, project: &str) -> ProjectDirectory {
+        DataDirectory::at(self.data_directory())
+            .project_directory(project)
+            .unwrap()
     }
 
     pub fn events_of(&self, project: &str) -> Vec<Event> {

@@ -180,6 +180,7 @@ fn console_waiting_for_a_long_command(stage: &TaskStage) -> Child {
 }
 
 fn leave_the_journal_of_an_earlier_arteld(stage: &TaskStage) {
+    stage.stage.forget_the_daemon_record();
     let journal = stage.stage.data_directory().join("projects/web/journal");
     for file in fs::read_dir(journal).unwrap() {
         let file = file.unwrap().path();

@@ -33,13 +33,8 @@ impl WrittenEvent {
         })
     }
 
-    pub(super) fn read_from_the_day_file(line: &[u8]) -> Result<Self, serde_json::Error> {
-        let line_without_a_newline = line.strip_suffix(b"\n").unwrap_or(line);
-        Ok(Self {
-            event: serde_json::from_slice(line_without_a_newline)?,
-            line: String::from_utf8_lossy(line_without_a_newline).into_owned(),
-            text: None,
-        })
+    pub(super) fn refuse_all_but_an_event(line: &[u8]) -> Result<(), serde_json::Error> {
+        serde_json::from_slice::<Event>(line).map(|_| ())
     }
 
     pub(super) fn read_from_the_ledger(record: &[u8]) -> Option<Self> {

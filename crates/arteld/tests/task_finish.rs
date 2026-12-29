@@ -4,8 +4,6 @@ mod task_stage;
 
 use std::fs;
 
-use artel_core::data_directory::DataDirectory;
-use artel_core::journal::Journal;
 use artel_proto::{
     AttentionReason, BranchCommit, CheckedBranch, ChosenAnswer, Event, EventKind, Occurrence,
     ShownBranch, TaskOutcome,
@@ -90,10 +88,7 @@ fn branch_of_the_task_with(last_check: CheckedBranch) -> Option<ShownBranch> {
 
 fn record_late_results_of_the_checks(stage: &TaskStage) {
     let file_of_an_earlier_state = "draft.txt".to_owned();
-    let project_directory = DataDirectory::at(stage.stage.data_directory())
-        .project_directory(PROJECT)
-        .unwrap();
-    let mut journal = Journal::open(&project_directory, Timestamp::now()).unwrap();
+    let mut journal = stage.stage.open_journal_of(PROJECT);
     for late_result in [
         EventKind::BranchChecked(CheckedBranch {
             uncommitted: vec![file_of_an_earlier_state.clone()],

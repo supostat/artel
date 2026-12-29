@@ -8,7 +8,7 @@ use crate::{
     ContinuedTask, CopyProblem, CopyScript, FinishedSync, MessageDelivery, PermissionOption,
     PlannedRuns, ProviderFailure, QuickPoints, ReadinessCancellation, RestorePoint, RunPoints,
     SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
-    WrittenRemark,
+    UnverifiedJournalReason, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,10 @@ pub enum EventKind {
     },
     ForeignLinesSeen {
         found: u64,
+    },
+    UnverifiedJournalFound {
+        reason: UnverifiedJournalReason,
+        lines: u64,
     },
     UnacceptedFilesFound {
         files: Vec<String>,

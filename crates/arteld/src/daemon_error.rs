@@ -2,6 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::BridgeError;
+use artel_core::daemon_record::DaemonRecordError;
 use artel_core::data_directory::DataDirectoryError;
 use artel_core::journal::JournalError;
 use artel_core::settings::SettingsError;
@@ -20,6 +21,8 @@ pub enum DaemonError {
     Settings(#[from] SettingsError),
     #[error(transparent)]
     DataDirectory(#[from] DataDirectoryError),
+    #[error(transparent)]
+    DaemonRecord(#[from] DaemonRecordError),
     #[error(transparent)]
     Journal(#[from] JournalError),
     #[error("{path}: {source}")]

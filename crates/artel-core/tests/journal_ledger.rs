@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use artel_core::journal::{Journal, JournalError};
-use artel_proto::{BodyReference, Event, EventKind, Occurrence};
+use artel_proto::{BodyReference, Event, EventKind, Occurrence, UnverifiedJournalReason};
 
 use project_on_disk::{ProjectOnDisk, agent_message_at, time};
 
@@ -16,10 +16,6 @@ const OPENED_AT: &str = "2026-12-23T09:00:00Z";
 const REOPENED_AT: &str = "2026-12-23T18:00:00Z";
 const FOREIGN_LINE: &str = r#"{"v":1,"seq":4,"time":"2026-12-23T12:00:00Z","project":"demo","task":1,"type":"step_approved"}"#;
 const SHA256_OF_HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-
-fn ledger(project: &ProjectOnDisk, day: &str) -> PathBuf {
-    project.day_file(day).with_extension("ledger")
-}
 
 fn foreign_lines_of(project: &ProjectOnDisk, day: &str) -> String {
     fs::read_to_string(project.day_file(day).with_extension("foreign")).unwrap()
@@ -177,7 +173,7 @@ fn every_event_stands_in_the_ledger_with_the_sha256_of_its_text() {
 
     let lines = lines_of(&project.day_file(DAY));
     assert_eq!(
-        lines_of(&ledger(&project, DAY)),
+        lines_of(&project.ledger(DAY)),
         [
             format!("- {}", lines[0]),
             format!("{SHA256_OF_HELLO} {}", lines[1]),
@@ -251,7 +247,7 @@ fn torn_end_of_the_ledger_is_dropped() {
     let mut journal = project.open_journal_at(OPENED_AT);
     let written = append_messages(&mut journal, DAY, &[10, 11]);
     drop(journal);
-    add_to(&ledger(&project, DAY), r#"- {"v":1,"seq":3"#);
+    add_to(&project.ledger(DAY), r#"- {"v":1,"seq":3"#);
 
     let mut reopened = project.open_journal_at(REOPENED_AT);
 
@@ -488,7 +484,7 @@ fn event_missing_from_both_files_is_only_named_and_its_number_is_not_used_again(
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at(OPENED_AT);
     let written = append_messages(&mut journal, DAY, &[10, 11, 12]);
-    for path in [project.day_file(DAY), ledger(&project, DAY)] {
+    for path in [project.day_file(DAY), project.ledger(DAY)] {
         let lines = lines_of(&path);
         write_lines(&path, &lines[..2]);
     }
@@ -510,7 +506,7 @@ fn foreign_record_of_the_ledger_is_undone_while_arteld_works() {
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at(OPENED_AT);
     let written = append_messages(&mut journal, DAY, &[10]);
-    add_to(&ledger(&project, DAY), &format!("- {FOREIGN_LINE}\n"));
+    add_to(&project.ledger(DAY), &format!("- {FOREIGN_LINE}\n"));
     add_to(&project.day_file(DAY), &format!("{FOREIGN_LINE}\n"));
 
     append_messages(&mut journal, DAY, &[11]);
@@ -540,12 +536,9 @@ fn foreign_records_of_an_earlier_day_are_undone_by_the_check_of_every_day() {
     let mut journal = project.open_journal_at(OPENED_AT);
     append_messages(&mut journal, DAY, &[10]);
     append_messages(&mut journal, NEXT_DAY, &[10]);
-    add_to(&ledger(&project, DAY), &format!("- {FOREIGN_LINE}\n"));
+    add_to(&project.ledger(DAY), &format!("- {FOREIGN_LINE}\n"));
     add_to(&project.day_file(DAY), &format!("{FOREIGN_LINE}\n"));
-    for path in [
-        project.day_file("2026-12-25"),
-        ledger(&project, "2026-12-25"),
-    ] {
+    for path in [project.day_file("2026-12-25"), project.ledger("2026-12-25")] {
         add_to(&path, &format!("- {FOREIGN_LINE}\n"));
     }
 
@@ -566,8 +559,8 @@ fn ledger_removed_while_arteld_works_is_written_anew() {
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at(OPENED_AT);
     append_messages(&mut journal, DAY, &[10, 11]);
-    let records = lines_of(&ledger(&project, DAY));
-    fs::remove_file(ledger(&project, DAY)).unwrap();
+    let records = lines_of(&project.ledger(DAY));
+    fs::remove_file(project.ledger(DAY)).unwrap();
 
     append_messages(&mut journal, DAY, &[12]);
 
@@ -575,8 +568,8 @@ fn ledger_removed_while_arteld_works_is_written_anew() {
         kinds(&journal.take_the_events_about_the_findings()),
         [found_in("2026-12-23.ledger", 0, 2, &[])]
     );
-    assert_eq!(lines_of(&ledger(&project, DAY))[..2], records);
-    assert_eq!(lines_of(&ledger(&project, DAY)).len(), 4);
+    assert_eq!(lines_of(&project.ledger(DAY))[..2], records);
+    assert_eq!(lines_of(&project.ledger(DAY)).len(), 4);
 }
 
 #[test]
@@ -624,7 +617,7 @@ fn link_in_place_of_the_day_file_is_replaced_and_its_target_is_left_alone() {
 #[test]
 fn journal_of_an_arteld_without_a_ledger_is_accepted_with_its_numbers_out_of_order() {
     let project = ProjectOnDisk::create();
-    fs::create_dir_all(project.directory.journal_directory()).unwrap();
+    project.leave_the_journal_of_an_arteld_without_a_ledger();
     let line_of = |number: u64, kind: &str| {
         format!(
             r#"{{"v":1,"seq":{number},"time":"2026-12-22T12:00:00Z","project":"demo","type":"{kind}"}}"#
@@ -641,13 +634,20 @@ fn journal_of_an_arteld_without_a_ledger_is_accepted_with_its_numbers_out_of_ord
     let mut journal = project.open_journal_at(OPENED_AT);
 
     let events = journal.read_after(0).unwrap();
-    assert_eq!(numbers(&events), [1, 7, 2, 2]);
+    assert_eq!(numbers(&events), [1, 7, 2, 2, 8]);
+    assert_eq!(
+        kinds(&events[4..]),
+        [EventKind::UnverifiedJournalFound {
+            reason: UnverifiedJournalReason::RecordMissing,
+            lines: 4,
+        }]
+    );
     assert_eq!(lines_of(&project.day_file("2026-12-22")), lines);
     assert_eq!(
-        lines_of(&ledger(&project, "2026-12-22")),
+        lines_of(&project.ledger("2026-12-22")),
         lines.map(|line| format!("- {line}"))
     );
-    assert_eq!(numbers(&append_messages(&mut journal, DAY, &[10])), [8]);
+    assert_eq!(numbers(&append_messages(&mut journal, DAY, &[10])), [9]);
     assert!(journal.take_the_events_about_the_findings().is_empty());
 }
 
@@ -661,7 +661,7 @@ fn texts_of_an_arteld_without_a_ledger_are_read_and_guarded_from_then_on() {
         .body
         .unwrap();
     drop(journal);
-    project.remove_the_ledgers();
+    project.leave_the_journal_of_an_arteld_without_a_ledger();
 
     let reopened = project.open_journal_at(REOPENED_AT);
 
@@ -674,135 +674,20 @@ fn texts_of_an_arteld_without_a_ledger_are_read_and_guarded_from_then_on() {
 }
 
 #[test]
-fn lines_of_a_journal_that_lost_its_ledger_are_accepted_and_named_as_unverified() {
-    let project = ProjectOnDisk::create();
-    let mut journal = project.open_journal_at(OPENED_AT);
-    let mut expected = vec![append_daemon_started(&mut journal, OPENED_AT)];
-    expected.extend(append_messages(&mut journal, DAY, &[10]));
-    expected.extend(append_messages(&mut journal, NEXT_DAY, &[10]));
-    drop(journal);
-    project.remove_the_ledgers();
-
-    let reopened = project.open_journal_at("2026-12-24T18:00:00Z");
-
-    let events = reopened.read_after(0).unwrap();
-    assert_eq!(events[..3], expected);
-    assert_eq!(
-        kinds(&events[3..]),
-        [EventKind::ForeignLinesFound {
-            file: "2026-12-24.ledger".to_owned(),
-            foreign: 0,
-            returned: 0,
-            lost: Vec::new(),
-            unverified: Some(3),
-        }]
-    );
-    drop(reopened);
-    let opened_once_more = project.open_journal_at("2026-12-24T19:00:00Z");
-    assert_eq!(opened_once_more.read_after(0).unwrap(), events);
-}
-
-#[test]
-fn change_of_the_settings_with_the_accepted_files_tells_that_the_journal_had_a_ledger() {
-    for (accepted_files_sha256, unverified) in
-        [(Some("60303ae2".to_owned()), Some(1)), (None, None)]
-    {
-        let project = ProjectOnDisk::create();
-        let mut journal = project.open_journal_at(OPENED_AT);
-        let settings_changed = EventKind::SettingsChanged {
-            shared_config_sha256: None,
-            accepted_files_sha256,
-        };
-        journal
-            .append(Occurrence::new(time(OPENED_AT), settings_changed))
-            .unwrap();
-        drop(journal);
-        project.remove_the_ledgers();
-
-        let reopened = project.open_journal_at(REOPENED_AT);
-
-        let named_as_unverified = kinds(&reopened.read_after(1).unwrap())
-            .into_iter()
-            .find_map(|kind| match kind {
-                EventKind::ForeignLinesFound { unverified, .. } => unverified,
-                _ => None,
-            });
-        assert_eq!(named_as_unverified, unverified);
-    }
-}
-
-#[test]
-fn ledger_that_a_crash_left_unfinished_is_finished_on_the_next_open() {
-    let project = ProjectOnDisk::create();
-    let mut journal = project.open_journal_at(OPENED_AT);
-    let mut written = append_messages(&mut journal, DAY, &[10]);
-    written.extend(append_messages(&mut journal, NEXT_DAY, &[10]));
-    drop(journal);
-    fs::remove_file(ledger(&project, NEXT_DAY)).unwrap();
-    let left_by_the_crash = project
-        .directory
-        .journal_directory()
-        .join("ledger.unfinished");
-    fs::write(&left_by_the_crash, "").unwrap();
-
-    let reopened = project.open_journal_at("2026-12-24T18:00:00Z");
-
-    assert_eq!(reopened.read_after(0).unwrap(), written);
-    assert_eq!(lines_of(&ledger(&project, NEXT_DAY)).len(), 1);
-    assert!(!left_by_the_crash.exists());
-}
-
-#[test]
-fn foreign_day_beside_a_forged_unfinished_ledger_is_named_as_unverified() {
-    let project = ProjectOnDisk::create();
-    let mut journal = project.open_journal_at(OPENED_AT);
-    append_daemon_started(&mut journal, OPENED_AT);
-    drop(journal);
-    fs::write(
-        project
-            .directory
-            .journal_directory()
-            .join("ledger.unfinished"),
-        "",
-    )
-    .unwrap();
-    fs::write(project.day_file(NEXT_DAY), format!("{FOREIGN_LINE}\n")).unwrap();
-
-    let reopened = project.open_journal_at("2026-12-24T18:00:00Z");
-
-    assert_eq!(
-        reopened
-            .read_after(0)
-            .unwrap()
-            .last()
-            .unwrap()
-            .occurrence
-            .kind,
-        EventKind::ForeignLinesFound {
-            file: "2026-12-24.ledger".to_owned(),
-            foreign: 0,
-            returned: 0,
-            lost: Vec::new(),
-            unverified: Some(1),
-        }
-    );
-}
-
-#[test]
 fn unreadable_ledger_stops_the_opening_and_keeps_the_journal() {
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at(OPENED_AT);
     append_messages(&mut journal, DAY, &[10]);
     drop(journal);
     let content = fs::read(project.day_file(DAY)).unwrap();
-    fs::remove_file(ledger(&project, DAY)).unwrap();
-    fs::create_dir(ledger(&project, DAY)).unwrap();
+    fs::remove_file(project.ledger(DAY)).unwrap();
+    fs::create_dir(project.ledger(DAY)).unwrap();
 
-    let outcome = Journal::open(&project.directory, time(REOPENED_AT));
+    let outcome = project.try_to_open_journal_at(REOPENED_AT);
 
     assert!(matches!(
         outcome.err(),
-        Some(JournalError::Unreadable { path }) if path == ledger(&project, DAY)
+        Some(JournalError::Unreadable { path }) if path == project.ledger(DAY)
     ));
     assert_eq!(fs::read(project.day_file(DAY)).unwrap(), content);
 }
@@ -984,7 +869,7 @@ fn history_that_lay_in_the_journal_before_it_was_begun_is_foreign_even_with_a_le
     drop(forged);
     let lines_of_the_day = lines_of(&project.day_file(DAY));
 
-    let begun = Journal::begin(&project.directory, time(REOPENED_AT)).unwrap();
+    let begun = project.begin_journal_at(REOPENED_AT);
 
     let events = begun.read_after(0).unwrap();
     assert_eq!(

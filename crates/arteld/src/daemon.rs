@@ -17,14 +17,14 @@ mod task_restore;
 mod unfinished_work;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder, Permissions};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_agents::{KeeperCommand, LaunchOwner, LaunchedProcesses, ProcessOrigin, ToolServer};
+use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::{Journal, JournalError};
+use artel_core::private_directory::create_private_directory;
 use artel_core::settings::{AgentDescription, SharedConfig, SharedSettings};
 use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
@@ -61,7 +61,6 @@ use crate::task_run::TaskRun;
 use crate::unseen_foreign_lines::UnseenForeignLines;
 use crate::work_report::WorkReport;
 
-const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
 const NAME_OF_THE_TOOL_SERVER: &str = "artel";
 
 pub struct Daemon {
@@ -69,6 +68,7 @@ pub struct Daemon {
     shared_config: SharedConfig,
     settings: SharedSettings,
     data_directory: DataDirectory,
+    daemon_record: DaemonRecord,
     accepted_files: AcceptedFiles,
     files_question: Option<OpenFilesQuestion>,
     owners_at_work_since_the_last_look: BTreeSet<LaunchOwner>,
@@ -140,7 +140,12 @@ impl Daemon {
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
-        let journals = journals_kept_in(&data_directory)?;
+        let mut daemon_record = DaemonRecord::read(config_directory, home_directory)?;
+        let mut journals = opened_journals(
+            data_directory.projects_with_a_journal()?,
+            &data_directory,
+            &daemon_record,
+        )?;
         let events_of_the_earlier_daemon = journals
             .values()
             .map(|journal| journal.read_after(0))
@@ -162,6 +167,17 @@ impl Daemon {
             files_question,
             events: events_about_the_settings,
         } = settings_on_the_disk.compared_with_the_accepted_by(&earlier_daemon)?;
+        let projects_without_a_journal: Vec<String> = settings
+            .projects()
+            .map(|registered| registered.name().to_owned())
+            .filter(|project| !journals.contains_key(project))
+            .collect();
+        journals.extend(opened_journals(
+            projects_without_a_journal,
+            &data_directory,
+            &daemon_record,
+        )?);
+        daemon_record.keep_the_data_directory(data_directory.root())?;
         let mut daemon = Self {
             home_directory: home_directory.to_owned(),
             shared_config,
@@ -170,6 +186,7 @@ impl Daemon {
             owners_at_work_since_the_last_look: BTreeSet::new(),
             next_look_at_the_files: Instant::now(),
             data_directory,
+            daemon_record,
             journals,
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
@@ -579,7 +596,11 @@ impl Daemon {
 
     fn begun_journal_of(&self, project: &str) -> Result<Journal, DaemonError> {
         let project_directory = self.data_directory.project_directory(project)?;
-        Ok(Journal::begin(&project_directory, Timestamp::now())?)
+        Ok(Journal::begin(
+            &project_directory,
+            &self.daemon_record,
+            Timestamp::now(),
+        )?)
     }
 
     fn take_over(&mut self, new_projects: Vec<NewProject>) {
@@ -765,15 +786,16 @@ impl Daemon {
     }
 }
 
-fn journals_kept_in(
+fn opened_journals(
+    projects: Vec<String>,
     data_directory: &DataDirectory,
+    daemon_record: &DaemonRecord,
 ) -> Result<BTreeMap<String, Journal>, DaemonError> {
-    data_directory
-        .projects_with_a_journal()?
+    projects
         .into_iter()
         .map(|project| {
             let project_directory = data_directory.project_directory(&project)?;
-            let journal = Journal::open(&project_directory, Timestamp::now())?;
+            let journal = Journal::open(&project_directory, daemon_record, Timestamp::now())?;
             Ok((project, journal))
         })
         .collect()
@@ -785,16 +807,7 @@ fn lock_of_the_only_daemon(data_directory: &DataDirectory) -> Result<DaemonLock,
 }
 
 fn create_open_to_the_owner_only(directory: &Path) -> Result<(), DaemonError> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY)
-        .create(directory)
-        .map_err(DaemonError::io(directory))?;
-    fs::set_permissions(
-        directory,
-        Permissions::from_mode(RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY),
-    )
-    .map_err(DaemonError::io(directory))
+    create_private_directory(directory).map_err(DaemonError::io(directory))
 }
 
 fn tool_socket_of_session(data_directory: &DataDirectory, session_serial: u64) -> PathBuf {

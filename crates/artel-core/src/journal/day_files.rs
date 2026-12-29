@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
-use std::fs::{self, Permissions};
-use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use jiff::civil::Date;
@@ -10,9 +9,10 @@ use super::JournalError;
 use super::appended_file::AppendedFile;
 use super::file_in_place::FileInPlace;
 use super::file_stamp::FileStamp;
-use super::put_aside::put_aside;
 use super::stamps_of_the_day::StampsOfTheDay;
 use super::written_event::WrittenEvent;
+use crate::put_aside::put_aside;
+use crate::replaced_file::replace_the_file;
 
 const DAY_FILE: &str = "jsonl";
 const LEDGER: &str = "ledger";
@@ -107,8 +107,8 @@ impl DayFiles {
             .iter()
             .map(WrittenEvent::line_of_the_day_file)
             .collect();
-        let ledger = self.replace(&self.ledger(), &records)?;
-        let day_file = self.replace(&self.day_file(), &lines)?;
+        let ledger = self.replace(&self.name_of_the_ledger(), &records)?;
+        let day_file = self.replace(&self.name_of_the_day_file(), &lines)?;
         Ok(ledger
             .zip(day_file)
             .map(|(ledger, day_file)| StampsOfTheDay {
@@ -131,30 +131,29 @@ impl DayFiles {
         clear_of_everything_but_a_file(&self.day_file())
     }
 
-    fn replace(&self, path: &Path, content: &str) -> Result<Option<FileStamp>, JournalError> {
-        let stamp_before_reading = FileStamp::of(path)?;
-        let found = FileInPlace::at(path)?;
+    fn replace(&self, name: &str, content: &str) -> Result<Option<FileStamp>, JournalError> {
+        let path = self.journal_directory.join(name);
+        let stamp_before_reading = FileStamp::of(&path)?;
+        let found = FileInPlace::at(&path)?;
         if found.content() == Some(content.as_bytes()) && !found.is_something_else() {
             return Ok(stamp_before_reading);
         }
-        let written = tempfile::Builder::new()
-            .permissions(Permissions::from_mode(PERMISSIONS_BEFORE_THE_UMASK))
-            .tempfile_in(&self.journal_directory)
-            .and_then(|mut file| {
-                file.write_all(content.as_bytes())?;
-                file.persist(path)
-                    .map_err(|failure| failure.error)?
-                    .metadata()
-            })
-            .map_err(JournalError::io(path))?;
-        Ok(FileStamp::of(path)?
+        let written = replace_the_file(
+            &self.journal_directory,
+            name,
+            content.as_bytes(),
+            PERMISSIONS_BEFORE_THE_UMASK,
+        )
+        .and_then(|file| file.metadata())
+        .map_err(JournalError::io(&path))?;
+        Ok(FileStamp::of(&path)?
             .filter(|stamp| stamp.inode == written.ino() && stamp.length == content.len() as u64))
     }
 }
 
 fn clear_of_everything_but_a_file(path: &Path) -> Result<(), JournalError> {
     if FileInPlace::at(path)?.is_something_else() {
-        put_aside(path, &path.with_added_extension(FOREIGN))?;
+        put_aside(path, &path.with_added_extension(FOREIGN)).map_err(JournalError::io(path))?;
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-use artel_proto::{BodyReference, EventKind};
+use artel_proto::{BodyReference, EventKind, UnverifiedJournalReason};
 
 #[derive(Clone)]
 pub(super) struct Finding {
@@ -40,14 +40,11 @@ impl Finding {
         })
     }
 
-    pub(super) fn lines_nobody_can_verify(ledger: String, lines: usize) -> Self {
+    pub(super) fn unverified_journal(reason: UnverifiedJournalReason, lines: usize) -> Self {
         Self {
-            kind: EventKind::ForeignLinesFound {
-                file: ledger,
-                foreign: 0,
-                returned: 0,
-                lost: Vec::new(),
-                unverified: Some(lines as u64),
+            kind: EventKind::UnverifiedJournalFound {
+                reason,
+                lines: lines as u64,
             },
             text: None,
         }

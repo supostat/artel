@@ -1,21 +1,24 @@
-mod accepted_lines;
 mod appended_file;
 mod body_store;
+mod chain;
 mod day_files;
 mod day_on_the_disk;
+mod day_to_write_on;
 mod expected_text;
 mod file_in_place;
 mod file_stamp;
 mod finding;
 mod inspected_day;
+mod journal_end;
+mod journal_end_file;
 mod journal_error;
+mod journal_reading;
 mod known_day;
 mod known_event;
 mod places_in_the_known_order;
-mod put_aside;
 mod stamps_of_the_day;
 mod stored_text;
-mod unfinished_ledger;
+mod verified_journal;
 mod written_event;
 
 use std::cell::RefCell;
@@ -23,21 +26,26 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::mem;
 use std::path::PathBuf;
+use std::slice;
 
-use artel_proto::{BodyReference, Event, Occurrence};
+use artel_proto::{BodyReference, Event, Occurrence, UnverifiedJournalReason};
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 
+use crate::daemon_record::DaemonRecord;
 use crate::data_directory::ProjectDirectory;
-use accepted_lines::AcceptedLines;
 use body_store::BodyStore;
+use chain::Chain;
 use day_files::DayFiles;
 use day_on_the_disk::DayOnTheDisk;
+use day_to_write_on::day_to_write_on;
 use finding::Finding;
 use inspected_day::InspectedDay;
+use journal_end::JournalEnd;
+use journal_end_file::JournalEndFile;
+use journal_reading::JournalReading;
 use known_day::KnownDay;
-use unfinished_ledger::UnfinishedLedger;
+use verified_journal::VerifiedJournal;
 use written_event::WrittenEvent;
 
 pub use journal_error::JournalError;
@@ -46,6 +54,8 @@ pub struct Journal {
     project: String,
     journal_directory: PathBuf,
     body_store: BodyStore,
+    end_file: JournalEndFile,
+    chain: Chain,
     days: BTreeMap<Date, KnownDay>,
     last_sequence_number: u64,
     noticed_days: RefCell<BTreeSet<Date>>,
@@ -56,30 +66,42 @@ pub struct Journal {
 impl Journal {
     pub fn open(
         project_directory: &ProjectDirectory,
+        daemon_record: &DaemonRecord,
         opened_at: Timestamp,
     ) -> Result<Self, JournalError> {
-        let mut journal = Self::without_events(project_directory)?;
-        journal.take_in_what_is_on_the_disk(opened_at)?;
+        let mut journal = Self::without_events(project_directory, daemon_record)?;
+        let end = journal.end_file.read();
+        let the_record_is_whole = daemon_record.data_directory().is_some();
+        journal.take_in_what_is_on_the_disk(end, the_record_is_whole, opened_at)?;
         journal.events_about_the_findings.clear();
         Ok(journal)
     }
 
     pub fn begin(
         project_directory: &ProjectDirectory,
+        daemon_record: &DaemonRecord,
         begun_at: Timestamp,
     ) -> Result<Self, JournalError> {
-        let mut journal = Self::without_events(project_directory)?;
+        let mut journal = Self::without_events(project_directory, daemon_record)?;
+        let end = JournalEnd::as_text(journal.chain, &[]);
+        journal.end_file.advance_to(end, || Ok(()))?;
         journal.put_in_order_every_day(begun_at)?;
         journal.events_about_the_findings.clear();
         Ok(journal)
     }
 
-    fn without_events(project_directory: &ProjectDirectory) -> Result<Self, JournalError> {
+    fn without_events(
+        project_directory: &ProjectDirectory,
+        daemon_record: &DaemonRecord,
+    ) -> Result<Self, JournalError> {
         let journal_directory = project_directory.journal_directory();
         fs::create_dir_all(&journal_directory).map_err(JournalError::io(&journal_directory))?;
+        let project = project_directory.name();
         Ok(Self {
-            project: project_directory.name().to_owned(),
+            project: project.to_owned(),
             body_store: BodyStore::new(project_directory.bodies_directory()),
+            end_file: JournalEndFile::at(daemon_record.file_with_the_end_of_the_journal(project)),
+            chain: Chain::without_events(),
             journal_directory,
             days: BTreeMap::new(),
             last_sequence_number: 0,
@@ -151,8 +173,7 @@ impl Journal {
     pub fn put_in_order_every_day(&mut self, checked_at: Timestamp) -> Result<(), JournalError> {
         let mut days = DayFiles::days_on_the_disk(&self.journal_directory)?;
         days.extend(self.days.keys());
-        self.put_in_order(days, checked_at)?;
-        UnfinishedLedger::of(&self.journal_directory).finish()
+        self.put_in_order(days, checked_at)
     }
 
     pub fn take_the_events_about_the_findings(&mut self) -> Vec<Event> {
@@ -170,11 +191,17 @@ impl Journal {
         let sequence_number = self.last_sequence_number + 1;
         let (written, finding) =
             self.event_with_its_text(day, sequence_number, occurrence, body)?;
+        let known_event = written.known();
+        let chain = self.chain.followed_by([&known_event]);
         let known_day = self.days.entry(day).or_insert_with(|| {
             KnownDay::without_events(DayFiles::of_day(&self.journal_directory, day))
         });
-        known_day.stamps = known_day.files.append(&written, known_day.stamps)?;
-        known_day.events.push(written.known());
+        known_day.stamps = self.end_file.advance_to(
+            JournalEnd::as_text(chain, slice::from_ref(&written)),
+            || known_day.files.append(&written, known_day.stamps),
+        )?;
+        known_day.events.push(known_event);
+        self.chain = chain;
         self.last_sequence_number = sequence_number;
         self.waiting_findings.extend(finding);
         let _the_next_write_meets_the_failure_again =
@@ -206,46 +233,97 @@ impl Journal {
         Ok((WrittenEvent::new(event, fingerprint)?, finding))
     }
 
-    fn take_in_what_is_on_the_disk(&mut self, opened_at: Timestamp) -> Result<(), JournalError> {
-        let mut days_on_the_disk = Vec::new();
-        let mut any_day_has_a_ledger = false;
-        for day in DayFiles::days_on_the_disk(&self.journal_directory)? {
-            let files = DayFiles::of_day(&self.journal_directory, day);
-            any_day_has_a_ledger |= files.stamps()?.ledger.is_some();
-            days_on_the_disk.push(files);
+    fn take_in_what_is_on_the_disk(
+        &mut self,
+        end: Option<JournalEnd>,
+        the_record_is_whole: bool,
+        opened_at: Timestamp,
+    ) -> Result<(), JournalError> {
+        let trusted_end = end.as_ref().filter(|_| the_record_is_whole);
+        let by_the_ledgers = JournalReading::by_the_ledgers(&self.journal_directory)?;
+        if let Some(end) = trusted_end
+            && let Some(verified) = by_the_ledgers.verified_by(end)
+        {
+            return self.take_in_the_verified(verified, end, opened_at);
         }
-        let unfinished_ledger = UnfinishedLedger::of(&self.journal_directory);
-        let accepts_a_day_without_a_ledger = !any_day_has_a_ledger || unfinished_ledger.is_left();
-        if accepts_a_day_without_a_ledger && !days_on_the_disk.is_empty() {
-            unfinished_ledger.begin()?;
+        let with_the_day_files = by_the_ledgers
+            .with_the_days_without_a_ledger(&self.journal_directory, |reference| {
+                self.body_store.fingerprint_on_the_disk(reference)
+            })?;
+        if let Some(end) = trusted_end
+            && let Some(verified) = with_the_day_files.verified_by(end)
+        {
+            return self.take_in_the_verified(verified, end, opened_at);
         }
+        let reason = match trusted_end {
+            Some(_) => UnverifiedJournalReason::RecordDiffers,
+            None => UnverifiedJournalReason::RecordMissing,
+        };
+        self.last_sequence_number = end.map_or(0, |end| end.last_sequence_number);
+        self.take_in_the_unverified(&with_the_day_files, reason, opened_at)
+    }
 
+    fn take_in_the_verified(
+        &mut self,
+        verified: VerifiedJournal,
+        end: &JournalEnd,
+        opened_at: Timestamp,
+    ) -> Result<(), JournalError> {
+        let mut days = DayFiles::days_on_the_disk(&self.journal_directory)?;
+        days.extend(verified.days.keys());
         let mut days_out_of_order = BTreeMap::new();
-        let mut accepted_lines = AcceptedLines::default();
-        for files in days_on_the_disk {
-            let day = files.day();
-            let on_the_disk = DayOnTheDisk::read(files)?;
-            let inspected = if on_the_disk.has_a_ledger() {
-                on_the_disk.compared_with_its_ledger()?
-            } else if accepts_a_day_without_a_ledger {
-                let accepted = on_the_disk.accepted_without_a_ledger(|reference| {
-                    self.body_store.fingerprint_on_the_disk(reference)
-                })?;
-                accepted_lines.count(&accepted);
-                accepted
+        for day in days {
+            let known = verified.days.get(&day).map_or(&[][..], Vec::as_slice);
+            let last_write = if verified.day_of_the_last_write == Some(day) {
+                end.last_write.as_slice()
             } else {
-                on_the_disk.compared_with(&[])
+                &[]
             };
-            accepted_lines.look_for_the_mark_of_a_ledger_in(&inspected);
-            self.know(&inspected);
-            if !inspected.is_in_order() {
-                days_out_of_order.insert(day, inspected);
-            }
+            let on_the_disk = DayOnTheDisk::read(DayFiles::of_day(&self.journal_directory, day))?;
+            let inspected = on_the_disk.compared_after_a_stop(known, last_write);
+            self.take_in(inspected, &mut days_out_of_order);
         }
-        self.waiting_findings
-            .extend(accepted_lines.finding_when_the_ledger_is_lost());
-        self.settle(days_out_of_order, opened_at)?;
-        unfinished_ledger.finish()
+        self.chain = end.chain;
+        self.settle(days_out_of_order, opened_at)
+    }
+
+    fn take_in_the_unverified(
+        &mut self,
+        reading: &JournalReading,
+        reason: UnverifiedJournalReason,
+        opened_at: Timestamp,
+    ) -> Result<(), JournalError> {
+        let mut days_out_of_order = BTreeMap::new();
+        for day in reading.days.keys() {
+            let on_the_disk = DayOnTheDisk::read(DayFiles::of_day(&self.journal_directory, *day))?;
+            let inspected = if on_the_disk.has_a_ledger() {
+                let written = on_the_disk.events_in_the_ledger()?;
+                let known: Vec<_> = written.iter().map(WrittenEvent::known).collect();
+                let last_write = &written[written.len().saturating_sub(1)..];
+                on_the_disk.compared_after_a_stop(&known, last_write)
+            } else {
+                on_the_disk.accepted_without_a_ledger(|reference| {
+                    self.body_store.fingerprint_on_the_disk(reference)
+                })?
+            };
+            self.take_in(inspected, &mut days_out_of_order);
+        }
+        self.waiting_findings.push(Finding::unverified_journal(
+            reason,
+            reading.number_of_events(),
+        ));
+        self.settle(days_out_of_order, opened_at)
+    }
+
+    fn take_in(
+        &mut self,
+        inspected: InspectedDay,
+        days_out_of_order: &mut BTreeMap<Date, InspectedDay>,
+    ) {
+        self.know(&inspected);
+        if !inspected.is_in_order() {
+            days_out_of_order.insert(inspected.files.day(), inspected);
+        }
     }
 
     fn know(&mut self, inspected: &InspectedDay) {
@@ -311,7 +389,10 @@ impl Journal {
                 inspected.keep_what_is_foreign()?;
                 findings.extend(inspected.findings.iter().cloned());
             }
-            self.report(findings, inspected_day_of_the_reports, at)?;
+            let chain = self
+                .chain_before(day_of_the_reports, &inspected_days)
+                .followed_by(&inspected_day_of_the_reports.known().events);
+            self.report(findings, inspected_day_of_the_reports, chain, at)?;
         }
         for (day, inspected) in inspected_days {
             let stamps = match inspected.stamps_of_the_day_in_order {
@@ -328,13 +409,29 @@ impl Journal {
         Ok(())
     }
 
+    fn chain_before(
+        &self,
+        day_of_the_reports: Date,
+        inspected_days: &BTreeMap<Date, InspectedDay>,
+    ) -> Chain {
+        self.days.range(..day_of_the_reports).fold(
+            Chain::without_events(),
+            |chain, (day, known_day)| match inspected_days.get(day) {
+                Some(inspected) => chain.followed_by(&inspected.known().events),
+                None => chain.followed_by(&known_day.events),
+            },
+        )
+    }
+
     fn report(
         &mut self,
         mut findings: VecDeque<Finding>,
         mut inspected: InspectedDay,
+        chain_before_the_reports: Chain,
         at: Timestamp,
     ) -> Result<(), JournalError> {
         let day = inspected.files.day();
+        let events_before_the_reports = inspected.events.len();
         let mut sequence_number = self.last_sequence_number;
         let mut events = Vec::new();
         while let Some(Finding { kind, text }) = findings.pop_front() {
@@ -349,7 +446,14 @@ impl Journal {
             events.push(written.event.clone());
             inspected.events.push(written);
         }
-        let stamps = inspected.files.write_anew(&inspected.events)?;
+        let reports = &inspected.events[events_before_the_reports..];
+        let known_reports: Vec<_> = reports.iter().map(WrittenEvent::known).collect();
+        let chain = chain_before_the_reports.followed_by(&known_reports);
+        let stamps = self
+            .end_file
+            .advance_to(JournalEnd::as_text(chain, reports), || {
+                inspected.files.write_anew(&inspected.events)
+            })?;
         self.days.insert(
             day,
             KnownDay {
@@ -357,6 +461,7 @@ impl Journal {
                 ..inspected.known()
             },
         );
+        self.chain = chain;
         self.last_sequence_number = sequence_number;
         self.waiting_findings.clear();
         self.events_about_the_findings.extend(events);
@@ -364,9 +469,7 @@ impl Journal {
     }
 
     fn day_of_an_event_at(&self, time: Timestamp) -> Date {
-        let utc_day = TimeZone::UTC.to_datetime(time).date();
-        self.days
-            .last_key_value()
-            .map_or(utc_day, |(last_day, _)| utc_day.max(*last_day))
+        let last_day = self.days.last_key_value().map(|(day, _)| *day);
+        day_to_write_on(time, last_day)
     }
 }

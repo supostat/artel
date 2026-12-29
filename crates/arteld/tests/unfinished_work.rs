@@ -5,8 +5,6 @@ mod task_stage;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use artel_core::data_directory::DataDirectory;
-use artel_core::journal::Journal;
 use artel_proto::{
     AcceptedWork, CheckKind, ChosenAnswer, ContinuedTask, Event, EventKind, Occurrence,
     OperatorClient, ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork,
@@ -94,14 +92,10 @@ impl StageWithUnfinishedWork {
     }
 
     fn write_the_end_of_an_abandoned_task(&self, task: u64) {
-        let project_directory = DataDirectory::at(self.stage.stage.data_directory())
-            .project_directory(PROJECT)
-            .unwrap();
-        let written_at = Timestamp::now();
         let closing = Occurrence {
             task: Some(task),
             ..Occurrence::new(
-                written_at,
+                Timestamp::now(),
                 EventKind::TaskClosed {
                     outcome: TaskOutcome::Abandoned,
                     steps: 0,
@@ -111,8 +105,9 @@ impl StageWithUnfinishedWork {
                 },
             )
         };
-        Journal::open(&project_directory, written_at)
-            .unwrap()
+        self.stage
+            .stage
+            .open_journal_of(PROJECT)
             .append(closing)
             .unwrap();
     }

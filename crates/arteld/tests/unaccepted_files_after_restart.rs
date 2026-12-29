@@ -46,7 +46,8 @@ fn journal_directory_of(stage: &TaskStage, project: &str) -> PathBuf {
         .join("journal")
 }
 
-fn forget_that_the_journal_had_a_ledger(stage: &TaskStage) {
+fn leave_the_journal_of_an_arteld_without_a_ledger(stage: &TaskStage) {
+    stage.stage.forget_the_daemon_record();
     for entry in fs::read_dir(journal_directory_of(stage, PROJECT)).unwrap() {
         let file = entry.unwrap().path();
         if file
@@ -184,7 +185,7 @@ async fn edit_found_after_a_kill_is_accepted_when_arteld_had_started_nobody() {
 async fn edit_beside_the_journal_of_an_arteld_without_a_ledger_is_accepted() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
-    forget_that_the_journal_had_a_ledger(&living.stage);
+    leave_the_journal_of_an_arteld_without_a_ledger(&living.stage);
 
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     let mut client = started_again(&mut living.stage).await;

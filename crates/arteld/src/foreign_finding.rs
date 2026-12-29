@@ -39,7 +39,7 @@ impl ForeignFinding {
             found.push(format!("{} foreign taken out", self.foreign));
         }
         if self.returned > 0 {
-            found.push(format!("{} returned from the ledger", self.returned));
+            found.push(format!("{} returned by arteld", self.returned));
         }
         if !self.lost.is_empty() {
             let lost: Vec<String> = self.lost.iter().map(u64::to_string).collect();

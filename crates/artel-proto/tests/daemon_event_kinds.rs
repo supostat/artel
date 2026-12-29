@@ -1,4 +1,4 @@
-use artel_proto::{ChoiceAboutFiles, Event, EventKind, Occurrence};
+use artel_proto::{ChoiceAboutFiles, Event, EventKind, Occurrence, UnverifiedJournalReason};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -77,25 +77,38 @@ fn foreign_lines_found_carries_the_file_the_counts_and_the_lost_events() {
 }
 
 #[test]
-fn foreign_lines_found_names_the_unverified_lines_only_when_the_ledger_is_gone() {
-    let json = written_and_read_back(EventKind::ForeignLinesFound {
-        file: "2026-12-23.ledger".to_owned(),
-        foreign: 0,
-        returned: 0,
-        lost: Vec::new(),
-        unverified: Some(12),
-    });
-
+fn unverified_lines_that_an_earlier_arteld_named_in_foreign_lines_found_are_read() {
     assert_eq!(
-        kind_fields(&json),
-        json!({
+        read_from(&json!({
             "type": "foreign_lines_found",
             "file": "2026-12-23.ledger",
             "foreign": 0,
             "returned": 0,
             "unverified": 12,
-        })
+        })),
+        EventKind::ForeignLinesFound {
+            file: "2026-12-23.ledger".to_owned(),
+            foreign: 0,
+            returned: 0,
+            lost: Vec::new(),
+            unverified: Some(12),
+        }
     );
+}
+
+#[test]
+fn unverified_journal_found_carries_the_reason_and_the_number_of_lines() {
+    for (reason, written_as) in [
+        (UnverifiedJournalReason::RecordMissing, "record_missing"),
+        (UnverifiedJournalReason::RecordDiffers, "record_differs"),
+    ] {
+        let json = written_and_read_back(EventKind::UnverifiedJournalFound { reason, lines: 12 });
+
+        assert_eq!(
+            kind_fields(&json),
+            json!({"type": "unverified_journal_found", "reason": written_as, "lines": 12})
+        );
+    }
 }
 
 #[test]

@@ -11,10 +11,10 @@ use super::JournalError;
 use super::expected_text::ExpectedText;
 use super::file_in_place::FileInPlace;
 use super::finding::Finding;
-use super::put_aside::put_aside;
 use super::stored_text::StoredText;
 use super::written_event::WrittenEvent;
 use crate::fingerprint::Fingerprint;
+use crate::put_aside::put_aside;
 
 const FOREIGN: &str = "foreign";
 
@@ -108,7 +108,7 @@ impl BodyStore {
             fs::remove_file(path).map_err(JournalError::io(path))?;
             return Ok(false);
         }
-        put_aside(path, &path.with_extension(FOREIGN))?;
+        put_aside(path, &path.with_extension(FOREIGN)).map_err(JournalError::io(path))?;
         Ok(!may_be_left_by_a_crash)
     }
 
@@ -158,7 +158,7 @@ impl BodyStore {
                 continue;
             }
             if something_else_was_there {
-                put_aside(&path, &path.with_extension(FOREIGN))?;
+                put_aside(&path, &path.with_extension(FOREIGN)).map_err(JournalError::io(&path))?;
             }
             expected.is_reported_as_lost = true;
             findings.push(Finding::lost_text(

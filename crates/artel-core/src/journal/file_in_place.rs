@@ -75,18 +75,38 @@ impl FileInPlace {
         (dropped_bytes > 0).then_some(dropped_bytes)
     }
 
-    pub(super) fn complete_the_last_line(&mut self, lines: &[String]) -> bool {
-        let Some(last_line) = lines.last().filter(|_| !self.is_something_else) else {
+    pub(super) fn complete_the_last_write<Key: PartialEq>(
+        &mut self,
+        known: &[Key],
+        last_write: &[String],
+        key_of_the_line: impl Fn(&[u8]) -> Option<Key>,
+    ) -> bool {
+        if self.is_something_else {
             return false;
-        };
-        let whole_content = lines.concat().into_bytes();
-        let content = self.content().unwrap_or_default();
-        let lacks_only_the_last_line = content.len() < whole_content.len()
-            && content.len() >= whole_content.len() - last_line.len()
-            && whole_content.starts_with(content);
-        if lacks_only_the_last_line {
-            self.content = Some(whole_content);
         }
-        lacks_only_the_last_line
+        let mut lines = self.lines();
+        let torn_end = lines
+            .pop_if(|line| !line.ends_with(b"\n"))
+            .unwrap_or_default();
+        let holds_only_known_lines = lines
+            .iter()
+            .zip(known)
+            .all(|(line, known)| key_of_the_line(line).as_ref() == Some(known));
+        let number_of_missing_lines = known.len().saturating_sub(lines.len());
+        let missing_lines = last_write
+            .len()
+            .checked_sub(number_of_missing_lines)
+            .map(|written_lines| &last_write[written_lines..])
+            .unwrap_or_default();
+        let lacks_only_the_end_of_the_last_write = holds_only_known_lines
+            && missing_lines
+                .first()
+                .is_some_and(|line| line.as_bytes().starts_with(torn_end));
+        if !lacks_only_the_end_of_the_last_write {
+            return false;
+        }
+        let whole_content = [lines.concat(), missing_lines.concat().into_bytes()].concat();
+        self.content = Some(whole_content);
+        true
     }
 }

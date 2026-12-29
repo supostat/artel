@@ -3,6 +3,7 @@ mod data_on_disk;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::{ConfigRevision, DataDirectoryError};
 use artel_core::journal::Journal;
 use artel_proto::{EventKind, Occurrence};
@@ -89,7 +90,9 @@ fn journal_and_bodies_stay_out_of_the_commit() {
 
     let project_directory = data.data_directory.project_directory("demo").unwrap();
     let opened_at = "2026-12-23T09:00:00Z".parse().unwrap();
-    let mut journal = Journal::open(&project_directory, opened_at).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let daemon_record = DaemonRecord::read(&home.path().join("config"), home.path()).unwrap();
+    let mut journal = Journal::begin(&project_directory, &daemon_record, opened_at).unwrap();
     journal
         .append_with_body(
             Occurrence::new(opened_at, EventKind::AgentMessage),

@@ -1,11 +1,15 @@
 pub mod attention;
+pub mod daemon_record;
 pub mod data_directory;
 pub mod environment;
 mod fingerprint;
 pub mod gate_statistics;
 pub mod journal;
+pub mod private_directory;
+mod put_aside;
 pub mod readiness;
 mod regular_file;
+mod replaced_file;
 pub mod settings;
 pub mod task;
 mod text_without_terminal_codes;

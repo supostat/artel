@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, Event,
     EventFeed, EventKind, ListedAttention, MessageDelivery, Occurrence, OperatorClient,
-    TaskAddress, TaskOutcome,
+    TaskAddress, TaskOutcome, UnverifiedJournalReason,
 };
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
@@ -119,13 +119,13 @@ impl StageWithAnApproval {
     }
 
     fn write_as_arteld_does(&self, kind: EventKind) -> u64 {
-        let last_event = self.stage.events().pop().unwrap();
-        let number = last_event.sequence_number + 1;
-        let occurrence = Occurrence::new(last_event.occurrence.time, kind);
-        let line = serde_json::to_string(&Event::new(number, PROJECT, occurrence, None)).unwrap();
-        self.write_into_the_last_file("ledger", &format!("- {line}\n"));
-        self.write_into_the_last_file("jsonl", &format!("{line}\n"));
-        number
+        let time = self.stage.events().pop().unwrap().occurrence.time;
+        self.stage
+            .stage
+            .open_journal_of(PROJECT)
+            .append(Occurrence::new(time, kind))
+            .unwrap()
+            .sequence_number
     }
 
     fn name_of_the_day_file(&self) -> String {
@@ -461,31 +461,120 @@ async fn finding_recorded_right_before_the_answer_stays_in_the_queue() {
     assert_eq!(
         question.output,
         Some(format!(
-            "event {not_shown}, {file}: 2 returned from the ledger; lost for good: event 3, 4"
+            "event {not_shown}, {file}: 2 returned by arteld; lost for good: event 3, 4"
         ))
     );
 }
 
 #[tokio::test]
-async fn human_is_told_that_the_lines_of_a_lost_ledger_are_accepted_without_a_check() {
+async fn approval_beside_a_ledger_removed_before_a_kill_changes_nothing() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
-    approval.stage.stop_daemon();
-    let accepted = approval.stage.events().len();
+    let written = approval.stage.events().len();
+    let line = approval.approval_nobody_gave();
     let ledger = approval.last_file_of_the_journal("ledger");
     fs::remove_file(&ledger).unwrap();
+    approval.let_the_agent_write_in_the_background(&line);
 
+    approval.stage.kill_daemon();
     approval.stage.start_daemon_again();
-    let mut client = client_after_a_restart(&approval.stage).await;
-    let question = question_about_the_journal(&mut client).await;
 
+    let mut client = client_after_a_restart(&approval.stage).await;
+    approval
+        .assert_the_step_still_waits_for_the_human(&mut client)
+        .await;
+    let events = approval.stage.events();
+    assert!(events_named(&events, "step_approved").is_empty());
+    assert!(events_named(&events, "unverified_journal_found").is_empty());
+    assert_eq!(
+        fs::read_to_string(approval.last_file_of_the_journal("foreign")).unwrap(),
+        format!("{line}\n")
+    );
+    let question = question_about_the_journal(&mut client).await;
     assert_eq!(
         question.output,
         Some(format!(
-            "event {}, {}: the ledger is gone, lines accepted without a check: {accepted}",
+            "event {}, {}: 1 foreign taken out\n  {line}\n\
+             event {}, {}: {written} returned by arteld",
             question.number,
+            approval.name_of_the_day_file(),
+            question.number - 1,
             name_of_the_file(&ledger)
         ))
     );
+
+    soon(client.approve_step(&approval.task)).await.unwrap();
+    approval.stage.events_with(1, "task_closed");
+}
+
+#[tokio::test]
+async fn journal_whose_end_was_removed_before_a_kill_is_said_to_be_unverified_once() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events();
+    let end = approval
+        .stage
+        .stage
+        .daemon_record()
+        .end_of_the_journal(PROJECT);
+    fs::remove_file(&end).unwrap();
+
+    approval.stage.kill_daemon();
+    approval.stage.start_daemon_again();
+    approval.stage.stop_daemon();
+    approval.stage.start_daemon_again();
+
+    let events = approval.stage.events();
+    assert_eq!(events[..written.len()], written);
+    let unverified = events_named(&events, "unverified_journal_found");
+    assert_eq!(
+        unverified
+            .iter()
+            .map(|event| &event.occurrence.kind)
+            .collect::<Vec<_>>(),
+        [&EventKind::UnverifiedJournalFound {
+            reason: UnverifiedJournalReason::RecordMissing,
+            lines: written.len() as u64,
+        }]
+    );
+    assert!(events_named(&events, "foreign_lines_found").is_empty());
+}
+
+#[tokio::test]
+async fn journal_removed_before_a_kill_is_missed_and_its_numbers_go_on() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    approval.stage.kill_daemon();
+    let last_number = approval.stage.events().pop().unwrap().sequence_number;
+    fs::remove_dir_all(approval.project_directory().join("journal")).unwrap();
+
+    approval.stage.start_daemon_again();
+
+    let events = approval.stage.events();
+    assert_eq!(events[0].sequence_number, last_number + 1);
+    assert_eq!(
+        events[0].occurrence.kind,
+        EventKind::UnverifiedJournalFound {
+            reason: UnverifiedJournalReason::RecordDiffers,
+            lines: 0,
+        }
+    );
+}
+
+#[tokio::test]
+async fn project_added_while_arteld_works_is_verified_after_a_kill() {
+    let mut stage =
+        TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "foreign-journal-lines");
+    let _client = client_with_the_project(&stage).await;
+    let record = stage.stage.daemon_record();
+
+    assert_eq!(
+        record.data_directory(),
+        Some(stage.stage.data_directory().as_path())
+    );
+    assert!(record.end_of_the_journal(PROJECT).is_file());
+
+    stage.kill_daemon();
+    stage.start_daemon_again();
+
+    assert!(events_named(&stage.events(), "unverified_journal_found").is_empty());
 }
 
 #[tokio::test]

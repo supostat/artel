@@ -10,6 +10,7 @@ use artel_agents::{
     AcpSession, AgentProcess, AgentProcessError, KeeperCommand, LaunchFailure, LaunchedProcesses,
     PermissionBoundary, PushGuard, SessionError, SessionEvent, SessionLimits, SessionSetup,
 };
+use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::DataDirectory;
 use artel_core::journal::Journal;
 use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
@@ -147,7 +148,9 @@ impl AgentStage {
     pub fn journal(&self) -> Journal {
         let data_directory = DataDirectory::initialize(self.root().join("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        Journal::open(&project_directory, Timestamp::now()).unwrap()
+        let daemon_record =
+            DaemonRecord::read(&self.root().join("config"), &self.root().join("home")).unwrap();
+        Journal::begin(&project_directory, &daemon_record, Timestamp::now()).unwrap()
     }
 
     fn state_directory_of(&self, agent: &str) -> PathBuf {

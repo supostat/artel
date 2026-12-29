@@ -9,8 +9,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use artel_agents::start_time_of_process;
-use artel_core::data_directory::DataDirectory;
-use artel_core::journal::Journal;
 use artel_proto::{EventKind, Occurrence};
 use daemon_stage::LONGEST_WAIT;
 use jiff::{SignedDuration, Timestamp};
@@ -86,11 +84,9 @@ impl Drop for LongProcess {
 }
 
 fn record_a_gate_of_the_earlier_daemon(stage: &TaskStage, pid: u32, started_at: Timestamp) {
-    let project_directory = DataDirectory::at(stage.stage.data_directory())
-        .project_directory(PROJECT)
-        .unwrap();
-    let mut journal = Journal::open(&project_directory, Timestamp::now()).unwrap();
-    journal
+    stage
+        .stage
+        .open_journal_of(PROJECT)
         .append(Occurrence::new(
             Timestamp::now(),
             EventKind::GateStarted {

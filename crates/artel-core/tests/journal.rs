@@ -200,15 +200,15 @@ fn torn_last_line_of_a_journal_without_a_ledger_is_dropped_on_open_with_an_event
         .unwrap()
         .write_all(torn_line.as_bytes())
         .unwrap();
-    project.remove_the_ledgers();
+    project.leave_the_journal_of_an_arteld_without_a_ledger();
 
     let reopened = project.open_journal_at("2026-12-23T12:00:00Z");
 
     let events = reopened.read_after(0).unwrap();
-    assert_eq!(sequence_numbers(&events), [1, 2, 3]);
-    assert_eq!(events[2].occurrence.time, time("2026-12-23T12:00:00Z"));
+    assert_eq!(sequence_numbers(&events), [1, 2, 3, 4]);
+    assert_eq!(events[3].occurrence.time, time("2026-12-23T12:00:00Z"));
     assert_eq!(
-        events[2].occurrence.kind,
+        events[3].occurrence.kind,
         EventKind::JournalRepaired {
             file: "2026-12-23.jsonl".to_owned(),
             dropped_bytes: torn_line.len() as u64,
@@ -236,7 +236,7 @@ fn journal_with_a_complete_last_line_is_opened_without_a_repair() {
 #[test]
 fn torn_only_line_of_a_journal_is_repaired_from_the_first_sequence_number() {
     let project = ProjectOnDisk::create();
-    fs::create_dir_all(project.directory.journal_directory()).unwrap();
+    project.leave_the_journal_of_an_arteld_without_a_ledger();
     fs::write(project.day_file("2026-12-23"), r#"{"project":"de"#).unwrap();
 
     let mut journal = project.open_journal_at("2026-12-24T08:00:00Z");
@@ -245,10 +245,10 @@ fn torn_only_line_of_a_journal_is_repaired_from_the_first_sequence_number() {
     let reopened = project.open_journal_at("2026-12-24T10:00:00Z");
 
     let events = reopened.read_after(0).unwrap();
-    assert_eq!(appended, [2]);
-    assert_eq!(sequence_numbers(&events), [1, 2]);
+    assert_eq!(appended, [3]);
+    assert_eq!(sequence_numbers(&events), [1, 2, 3]);
     assert_eq!(
-        events[0].occurrence.kind,
+        events[1].occurrence.kind,
         EventKind::JournalRepaired {
             file: "2026-12-23.jsonl".to_owned(),
             dropped_bytes: 14,
@@ -263,7 +263,6 @@ fn torn_only_line_of_a_journal_is_repaired_from_the_first_sequence_number() {
 #[test]
 fn files_that_are_not_day_files_are_left_alone() {
     let project = ProjectOnDisk::create();
-    fs::create_dir_all(project.directory.journal_directory()).unwrap();
     let foreign_file = project.directory.journal_directory().join(".DS_Store");
     fs::write(&foreign_file, "not a journal").unwrap();
 

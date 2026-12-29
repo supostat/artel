@@ -29,6 +29,10 @@ impl Fingerprint {
         Some(Self(bytes))
     }
 
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     pub(crate) fn exact_in_every_json_reader(&self) -> u64 {
         self.0[..LENGTH_OF_A_NUMBER_IN_BYTES]
             .iter()
