@@ -10,6 +10,10 @@ const MADE_BEFORE_THE_TASK: &str = "made before the task";
 const WAIT_FOR_AN_ANSWER_ABOUT_FILES: &str = "waits\tno new work starts until you answer about the \
                                               changed files with settings: look at them with \
                                               `artel attention list`";
+const WAIT_FOR_AN_ANSWER_ABOUT_THE_JOURNAL: &str = "waits\tno new work starts and the task does \
+                                                    not close until you answer about the journal \
+                                                    of the project, which arteld cannot verify: \
+                                                    look at it with `artel attention list`";
 
 pub fn listed_task_line(task: &ListedTask) -> Result<String, serde_json::Error> {
     let mut line = format!(
@@ -73,6 +77,9 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     }
     if task.waits_for_an_answer_about_files {
         lines.push(WAIT_FOR_AN_ANSWER_ABOUT_FILES.to_owned());
+    }
+    if task.waits_for_an_answer_about_the_journal {
+        lines.push(WAIT_FOR_AN_ANSWER_ABOUT_THE_JOURNAL.to_owned());
     }
     for step in &task.steps {
         lines.push(step_line(step)?);

@@ -3,7 +3,7 @@ use artel_core::attention::{
 };
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{
-    FailedCommand, NewTask, Remark, RemarkPlace, StartOfWork, TaskCommand, TaskState, last_lines,
+    FailedCommand, NewTask, Remark, RemarkPlace, TaskCommand, TaskState, last_lines,
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
@@ -203,6 +203,7 @@ impl Daemon {
         } else {
             Vec::new()
         };
+        let is_open = run.state.outcome().is_none();
         Answer::of(ShownTask {
             project: task.project.clone(),
             task: task.task,
@@ -226,8 +227,10 @@ impl Daemon {
             refusals: run.history.refusals().to_vec(),
             remarks,
             stalled: run.stalled.clone(),
-            waits_for_an_answer_about_files: run.state.outcome().is_none()
-                && self.start_of_work_in(&task.project) == StartOfWork::WaitsForAnAnswer,
+            waits_for_an_answer_about_files: is_open
+                && self.waits_for_an_answer_about_files(&task.project),
+            waits_for_an_answer_about_the_journal: is_open
+                && self.waits_for_an_answer_about_the_journal(&task.project),
         })
     }
 

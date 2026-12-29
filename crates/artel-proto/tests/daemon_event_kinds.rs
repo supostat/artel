@@ -112,6 +112,16 @@ fn unverified_journal_found_carries_the_reason_and_the_number_of_lines() {
 }
 
 #[test]
+fn unverified_journal_accepted_names_the_last_finding_it_closes() {
+    let json = written_and_read_back(EventKind::UnverifiedJournalAccepted { found: 43 });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({"type": "unverified_journal_accepted", "found": 43})
+    );
+}
+
+#[test]
 fn foreign_lines_seen_names_the_last_finding_the_human_has_looked_at() {
     let json = written_and_read_back(EventKind::ForeignLinesSeen { found: 43 });
 

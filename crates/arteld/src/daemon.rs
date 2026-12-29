@@ -8,6 +8,7 @@ mod files_question;
 mod journal_question;
 mod operator_refusals;
 mod readiness_operations;
+mod start_of_work;
 mod step_check;
 mod step_plans;
 mod task_execution;
@@ -48,6 +49,7 @@ use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
 use crate::led_readiness_check::LedReadinessCheck;
 use crate::open_files_question::OpenFilesQuestion;
+use crate::open_journal_question::OpenJournalQuestion;
 use crate::operator_socket::OperatorSocket;
 use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
@@ -58,7 +60,6 @@ use crate::settings_at_the_start::{SettingsAtTheStart, SettingsOnTheDisk};
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
-use crate::unseen_foreign_lines::UnseenForeignLines;
 use crate::work_report::WorkReport;
 
 const NAME_OF_THE_TOOL_SERVER: &str = "artel";
@@ -80,7 +81,7 @@ pub struct Daemon {
     tasks: BTreeMap<TaskAddress, TaskRun>,
     copy_term_watch: CopyTermWatch,
     settings_histories: BTreeMap<String, SettingsHistory>,
-    unseen_foreign_lines: BTreeMap<String, UnseenForeignLines>,
+    journal_questions: BTreeMap<String, OpenJournalQuestion>,
     readiness: BTreeMap<String, ReadinessHistory>,
     running_readiness_checks: BTreeMap<String, LedReadinessCheck>,
     reports: UnboundedSender<WorkReport>,
@@ -194,7 +195,7 @@ impl Daemon {
             tasks: BTreeMap::new(),
             copy_term_watch: CopyTermWatch::default(),
             settings_histories: BTreeMap::new(),
-            unseen_foreign_lines: BTreeMap::new(),
+            journal_questions: BTreeMap::new(),
             readiness: BTreeMap::new(),
             running_readiness_checks: BTreeMap::new(),
             reports,
@@ -558,7 +559,7 @@ impl Daemon {
             .retain(|task, _| settings.project(&task.project).is_some());
         self.settings_histories
             .retain(|project, _| settings.project(project).is_some());
-        self.unseen_foreign_lines
+        self.journal_questions
             .retain(|project, _| settings.project(project).is_some());
         self.readiness
             .retain(|project, _| settings.project(project).is_some());
@@ -627,9 +628,9 @@ impl Daemon {
                 project.clone(),
                 SettingsHistory::of(&events_written_earlier),
             );
-            self.unseen_foreign_lines.insert(
+            self.journal_questions.insert(
                 project.clone(),
-                UnseenForeignLines::of(&events_written_earlier),
+                OpenJournalQuestion::of(&events_written_earlier),
             );
             self.readiness.insert(
                 project.clone(),
@@ -727,8 +728,8 @@ impl Daemon {
         if let Some(settings_history) = self.settings_histories.get_mut(&event.project) {
             settings_history.apply(event);
         }
-        if let Some(unseen_foreign_lines) = self.unseen_foreign_lines.get_mut(&event.project) {
-            unseen_foreign_lines.apply(event);
+        if let Some(journal_question) = self.journal_questions.get_mut(&event.project) {
+            journal_question.apply(event);
         }
         if let Some(readiness) = self.readiness.get_mut(&event.project) {
             readiness.apply(event);

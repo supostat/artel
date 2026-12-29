@@ -644,6 +644,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         remarks: Vec::new(),
         stalled: None,
         waits_for_an_answer_about_files: true,
+        waits_for_an_answer_about_the_journal: true,
     };
 
     let json = serde_json::to_value(&shown).unwrap();
@@ -658,6 +659,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             "paused": true,
             "skipped_after_the_pause": true,
             "waits_for_an_answer_about_files": true,
+            "waits_for_an_answer_about_the_journal": true,
             "last_turn": 3,
             "copy": {
                 "directory": "/copies/demo-1",
@@ -763,6 +765,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         ],
         stalled: None,
         waits_for_an_answer_about_files: false,
+        waits_for_an_answer_about_the_journal: false,
     };
 
     let json = serde_json::to_value(&shown).unwrap();
@@ -934,6 +937,13 @@ fn a_shown_task_names_who_was_refused_which_operation_and_how_many_times() {
         ]
     );
     assert_eq!(serde_json::to_value(&shown).unwrap(), frame);
+}
+
+#[test]
+fn a_shown_task_of_an_earlier_daemon_waits_for_no_answer_about_the_journal() {
+    let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
+
+    assert!(!shown.waits_for_an_answer_about_the_journal);
 }
 
 #[test]

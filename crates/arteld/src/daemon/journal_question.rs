@@ -6,38 +6,65 @@ use artel_proto::{
 
 use super::{Answer, Daemon};
 use crate::daemon_error::DaemonError;
-use crate::foreign_finding::ForeignFinding;
-use crate::unseen_foreign_lines::UnseenForeignLines;
+use crate::journal_finding::JournalFinding;
+use crate::open_journal_question::OpenJournalQuestion;
 
 const LONGEST_OUTPUT_IN_LINES: usize = 200;
 
 impl Daemon {
     pub(super) fn questions_about_the_journals(&self) -> Result<Vec<ListedAttention>, DaemonError> {
         let mut questions = Vec::new();
-        for (project, unseen) in &self.unseen_foreign_lines {
-            if let Some(open_item) = unseen.open_item() {
+        for (project, question) in &self.journal_questions {
+            if let Some(open_item) = question.open_item() {
+                let (reason, asked, option) = match question.unverified_journal() {
+                    Some(unverified) => (
+                        AttentionReason::UnverifiedJournal,
+                        format!(
+                            "arteld cannot verify the journal of project `{project}` in the data \
+                             directory {}: {}. New work and the closing of tasks wait for your \
+                             answer. Do you accept the journal as it is now?",
+                            self.shown_data_directory(),
+                            unverified.cause()
+                        ),
+                        AttentionOption {
+                            id: OpenJournalQuestion::ACCEPT.to_owned(),
+                            label: "Accept the journal".to_owned(),
+                        },
+                    ),
+                    None => (
+                        AttentionReason::ForeignLines,
+                        format!(
+                            "Something other than arteld changed the journal of project \
+                             `{project}`. Have you looked at what was found?"
+                        ),
+                        AttentionOption {
+                            id: OpenJournalQuestion::SEEN.to_owned(),
+                            label: "I have looked at it".to_owned(),
+                        },
+                    ),
+                };
                 questions.push(ListedAttention {
                     subject: AttentionSubject::Journal {
                         project: project.clone(),
                     },
                     number: open_item,
                     step: None,
-                    reason: AttentionReason::ForeignLines,
-                    question: format!(
-                        "Something other than arteld changed the journal of project `{project}`. \
-                         Have you looked at what was found?"
-                    ),
-                    options: vec![AttentionOption {
-                        id: UnseenForeignLines::SEEN.to_owned(),
-                        label: "I have looked at it".to_owned(),
-                    }],
+                    reason,
+                    question: asked,
+                    options: vec![option],
                     recommended: None,
                     rationale: None,
-                    output: Some(self.shown_findings(project, unseen)?),
+                    output: Some(self.shown_findings(project, question)?),
                 });
             }
         }
         Ok(questions)
+    }
+
+    pub(super) fn waits_for_an_answer_about_the_journal(&self, project: &str) -> bool {
+        self.journal_questions
+            .get(project)
+            .is_some_and(|question| question.unverified_journal().is_some())
     }
 
     pub(super) fn answer_about_the_journal(
@@ -47,8 +74,8 @@ impl Daemon {
         answer: ChosenAnswer,
     ) -> Result<Answer, ResponseError> {
         self.put_every_day_of_the_journals_in_order();
-        let seen = self
-            .unseen_foreign_lines
+        let answered = self
+            .journal_questions
             .get(project)
             .ok_or_else(|| DaemonError::UnknownProject {
                 project: project.to_owned(),
@@ -58,17 +85,25 @@ impl Daemon {
                 project: project.to_owned(),
                 refusal,
             })?;
-        self.record_kind(project, seen)?;
+        let work_waited = self.waits_for_an_answer_about_the_journal(project);
+        self.record_kind(project, answered)?;
+        if work_waited {
+            self.drive_every_task();
+        }
         Answer::of(AnsweredAttention::Recorded)
+    }
+
+    fn shown_data_directory(&self) -> String {
+        visible_line(self.data_directory.root().as_os_str().as_encoded_bytes())
     }
 
     fn shown_findings(
         &self,
         project: &str,
-        unseen: &UnseenForeignLines,
+        question: &OpenJournalQuestion,
     ) -> Result<String, DaemonError> {
         let mut shown = Vec::new();
-        for finding in unseen.findings_from_the_last() {
+        for finding in question.findings_from_the_last() {
             shown.extend(self.shown_finding(project, finding)?);
             if shown.len() > LONGEST_OUTPUT_IN_LINES {
                 shown.truncate(LONGEST_OUTPUT_IN_LINES);
@@ -84,10 +119,10 @@ impl Daemon {
     fn shown_finding(
         &self,
         project: &str,
-        finding: &ForeignFinding,
+        finding: &JournalFinding,
     ) -> Result<Vec<String>, DaemonError> {
         let mut shown = vec![finding.summary()];
-        if let Some(foreign_lines) = &finding.foreign_lines {
+        if let Some(foreign_lines) = finding.foreign_lines() {
             shown.extend(
                 self.text_for_the_human(project, foreign_lines)?
                     .lines()

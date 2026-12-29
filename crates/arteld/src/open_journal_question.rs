@@ -1,0 +1,74 @@
+use artel_proto::{ChosenAnswer, Event, EventKind};
+
+use crate::answer_refusal::AnswerRefusal;
+use crate::journal_finding::JournalFinding;
+use crate::unverified_journal::UnverifiedJournal;
+
+#[derive(Default)]
+pub struct OpenJournalQuestion {
+    findings: Vec<JournalFinding>,
+}
+
+impl OpenJournalQuestion {
+    pub const SEEN: &'static str = "seen";
+    pub const ACCEPT: &'static str = "accept";
+
+    pub fn of(events: &[Event]) -> Self {
+        let mut question = Self::default();
+        for event in events {
+            question.apply(event);
+        }
+        question
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        if let EventKind::ForeignLinesSeen { found }
+        | EventKind::UnverifiedJournalAccepted { found } = event.occurrence.kind
+        {
+            self.findings.retain(|finding| finding.number() > found);
+        }
+        self.findings.extend(JournalFinding::told_by(event));
+    }
+
+    pub fn open_item(&self) -> Option<u64> {
+        self.findings.last().map(JournalFinding::number)
+    }
+
+    pub fn unverified_journal(&self) -> Option<&UnverifiedJournal> {
+        self.findings_from_the_last()
+            .find_map(JournalFinding::unverified_journal)
+    }
+
+    pub fn findings_from_the_last(&self) -> impl Iterator<Item = &JournalFinding> {
+        self.findings.iter().rev()
+    }
+
+    pub fn answered(
+        &self,
+        attention: u64,
+        answer: ChosenAnswer,
+    ) -> Result<EventKind, AnswerRefusal> {
+        let Some(open_item) = self.open_item() else {
+            return Err(AnswerRefusal::NothingIsAsked);
+        };
+        if attention != open_item {
+            return Err(AnswerRefusal::NotTheOpenItem {
+                attention,
+                open_item,
+            });
+        }
+        let (only_option, closing) = if self.unverified_journal().is_some() {
+            (
+                Self::ACCEPT,
+                EventKind::UnverifiedJournalAccepted { found: open_item },
+            )
+        } else {
+            (Self::SEEN, EventKind::ForeignLinesSeen { found: open_item })
+        };
+        match answer {
+            ChosenAnswer::Option(option) if option == only_option => Ok(closing),
+            ChosenAnswer::Option(option) => Err(AnswerRefusal::NoSuchOption { attention, option }),
+            ChosenAnswer::Text(_) => Err(AnswerRefusal::AnswerInWords { attention }),
+        }
+    }
+}

@@ -1,8 +1,8 @@
 mod task_in_journal;
 
-use artel_core::task::{Effect, TaskCommand};
-use artel_proto::{CheckKind, EventKind, MessageDelivery, TaskOutcome};
-use task_in_journal::{TaskInJournal, kinds};
+use artel_core::task::{Effect, TaskCommand, TaskCommandRefusal};
+use artel_proto::{CheckKind, EventKind, MessageDelivery, StepLeave, TaskOutcome};
+use task_in_journal::{TASK_NUMBER, TaskInJournal, kinds};
 
 const PLAN_AND_IMPLEMENT: &str = r#"
 name = "feature"
@@ -61,6 +61,10 @@ fn task_starts_neither_its_copy_nor_a_turn_nor_a_gate_until_the_answer() {
         task.ask_the_human_about_the_files_of_the_project();
         assert!(task.holds_back_its_only_effect());
         task.answer_about_the_files_of_the_project();
+        assert!(!task.holds_back_its_only_effect());
+        task.ask_the_human_about_the_journal_of_the_project();
+        assert!(task.holds_back_its_only_effect());
+        task.accept_the_journal_of_the_project();
         assert!(!task.holds_back_its_only_effect());
     }
 }
@@ -136,4 +140,117 @@ fn message_for_now_stops_the_running_turn_only_after_the_answer() {
     assert_eq!(effects_before_the_answer, []);
     assert_eq!(kinds(&events_after_the_answer), [EventKind::TurnStopped]);
     assert_eq!(task.only_effect(), Effect::CancelTurn { turn });
+}
+
+fn task_whose_closing_waits_for_the_answer_about_the_journal() -> TaskInJournal {
+    let mut task = task_on_its_last_step();
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.ask_the_human_about_the_journal_of_the_project();
+    task.finish_the_gate(true);
+    task
+}
+
+#[test]
+fn green_gate_of_the_last_step_closes_the_task_only_after_the_journal_is_accepted() {
+    let mut task = task_whose_closing_waits_for_the_answer_about_the_journal();
+    let events_of_the_restart = task.restart_the_daemon();
+    let outcome_before_the_answer = task.state().outcome();
+
+    let events_after_the_answer = task.accept_the_journal_of_the_project();
+
+    assert_eq!(
+        kinds(&events_of_the_restart),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
+    assert_eq!(outcome_before_the_answer, None);
+    assert_eq!(
+        kinds(&events_after_the_answer)[0],
+        EventKind::StepPassed,
+        "{events_after_the_answer:#?}"
+    );
+    assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
+}
+
+#[test]
+fn task_whose_last_step_is_passed_already_closes_only_after_the_journal_is_accepted() {
+    let mut task = task_whose_closing_waits_for_the_answer_about_the_journal();
+    let events_of_the_passed_step = task.let_happen(EventKind::StepPassed);
+    let events_of_the_restart = task.restart_the_daemon();
+    let outcome_before_the_answer = task.state().outcome();
+
+    task.accept_the_journal_of_the_project();
+
+    assert_eq!(kinds(&events_of_the_passed_step), [EventKind::StepPassed]);
+    assert_eq!(
+        kinds(&events_of_the_restart),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
+    assert_eq!(outcome_before_the_answer, None);
+    assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
+}
+
+#[test]
+fn human_abandons_a_task_whose_closing_waits_for_the_answer_about_the_journal() {
+    let mut before_the_last_step_is_passed =
+        task_whose_closing_waits_for_the_answer_about_the_journal();
+    let mut after_the_last_step_is_passed =
+        task_whose_closing_waits_for_the_answer_about_the_journal();
+    after_the_last_step_is_passed.let_happen(EventKind::StepPassed);
+
+    for task in [
+        &mut before_the_last_step_is_passed,
+        &mut after_the_last_step_is_passed,
+    ] {
+        task.handle(TaskCommand::Abandon);
+
+        assert_eq!(task.state().outcome(), Some(TaskOutcome::Abandoned));
+        assert_eq!(task.only_effect(), Effect::FoldCopy);
+        assert!(!task.holds_back_its_only_effect());
+        assert_eq!(
+            task.try_handle(TaskCommand::Abandon),
+            Err(TaskCommandRefusal::TaskClosed { task: TASK_NUMBER })
+        );
+    }
+}
+
+#[test]
+fn human_returns_to_an_earlier_step_before_the_journal_is_accepted() {
+    let mut task = task_whose_closing_waits_for_the_answer_about_the_journal();
+
+    task.handle(TaskCommand::LeaveStep(StepLeave::Return {
+        to: "plan".to_owned(),
+        remark: None,
+    }));
+
+    assert_eq!(
+        task.state().current_step().map(|step| step.id.as_str()),
+        Some("plan")
+    );
+    assert!(task.holds_back_its_only_effect());
+}
+
+#[test]
+fn message_sent_while_the_closing_waited_is_read_after_the_journal_is_accepted() {
+    let mut task = task_whose_closing_waits_for_the_answer_about_the_journal();
+    task.queue_message(MessageDelivery::AfterTurn, "Добавь пример в README.");
+
+    let events_after_the_answer = task.accept_the_journal_of_the_project();
+    let prompt = task.due_prompt();
+
+    assert_eq!(kinds(&events_after_the_answer), []);
+    assert_eq!(prompt.messages.len(), 1);
+    assert_eq!(task.state().outcome(), None);
+}
+
+#[test]
+fn skip_of_the_last_step_closes_the_task_only_after_the_journal_is_accepted() {
+    let mut task = task_on_its_last_step();
+    task.ask_the_human_about_the_journal_of_the_project();
+
+    task.handle(TaskCommand::LeaveStep(StepLeave::Skip));
+    let outcome_before_the_answer = task.state().outcome();
+    task.accept_the_journal_of_the_project();
+
+    assert_eq!(outcome_before_the_answer, None);
+    assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
 }

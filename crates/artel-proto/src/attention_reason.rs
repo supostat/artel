@@ -25,5 +25,6 @@ pub enum AttentionReason {
     BranchNotReady,
     BranchBehind,
     ForeignLines,
+    UnverifiedJournal,
     UnacceptedFiles,
 }

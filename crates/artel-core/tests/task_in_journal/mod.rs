@@ -131,7 +131,26 @@ impl TaskInJournal {
     }
 
     pub fn ask_the_human_about_the_files_of_the_project(&mut self) {
-        self.start_of_work = StartOfWork::WaitsForAnAnswer;
+        self.start_of_work = StartOfWork::WaitsForAnAnswerAboutFiles;
+    }
+
+    pub fn ask_the_human_about_the_journal_of_the_project(&mut self) {
+        self.start_of_work = StartOfWork::WaitsForAnAnswerAboutTheJournal;
+    }
+
+    pub fn accept_the_journal_of_the_project(&mut self) -> Vec<Event> {
+        self.start_of_work = StartOfWork::Allowed;
+        let accepted_at = self.next_moment();
+        let found = self.events().last().unwrap().sequence_number;
+        self.record(
+            vec![Occurrence::new(
+                accepted_at,
+                EventKind::UnverifiedJournalAccepted { found },
+            )],
+            None,
+        );
+        let consequences = self.state.consequences(accepted_at, self.start_of_work);
+        self.record(consequences, None)
     }
 
     pub fn answer_about_the_files_of_the_project(&mut self) -> Vec<Event> {

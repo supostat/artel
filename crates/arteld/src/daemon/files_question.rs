@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use artel_agents::LaunchOwner;
 use artel_core::settings::KeptSharedConfig;
-use artel_core::task::StartOfWork;
 use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
@@ -167,25 +166,10 @@ impl Daemon {
         Ok(())
     }
 
-    pub(super) fn start_of_work_in(&self, project: &str) -> StartOfWork {
-        let waits = self
-            .files_question
+    pub(super) fn waits_for_an_answer_about_files(&self, project: &str) -> bool {
+        self.files_question
             .as_ref()
-            .is_some_and(|question| question.affected_projects().include(project));
-        if waits {
-            StartOfWork::WaitsForAnAnswer
-        } else {
-            StartOfWork::Allowed
-        }
-    }
-
-    pub(super) fn refuse_new_work_in(&self, project: &str) -> Result<(), DaemonError> {
-        match self.start_of_work_in(project) {
-            StartOfWork::Allowed => Ok(()),
-            StartOfWork::WaitsForAnAnswer => Err(DaemonError::ProjectWaitsForAnAnswer {
-                project: project.to_owned(),
-            }),
-        }
+            .is_some_and(|question| question.affected_projects().include(project))
     }
 
     fn accept_the_shown(

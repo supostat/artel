@@ -166,6 +166,67 @@ fn question_about_the_journal_is_shown_beside_the_task_and_answered_by_its_addre
 }
 
 #[test]
+fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted() {
+    let mut stage = stage_with_the_project();
+    let_the_agent_run(&stage, "");
+    let approval = number_of_the_last_attention(&stage.events(), "approval");
+    let written = stage.events().len();
+    stage.stop_daemon();
+    fs::remove_file(stage.stage.daemon_record().end_of_the_journal(PROJECT)).unwrap();
+    stage.start_daemon_again();
+    let number = events_named(&stage.events(), "unverified_journal_found")[0].sequence_number;
+    let item = number.to_string();
+    let wait_of_the_task = "waits\tno new work starts and the task does not close until you answer \
+                            about the journal of the project, which arteld cannot verify: \
+                            look at it with `artel attention list`\n";
+
+    let listed = printed_by(&stage, &["attention", "list"]);
+    let shown_before_the_answer = printed_by(&stage, &["task", "show", TASK]);
+    let new_task = refusal_printed_for(
+        &stage,
+        &["task", "create", PROJECT, "feature", "Add the cursor"].map(str::to_owned),
+    );
+    let answered = printed_by(
+        &stage,
+        &["attention", "answer", JOURNAL, &item, "--option", "accept"],
+    );
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+    let shown_after_the_answer = printed_by(&stage, &["task", "show", TASK]);
+
+    let cause = "arteld has no record of where this journal ended";
+    assert!(
+        listed.starts_with(&format!(
+            "{JOURNAL}\titem {number}\tunverified_journal\t\
+             arteld cannot verify the journal of project `web` in the data directory {}: {cause}. \
+             New work and the closing of tasks wait for your answer. \
+             Do you accept the journal as it is now?\n\
+             \toption accept\tAccept the journal\n\
+             \toutput\tevent {number}: {cause}, lines taken without a check: {}\n\
+             web/1\titem {approval}\t",
+            stage.stage.data_directory().display(),
+            written + 1
+        )),
+        "{listed}"
+    );
+    assert!(
+        shown_before_the_answer.contains(wait_of_the_task),
+        "{shown_before_the_answer}"
+    );
+    assert_eq!(
+        new_task,
+        (
+            Some(1),
+            "artel: arteld refused: project `web` starts no new work until you answer about its \
+             journal, which arteld cannot verify: look at it with `artel attention list`\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(answered, format!("{JOURNAL}\titem {number}\tanswered\n"));
+    assert!(listed_after_the_answer.starts_with(&format!("web/1\titem {approval}\t")));
+    assert!(!shown_after_the_answer.contains("waits\t"));
+}
+
+#[test]
 fn answer_that_the_queue_does_not_take_is_refused_with_the_reason() {
     let stage = stage_with_the_project();
     write_a_foreign_line(&stage);

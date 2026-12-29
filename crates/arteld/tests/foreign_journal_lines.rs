@@ -1,29 +1,22 @@
 mod daemon_stage;
+mod journal_stage;
 mod task_client;
 mod task_stage;
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::Path;
 
 use artel_proto::{
-    AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, Event,
-    EventFeed, EventKind, ListedAttention, MessageDelivery, Occurrence, OperatorClient,
-    TaskAddress, TaskOutcome, UnverifiedJournalReason,
+    AnsweredAttention, AttentionOption, AttentionReason, ChosenAnswer, Event, EventFeed, EventKind,
+    ListedAttention, MessageDelivery, Occurrence, TaskOutcome, UnverifiedJournalReason,
 };
+use journal_stage::{StageWithAnApproval, items_about, question_about_the_journal, the_journal};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
     soon,
 };
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, names_of, wait_until};
-
-const STEP_THE_HUMAN_APPROVES: &str = r#"
-[[step]]
-id = "implement"
-instruction = "Implement the feature."
-approve = true
-"#;
 
 const ONE_STEP: &str = r#"
 [[step]]
@@ -31,56 +24,7 @@ id = "implement"
 instruction = "Implement the feature."
 "#;
 
-struct StageWithAnApproval {
-    stage: TaskStage,
-    task: TaskAddress,
-}
-
 impl StageWithAnApproval {
-    async fn reached() -> (Self, OperatorClient) {
-        let stage =
-            TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "foreign-journal-lines");
-        stage.write_workflow("feature", STEP_THE_HUMAN_APPROVES);
-        let mut client = client_with_the_project(&stage).await;
-        let task = created_task(&mut client, "feature").await;
-        stage.events_with_attention(1, "no_ready_signal");
-        soon(client.signal_ready(&task)).await.unwrap();
-        stage.events_with_attention(1, "approval");
-        (Self { stage, task }, client)
-    }
-
-    fn project_directory(&self) -> PathBuf {
-        self.stage
-            .stage
-            .data_directory()
-            .join("projects")
-            .join(PROJECT)
-    }
-
-    fn last_file_of_the_journal(&self, extension: &str) -> PathBuf {
-        fs::read_dir(self.project_directory().join("journal"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|file| file.extension().is_some_and(|found| found == extension))
-            .max()
-            .unwrap()
-    }
-
-    fn approval_nobody_gave(&self) -> String {
-        let last_event = self.stage.events().pop().unwrap();
-        let approval = Event::new(
-            last_event.sequence_number + 1,
-            PROJECT,
-            Occurrence {
-                task: Some(self.task.task),
-                step: Some("implement".to_owned()),
-                ..Occurrence::new(last_event.occurrence.time, EventKind::StepApproved)
-            },
-            None,
-        );
-        serde_json::to_string(&approval).unwrap()
-    }
-
     fn let_the_agent_write_in_the_background(&self, line: &str) {
         let worktrees = self.project_directory().join("worktrees");
         fs::write(worktrees.join("foreign-line"), format!("{line}\n")).unwrap();
@@ -94,30 +38,6 @@ impl StageWithAnApproval {
         );
     }
 
-    async fn assert_the_step_still_waits_for_the_human(&self, client: &mut OperatorClient) {
-        let shown = soon(client.show_task(&self.task)).await.unwrap();
-        assert_eq!(shown.outcome, None);
-        let waiting = items_about(client, &AttentionSubject::from(&self.task)).await;
-        assert_eq!(
-            waiting
-                .iter()
-                .map(|item| (item.reason, item.step.as_deref()))
-                .collect::<Vec<_>>(),
-            [(AttentionReason::Approval, Some("implement"))]
-        );
-    }
-
-    fn write_into_the_last_file(&self, extension: &str, written: &str) {
-        write!(
-            File::options()
-                .append(true)
-                .open(self.last_file_of_the_journal(extension))
-                .unwrap(),
-            "{written}"
-        )
-        .unwrap();
-    }
-
     fn write_as_arteld_does(&self, kind: EventKind) -> u64 {
         let time = self.stage.events().pop().unwrap().occurrence.time;
         self.stage
@@ -126,10 +46,6 @@ impl StageWithAnApproval {
             .append(Occurrence::new(time, kind))
             .unwrap()
             .sequence_number
-    }
-
-    fn name_of_the_day_file(&self) -> String {
-        name_of_the_file(&self.last_file_of_the_journal("jsonl"))
     }
 
     fn assert_the_foreign_line_is_out_of_the_journal(&self, line: &str) -> Vec<Event> {
@@ -186,29 +102,8 @@ fn name_of_the_file(file: &Path) -> String {
     file.file_name().unwrap().to_str().unwrap().to_owned()
 }
 
-fn the_journal() -> AttentionSubject {
-    AttentionSubject::Journal {
-        project: PROJECT.to_owned(),
-    }
-}
-
 fn seen() -> ChosenAnswer {
     ChosenAnswer::Option("seen".to_owned())
-}
-
-async fn items_about(
-    client: &mut OperatorClient,
-    subject: &AttentionSubject,
-) -> Vec<ListedAttention> {
-    let mut items = soon(client.list_attention()).await.unwrap();
-    items.retain(|item| &item.subject == subject);
-    items
-}
-
-async fn question_about_the_journal(client: &mut OperatorClient) -> ListedAttention {
-    let mut questions = items_about(client, &the_journal()).await;
-    assert_eq!(questions.len(), 1, "questions: {questions:#?}");
-    questions.remove(0)
 }
 
 #[tokio::test]

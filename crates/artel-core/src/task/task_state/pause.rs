@@ -22,7 +22,11 @@ impl TaskState {
     }
 
     pub(super) fn new_work_waits(&self, start_of_work: StartOfWork) -> bool {
-        self.paused || start_of_work == StartOfWork::WaitsForAnAnswer
+        self.paused || start_of_work != StartOfWork::Allowed
+    }
+
+    pub(super) fn closing_waits(&self, start_of_work: StartOfWork) -> bool {
+        self.paused || start_of_work == StartOfWork::WaitsForAnAnswerAboutTheJournal
     }
 
     pub fn skips_its_last_step_after_the_pause(&self) -> bool {
@@ -67,6 +71,10 @@ impl TaskState {
 
     pub(super) fn resume(&mut self) {
         self.paused = false;
+        self.read_the_messages_that_came_while_the_closing_waited();
+    }
+
+    pub(super) fn read_the_messages_that_came_while_the_closing_waited(&mut self) {
         let message_came_after_the_end_of_the_step =
             matches!(self.phase(), Some(StepPhase::Passing(_))) && self.holds_unsent_messages();
         if message_came_after_the_end_of_the_step {
@@ -74,8 +82,8 @@ impl TaskState {
         }
     }
 
-    pub(super) fn closes_only_after_the_pause(&self) -> bool {
-        self.paused
+    pub(super) fn is_kept_from_passing_its_last_step(&self, start_of_work: StartOfWork) -> bool {
+        self.closing_waits(start_of_work)
             && self.is_on_the_last_step()
             && !self.is_asked_to_leave_the_step_at_once()
             && matches!(self.phase(), Some(StepPhase::Passing(_)))

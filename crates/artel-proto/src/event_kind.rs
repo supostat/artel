@@ -48,6 +48,9 @@ pub enum EventKind {
         reason: UnverifiedJournalReason,
         lines: u64,
     },
+    UnverifiedJournalAccepted {
+        found: u64,
+    },
     UnacceptedFilesFound {
         files: Vec<String>,
         at_work: Vec<String>,

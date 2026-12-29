@@ -444,10 +444,15 @@ impl TaskState {
             self.lose_the_processes_of_the_previous_daemon();
             return;
         }
-        if occurrence.task != Some(self.number) {
+        let is_about_the_whole_project =
+            matches!(occurrence.kind, EventKind::UnverifiedJournalAccepted { .. });
+        if !is_about_the_whole_project && occurrence.task != Some(self.number) {
             return;
         }
         match &occurrence.kind {
+            EventKind::UnverifiedJournalAccepted { .. } => {
+                self.read_the_messages_that_came_while_the_closing_waited();
+            }
             EventKind::StepEntered => self.enter_step(occurrence, sequence_number),
             EventKind::StepPassed => self.pass_step(),
             EventKind::StepReturned { .. } if self.is_leaving_the_step() => {
@@ -950,7 +955,9 @@ impl TaskState {
 
     fn close(&mut self, outcome: TaskOutcome, closed_at: Timestamp) {
         let closes_the_task = match self.activity {
-            Activity::Closing { outcome: awaited } => awaited == outcome,
+            Activity::Closing { outcome: awaited } => {
+                awaited == outcome || outcome == TaskOutcome::Abandoned
+            }
             Activity::Entering { .. } | Activity::OnStep(_) => outcome == TaskOutcome::Abandoned,
             Activity::Closed { .. } => false,
         };
@@ -2433,7 +2440,7 @@ impl TaskState {
             .or_else(|| self.delivery_of_sent_message(time))
             .or_else(|| self.removal_of_message_the_closed_task_never_sent(time))
             .or_else(|| self.stop_for_message_to_deliver_now(time, start_of_work))
-            .or_else(|| self.next_move_of_the_cycle(time))
+            .or_else(|| self.next_move_of_the_cycle(time, start_of_work))
             .or_else(|| self.raising_of_awaited_attention(time))
     }
 
@@ -2505,7 +2512,11 @@ impl TaskState {
         }
     }
 
-    fn next_move_of_the_cycle(&self, time: Timestamp) -> Option<Occurrence> {
+    fn next_move_of_the_cycle(
+        &self,
+        time: Timestamp,
+        start_of_work: StartOfWork,
+    ) -> Option<Occurrence> {
         match &self.activity {
             Activity::Entering { step, .. } => {
                 Some(self.occurrence_on_step(time, *step, EventKind::StepEntered))
@@ -2513,10 +2524,13 @@ impl TaskState {
             Activity::OnStep(_) if self.holds_the_step_for_a_restore() => {
                 self.next_move_of_the_restore(time)
             }
-            Activity::OnStep(_) if self.closes_only_after_the_pause() => None,
+            Activity::OnStep(_) if self.is_kept_from_passing_its_last_step(start_of_work) => None,
             Activity::OnStep(visit) => self
                 .next_move_of_the_leave(time)
                 .or_else(|| self.next_move_of_the_step(visit, time)),
+            Activity::Closing {
+                outcome: TaskOutcome::Done,
+            } if self.closing_waits(start_of_work) => None,
             Activity::Closing { outcome } => {
                 Some(self.occurrence(time, self.closing_event(*outcome, time)))
             }
@@ -2962,7 +2976,9 @@ impl TaskState {
             TaskCommand::Pause => self.request_for_the_pause(time)?,
             TaskCommand::Resume => self.request_for_the_end_of_the_pause(time)?,
             TaskCommand::Abandon => {
-                self.refuse_when_closed()?;
+                if matches!(self.activity, Activity::Closed { .. }) {
+                    return Err(TaskCommandRefusal::TaskClosed { task: self.number });
+                }
                 self.occurrence(time, self.closing_event(TaskOutcome::Abandoned, time))
             }
         }))
