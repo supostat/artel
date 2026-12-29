@@ -25,6 +25,10 @@ impl LedReadinessCheck {
         self.stop.cancel(reason);
     }
 
+    pub fn abandon(&self) {
+        self.stop.abandon();
+    }
+
     pub fn is_ending(&self) -> bool {
         self.stop.cancellation().is_some()
     }
@@ -32,6 +36,6 @@ impl LedReadinessCheck {
 
 impl Drop for LedReadinessCheck {
     fn drop(&mut self) {
-        self.stop.abandon();
+        self.abandon();
     }
 }

@@ -446,7 +446,8 @@ async fn a_registered_project_is_listed_written_to_the_config_and_opens_its_jour
         matches!(
             &kinds[1],
             EventKind::SettingsChanged {
-                shared_config_sha256: Some(_)
+                shared_config_sha256: Some(_),
+                accepted_files_sha256: Some(_),
             }
         ),
         "{kinds:?}"

@@ -112,7 +112,7 @@ impl Daemon {
         if news.ends_the_check() {
             self.running_readiness_checks.remove(&project);
         }
-        if !self.journals.contains_key(&project) {
+        if self.settings.project(&project).is_none() {
             return;
         }
         if let Err(failure) = self.record_readiness_news(&project, news) {

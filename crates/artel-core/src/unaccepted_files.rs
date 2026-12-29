@@ -71,7 +71,8 @@ impl UnacceptedFiles {
             .into_iter()
             .chain(changes_in_the_data_directory)
             .collect();
-        Ok((!changes.is_empty()).then_some(Self {
+        let waits_for_an_answer = !changes.is_empty() || accepted_files.are_lost();
+        Ok(waits_for_an_answer.then_some(Self {
             changes,
             found_shared_config,
             found_files,

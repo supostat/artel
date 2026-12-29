@@ -227,7 +227,7 @@ impl Daemon {
     fn dated_copies(&self) -> (Vec<DatedCopy>, Vec<(String, DaemonError)>) {
         let mut dated_copies = Vec::new();
         let mut projects_without_dates = Vec::new();
-        for project in self.journals.keys() {
+        for (project, _) in self.journals_of_registered_projects() {
             match self.dated_copies_of(project) {
                 Ok(copies_of_the_project) => dated_copies.extend(copies_of_the_project),
                 Err(failure) => projects_without_dates.push((project.clone(), failure)),

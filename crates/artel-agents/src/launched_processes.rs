@@ -26,6 +26,7 @@ pub struct Launcher {
 struct Launches {
     by_session: HashMap<u32, Launch>,
     owners_of_the_ended: BTreeSet<LaunchOwner>,
+    are_over: bool,
 }
 
 struct Launch {
@@ -36,6 +37,9 @@ struct Launch {
 impl Launcher {
     pub fn launch<Command: StartsASession>(&self, command: Command) -> io::Result<Command::Child> {
         let mut launches = self.launched_processes.launches_with_processes();
+        if launches.are_over {
+            return Err(io::Error::other("arteld is stopping and starts no process"));
+        }
         let (leader, child) = command.start_a_session()?;
         launches.by_session.insert(
             leader.pid,
@@ -78,6 +82,14 @@ impl LaunchedProcesses {
             return ProcessOrigin::OutlivedTheLeaderOfItsSession;
         }
         ProcessOrigin::OutsideArtel
+    }
+
+    pub fn launch_nobody_any_more(&self) {
+        self.launches().are_over = true;
+    }
+
+    pub fn nobody_is_at_work(&self) -> bool {
+        self.launches_with_processes().by_session.is_empty()
     }
 
     pub fn nobody_worked_since_the_last_question(&self) -> bool {

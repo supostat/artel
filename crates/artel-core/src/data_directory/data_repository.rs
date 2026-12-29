@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 
 use super::committed_file::CommittedFile;
-use super::found_file::copy_with_sha256;
+use super::found_file::{LARGEST_READ_FILE_IN_BYTES, copy_with_sha256};
 use super::{DataDirectoryError, composed_path::composed};
 
 const SETTINGS_INDEPENDENT_OF_THE_USER: [&str; 8] = [
@@ -25,6 +25,7 @@ const SETTINGS_INDEPENDENT_OF_THE_USER: [&str; 8] = [
 
 const LIST_OF_A_COMMIT: [&str; 3] = ["ls-tree", "-r", "-z"];
 const CONTENTS_OF_OBJECTS: [&str; 2] = ["cat-file", "--batch"];
+const SIZES_OF_OBJECTS: [&str; 2] = ["cat-file", "--batch-check"];
 const NEW_OBJECT: [&str; 3] = ["hash-object", "-w", "--stdin"];
 const BESIDE_THE_ROOT: &[u8] = b"./";
 const VARIABLE_WITH_THE_INDEX: &str = "GIT_INDEX_FILE";
@@ -66,6 +67,17 @@ impl<'path> DataRepository<'path> {
             .collect()
     }
 
+    pub(super) fn files_still_kept_in(
+        &self,
+        commit: &str,
+    ) -> Result<Option<BTreeMap<PathBuf, CommittedFile>>, DataDirectoryError> {
+        match self.files_of(commit) {
+            Ok(files) => Ok(Some(files)),
+            Err(DataDirectoryError::GitFailed { .. }) => Ok(None),
+            Err(failure) => Err(failure),
+        }
+    }
+
     pub(crate) fn contents_of(
         &self,
         objects: &BTreeSet<&str>,
@@ -73,8 +85,7 @@ impl<'path> DataRepository<'path> {
         if objects.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let asked: String = objects.iter().map(|object| format!("{object}\n")).collect();
-        let answer = self.answer_to(asked.as_bytes(), &CONTENTS_OF_OBJECTS)?;
+        let answer = self.answer_to(names_of(objects).as_bytes(), &CONTENTS_OF_OBJECTS)?;
         let mut contents = BTreeMap::new();
         let mut unread = answer.as_slice();
         while !unread.is_empty() {
@@ -86,6 +97,26 @@ impl<'path> DataRepository<'path> {
             unread = rest;
         }
         Ok(contents)
+    }
+
+    pub(super) fn objects_too_large_to_read(
+        &self,
+        objects: &BTreeSet<&str>,
+    ) -> Result<BTreeSet<String>, DataDirectoryError> {
+        let answer = self.answer_to(names_of(objects).as_bytes(), &SIZES_OF_OBJECTS)?;
+        Ok(text_of(&answer)
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split(' ');
+                let (object, _kind) = (words.next()?, words.next()?);
+                let size: u64 = words.next()?.parse().ok()?;
+                (size > LARGEST_READ_FILE_IN_BYTES).then(|| object.to_owned())
+            })
+            .collect())
+    }
+
+    pub(crate) fn content_behind(&self, reference: &str) -> Result<Vec<u8>, DataDirectoryError> {
+        self.answer(&["cat-file", "blob", reference])
     }
 
     pub(super) fn excluded_among(
@@ -144,6 +175,18 @@ impl<'path> DataRepository<'path> {
             .map(|answer| text_of(&answer))
     }
 
+    pub(super) fn commit_that_begins_a_history(
+        &self,
+        files: &BTreeMap<PathBuf, CommittedFile>,
+        message: &str,
+    ) -> Result<String, DataDirectoryError> {
+        self.fill_the_index(files)?;
+        let tree = text_of(&self.answer(&["write-tree"])?);
+        let commit = text_of(&self.answer(&["commit-tree", &tree, "-m", message])?);
+        self.point_the_reference("HEAD", &commit)?;
+        Ok(commit)
+    }
+
     pub(crate) fn tree_of(
         &self,
         files: &BTreeMap<PathBuf, CommittedFile>,
@@ -174,9 +217,9 @@ impl<'path> DataRepository<'path> {
     pub(crate) fn point_the_reference(
         &self,
         reference: &str,
-        commit: &str,
+        object: &str,
     ) -> Result<(), DataDirectoryError> {
-        self.answer(&["update-ref", reference, commit])?;
+        self.answer(&["update-ref", reference, object])?;
         Ok(())
     }
 
@@ -253,6 +296,10 @@ impl<'path> DataRepository<'path> {
             directory: self.root.to_owned(),
         }
     }
+}
+
+fn names_of(objects: &BTreeSet<&str>) -> String {
+    objects.iter().map(|object| format!("{object}\n")).collect()
 }
 
 fn listed_file(line: &[u8]) -> Option<(PathBuf, CommittedFile)> {

@@ -28,10 +28,7 @@ pub async fn serve(
         tokio::task::block_in_place(|| daemon.put_in_order_what_reading_noticed_in_the_journals());
         tokio::select! {
             () = stop_signals.first() => {
-                tokio::task::block_in_place(|| {
-                    daemon.look_at_the_files_before_the_stop();
-                    daemon.put_every_day_of_the_journals_in_order();
-                });
+                tokio::task::block_in_place(|| daemon.stop());
                 return;
             }
             accepted = socket.accept() => match accepted {

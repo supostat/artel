@@ -470,8 +470,6 @@ async fn finding_recorded_right_before_the_answer_stays_in_the_queue() {
 async fn human_is_told_that_the_lines_of_a_lost_ledger_are_accepted_without_a_check() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     approval.stage.stop_daemon();
-    approval.stage.start_daemon_again();
-    approval.stage.stop_daemon();
     let accepted = approval.stage.events().len();
     let ledger = approval.last_file_of_the_journal("ledger");
     fs::remove_file(&ledger).unwrap();

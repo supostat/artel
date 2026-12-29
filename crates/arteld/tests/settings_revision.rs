@@ -81,6 +81,17 @@ fn sha256_of_the_shared_config(stage: &DaemonStage) -> String {
         .collect()
 }
 
+fn shared_config_named_by_the_change_of_the_settings(change: &EventKind) -> Option<&str> {
+    let EventKind::SettingsChanged {
+        shared_config_sha256,
+        accepted_files_sha256: Some(_),
+    } = change
+    else {
+        panic!("a change of the settings with the accepted files was expected, got {change:?}");
+    };
+    shared_config_sha256.as_deref()
+}
+
 #[tokio::test]
 async fn an_edit_in_the_data_directory_is_committed_and_recorded_before_the_next_operation() {
     let stage = stage();
@@ -106,10 +117,8 @@ async fn an_edit_in_the_data_directory_is_committed_and_recorded_before_the_next
     );
     assert_eq!(events.len(), events_before_the_edit + 1);
     assert_eq!(
-        recorded.occurrence.kind,
-        EventKind::SettingsChanged {
-            shared_config_sha256: None
-        }
+        shared_config_named_by_the_change_of_the_settings(&recorded.occurrence.kind),
+        None
     );
     assert_eq!(
         recorded.occurrence.config_revision.as_deref(),
@@ -130,12 +139,13 @@ async fn every_event_of_the_daemon_carries_the_revision_the_settings_had_when_it
     let _restarted_daemon = stage.start_daemon();
 
     assert_eq!(
-        stage.kinds_of("demo")[2..],
+        names_of(&stage.events_of("demo")),
         [
-            EventKind::SettingsChanged {
-                shared_config_sha256: None
-            },
-            EventKind::DaemonStarted { keeps_ledger: true }
+            "project_registered",
+            "settings_changed",
+            "settings_changed",
+            "daemon_stopped",
+            "daemon_started",
         ]
     );
     assert_ne!(revision_after_the_edit, revision_at_the_start);
@@ -144,6 +154,7 @@ async fn every_event_of_the_daemon_carries_the_revision_the_settings_had_when_it
         [
             revision_at_the_start.clone(),
             revision_at_the_start,
+            revision_after_the_edit.clone(),
             revision_after_the_edit.clone(),
             revision_after_the_edit,
         ]
@@ -170,7 +181,7 @@ async fn operations_between_which_nothing_changed_write_no_event_and_no_commit()
 }
 
 #[tokio::test]
-async fn an_edit_left_while_the_daemon_was_down_is_committed_at_the_start() {
+async fn an_edit_left_while_the_daemon_was_down_is_committed_and_recorded_at_the_start() {
     let stage = stage();
     let daemon = stage.start_daemon();
     register(&stage, "demo").await;
@@ -181,7 +192,10 @@ async fn an_edit_left_while_the_daemon_was_down_is_committed_at_the_start() {
     let _restarted_daemon = stage.start_daemon();
 
     let revision_after_the_edit = stage.data_revision();
-    let started = stage.events_of("demo").pop().unwrap();
+    let events = stage.events_of("demo");
+    let [.., started, recorded] = &events[..] else {
+        panic!("the start and the change are recorded: {events:#?}");
+    };
     assert_ne!(revision_after_the_edit, revision_before_the_edit);
     assert_eq!(stage.uncommitted_changes_of_data(), "");
     assert_eq!(
@@ -189,7 +203,11 @@ async fn an_edit_left_while_the_daemon_was_down_is_committed_at_the_start() {
         EventKind::DaemonStarted { keeps_ledger: true }
     );
     assert_eq!(
-        started.occurrence.config_revision,
+        shared_config_named_by_the_change_of_the_settings(&recorded.occurrence.kind),
+        None
+    );
+    assert_eq!(
+        recorded.occurrence.config_revision,
         Some(revision_after_the_edit)
     );
 }
@@ -207,10 +225,8 @@ async fn an_edit_of_the_shared_config_is_recorded_with_the_sha256_of_the_file() 
 
     let recorded = stage.events_of("demo").pop().unwrap();
     assert_eq!(
-        recorded.occurrence.kind,
-        EventKind::SettingsChanged {
-            shared_config_sha256: Some(sha256_of_the_shared_config(&stage))
-        }
+        shared_config_named_by_the_change_of_the_settings(&recorded.occurrence.kind),
+        Some(sha256_of_the_shared_config(&stage).as_str())
     );
     assert_eq!(recorded.occurrence.config_revision, Some(revision.clone()));
     assert_eq!(stage.data_revision(), revision);
@@ -231,11 +247,12 @@ async fn a_project_written_into_the_shared_config_by_hand_is_served_from_the_nex
 
     let names: Vec<&str> = listed.iter().map(|project| project.name.as_str()).collect();
     assert_eq!(names, ["demo", "manual"]);
+    let [change] = &stage.kinds_of("manual")[..] else {
+        panic!("the journal of the new project begins with one change of the settings");
+    };
     assert_eq!(
-        stage.kinds_of("manual"),
-        [EventKind::SettingsChanged {
-            shared_config_sha256: Some(sha256_of_the_shared_config(&stage))
-        }]
+        shared_config_named_by_the_change_of_the_settings(change),
+        Some(sha256_of_the_shared_config(&stage).as_str())
     );
 }
 
@@ -346,10 +363,10 @@ async fn a_project_added_during_a_turn_is_written_over_the_accepted_text_and_acc
         ["project_registered", "settings_changed"]
     );
     assert_eq!(
-        stage.events_of("docs").last().unwrap().occurrence.kind,
-        EventKind::SettingsChanged {
-            shared_config_sha256: Some(sha256_after_the_addition)
-        }
+        shared_config_named_by_the_change_of_the_settings(
+            &stage.events_of("docs").last().unwrap().occurrence.kind
+        ),
+        Some(sha256_after_the_addition.as_str())
     );
     assert_eq!(names_of(&stage.events_of("docs")), names_after_the_addition);
     assert!(stage.stage.shared_config().starts_with(&config_before));

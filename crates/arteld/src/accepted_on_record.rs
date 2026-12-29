@@ -1,0 +1,32 @@
+use artel_core::data_directory::AcceptedFiles;
+use artel_core::settings::SharedConfig;
+use artel_proto::EventKind;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedOnRecord {
+    pub revision: String,
+    pub files_sha256: String,
+    pub shared_config_sha256: Option<String>,
+}
+
+impl AcceptedOnRecord {
+    pub fn of(shared_config: &SharedConfig, accepted_files: &AcceptedFiles) -> Self {
+        Self {
+            revision: accepted_files.revision().commit().to_owned(),
+            files_sha256: accepted_files.sha256(),
+            shared_config_sha256: shared_config.sha256(),
+        }
+    }
+
+    pub fn change_since(self, earlier: Option<&Self>) -> Option<EventKind> {
+        if earlier == Some(&self) {
+            return None;
+        }
+        let shared_config_changed =
+            earlier.is_none_or(|earlier| earlier.shared_config_sha256 != self.shared_config_sha256);
+        Some(EventKind::SettingsChanged {
+            shared_config_sha256: self.shared_config_sha256.filter(|_| shared_config_changed),
+            accepted_files_sha256: Some(self.files_sha256),
+        })
+    }
+}

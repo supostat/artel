@@ -1,5 +1,6 @@
 mod branch_check;
 mod branch_sync;
+mod clean_stop;
 mod command_lists;
 mod copy_terms;
 mod dialogue_operations;
@@ -42,6 +43,7 @@ use crate::connection::Connection;
 use crate::copy_term_watch::CopyTermWatch;
 use crate::daemon_error::DaemonError;
 use crate::daemon_lock::DaemonLock;
+use crate::earlier_daemon::EarlierDaemon;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
 use crate::led_readiness_check::LedReadinessCheck;
@@ -52,6 +54,7 @@ use crate::project_repository::ProjectRepository;
 use crate::readiness_history::ReadinessHistory;
 use crate::readiness_progress::ReadinessProgress;
 use crate::refused_client::RefusedClient;
+use crate::settings_at_the_start::{SettingsAtTheStart, SettingsOnTheDisk};
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
@@ -91,13 +94,13 @@ pub struct Daemon {
 struct OpenedSettings {
     shared_config: SharedConfig,
     settings: SharedSettings,
-    journals_of_new_projects: Vec<OpenedJournal>,
+    new_projects: Vec<NewProject>,
 }
 
-struct OpenedJournal {
-    project: String,
-    journal: Journal,
+struct NewProject {
+    name: String,
     events_written_earlier: Vec<Event>,
+    begun_journal: Option<Journal>,
 }
 
 struct Answer {
@@ -137,15 +140,37 @@ impl Daemon {
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
+        let journals = journals_kept_in(&data_directory)?;
+        let events_of_the_earlier_daemon = journals
+            .values()
+            .map(|journal| journal.read_after(0))
+            .collect::<Result<Vec<_>, _>>()?;
+        for events in &events_of_the_earlier_daemon {
+            ProcessesOfTheEarlierDaemon::recorded_in(events).end_those_that_still_run();
+        }
+        let earlier_daemon = EarlierDaemon::recorded_in(&events_of_the_earlier_daemon);
+        let settings_on_the_disk = SettingsOnTheDisk {
+            shared_config,
+            settings,
+            data_directory: &data_directory,
+            home_directory,
+        };
+        let SettingsAtTheStart {
+            shared_config,
+            settings,
+            accepted_files,
+            files_question,
+            events: events_about_the_settings,
+        } = settings_on_the_disk.compared_with_the_accepted_by(&earlier_daemon)?;
         let mut daemon = Self {
             home_directory: home_directory.to_owned(),
             shared_config,
-            accepted_files: AcceptedFiles::taken_from_the_disk(&data_directory)?,
-            files_question: None,
+            accepted_files,
+            files_question,
             owners_at_work_since_the_last_look: BTreeSet::new(),
             next_look_at_the_files: Instant::now(),
             data_directory,
-            journals: BTreeMap::new(),
+            journals,
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
             launched_processes: LaunchedProcesses::default(),
@@ -163,14 +188,13 @@ impl Daemon {
             settings,
             _lock: lock,
         };
-        let journals_of_the_earlier_daemon =
-            daemon.journals_of_the_projects_new_in(&daemon.settings)?;
-        for opened_journal in &journals_of_the_earlier_daemon {
-            ProcessesOfTheEarlierDaemon::recorded_in(&opened_journal.events_written_earlier)
-                .end_those_that_still_run();
-        }
-        daemon.take_over(journals_of_the_earlier_daemon);
+        let every_project = daemon.projects_new_in(&daemon.settings)?;
+        daemon.take_over(every_project);
         daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true }, None)?;
+        for event in &events_about_the_settings {
+            daemon.record_in_every_journal(event, None)?;
+        }
+        daemon.keep_the_accepted_shared_config()?;
         daemon.cancel_the_readiness_checks_nobody_leads()?;
         daemon.record_the_copies_replaced_before_the_stop();
         daemon.record_the_copies_removed_right_before_the_stop();
@@ -373,9 +397,11 @@ impl Daemon {
         self.record_in_every_journal(
             &EventKind::SettingsChanged {
                 shared_config_sha256: self.shared_config.sha256(),
+                accepted_files_sha256: Some(self.accepted_files.sha256()),
             },
             None,
         )?;
+        self.keep_the_accepted_shared_config()?;
         self.cancel_the_readiness_checks_nobody_leads()?;
         self.drive_every_task();
         Answer::of(ListedProject {
@@ -459,7 +485,7 @@ impl Daemon {
         }
         let mut journal_ends = BTreeMap::new();
         let mut unseen_events = Vec::new();
-        for (project, journal) in &self.journals {
+        for (project, journal) in self.journals_of_registered_projects() {
             if !feed_scope.covers(project) {
                 continue;
             }
@@ -495,7 +521,7 @@ impl Daemon {
             });
         }
         Ok(OpenedSettings {
-            journals_of_new_projects: self.journals_of_the_projects_new_in(&settings)?,
+            new_projects: self.projects_new_in(&settings)?,
             shared_config,
             settings,
         })
@@ -505,14 +531,12 @@ impl Daemon {
         let OpenedSettings {
             shared_config,
             settings,
-            journals_of_new_projects,
+            new_projects,
         } = opened_settings;
         self.shared_config = shared_config;
         self.settings = settings;
-        self.take_over(journals_of_new_projects);
+        self.take_over(new_projects);
         let settings = &self.settings;
-        self.journals
-            .retain(|project, _| settings.project(project).is_some());
         self.tasks
             .retain(|task, _| settings.project(&task.project).is_some());
         self.settings_histories
@@ -528,34 +552,43 @@ impl Daemon {
         }
     }
 
-    fn journals_of_the_projects_new_in(
-        &self,
-        settings: &SharedSettings,
-    ) -> Result<Vec<OpenedJournal>, DaemonError> {
-        let mut opened_journals = Vec::new();
+    fn projects_new_in(&self, settings: &SharedSettings) -> Result<Vec<NewProject>, DaemonError> {
+        let mut new_projects = Vec::new();
         for registered in settings.projects() {
-            let project = registered.name();
-            if self.journals.contains_key(project) {
+            let name = registered.name();
+            if self.settings_histories.contains_key(name) {
                 continue;
             }
-            let project_directory = self.data_directory.project_directory(project)?;
-            let journal = Journal::open(&project_directory, Timestamp::now())?;
-            opened_journals.push(OpenedJournal {
-                project: project.to_owned(),
-                events_written_earlier: journal.read_after(0)?,
-                journal,
+            new_projects.push(if let Some(journal) = self.journals.get(name) {
+                NewProject {
+                    name: name.to_owned(),
+                    events_written_earlier: journal.read_after(0)?,
+                    begun_journal: None,
+                }
+            } else {
+                let begun_journal = self.begun_journal_of(name)?;
+                NewProject {
+                    name: name.to_owned(),
+                    events_written_earlier: begun_journal.read_after(0)?,
+                    begun_journal: Some(begun_journal),
+                }
             });
         }
-        Ok(opened_journals)
+        Ok(new_projects)
     }
 
-    fn take_over(&mut self, opened_journals: Vec<OpenedJournal>) {
-        for opened_journal in opened_journals {
-            let OpenedJournal {
-                project,
-                journal,
+    fn begun_journal_of(&self, project: &str) -> Result<Journal, DaemonError> {
+        let project_directory = self.data_directory.project_directory(project)?;
+        Ok(Journal::begin(&project_directory, Timestamp::now())?)
+    }
+
+    fn take_over(&mut self, new_projects: Vec<NewProject>) {
+        for new_project in new_projects {
+            let NewProject {
+                name: project,
                 events_written_earlier,
-            } = opened_journal;
+                begun_journal,
+            } = new_project;
             for event in &events_written_earlier {
                 self.capabilities_of_agents.learn_from(event);
                 if let (EventKind::TaskCreated { .. }, Some(task)) =
@@ -581,7 +614,9 @@ impl Daemon {
                 project.clone(),
                 ReadinessHistory::of(&events_written_earlier),
             );
-            self.journals.insert(project, journal);
+            if let Some(begun_journal) = begun_journal {
+                self.journals.insert(project, begun_journal);
+            }
         }
     }
 
@@ -634,7 +669,7 @@ impl Daemon {
         self.put_the_journals_in_order(Journal::put_in_order_what_reading_noticed);
     }
 
-    pub fn put_every_day_of_the_journals_in_order(&mut self) {
+    fn put_every_day_of_the_journals_in_order(&mut self) {
         self.put_the_journals_in_order(Journal::put_in_order_every_day);
     }
 
@@ -659,6 +694,9 @@ impl Daemon {
     }
 
     fn take_in_and_send_out(&mut self, event: &Event) -> Result<(), DaemonError> {
+        if self.settings.project(&event.project).is_none() {
+            return Ok(());
+        }
         self.capabilities_of_agents.learn_from(event);
         for (task, run) in &mut self.tasks {
             if task.project == event.project {
@@ -699,9 +737,16 @@ impl Daemon {
         }
     }
 
+    fn journals_of_registered_projects(&self) -> impl Iterator<Item = (&String, &Journal)> {
+        self.journals
+            .iter()
+            .filter(|(project, _)| self.settings.project(project).is_some())
+    }
+
     fn journal(&self, project: &str) -> Result<&Journal, DaemonError> {
         self.journals
             .get(project)
+            .filter(|_| self.settings.project(project).is_some())
             .ok_or_else(|| DaemonError::UnknownProject {
                 project: project.to_owned(),
             })
@@ -718,6 +763,20 @@ impl Daemon {
             .get_mut(&connection)
             .ok_or_else(connection_is_closed)
     }
+}
+
+fn journals_kept_in(
+    data_directory: &DataDirectory,
+) -> Result<BTreeMap<String, Journal>, DaemonError> {
+    data_directory
+        .projects_with_a_journal()?
+        .into_iter()
+        .map(|project| {
+            let project_directory = data_directory.project_directory(&project)?;
+            let journal = Journal::open(&project_directory, Timestamp::now())?;
+            Ok((project, journal))
+        })
+        .collect()
 }
 
 fn lock_of_the_only_daemon(data_directory: &DataDirectory) -> Result<DaemonLock, DaemonError> {

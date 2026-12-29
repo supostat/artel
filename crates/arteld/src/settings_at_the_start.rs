@@ -1,0 +1,176 @@
+use std::path::Path;
+
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
+use artel_core::settings::{KeptSharedConfig, SharedConfig, SharedSettings};
+use artel_core::unaccepted_files::UnacceptedFiles;
+use artel_proto::EventKind;
+
+use crate::accepted_on_record::AcceptedOnRecord;
+use crate::daemon_error::DaemonError;
+use crate::earlier_daemon::EarlierDaemon;
+use crate::open_files_question::OpenFilesQuestion;
+
+const NOTHING_IS_RECORDED: &str = "the journal does not tell which files were accepted";
+
+pub struct SettingsAtTheStart {
+    pub shared_config: SharedConfig,
+    pub settings: SharedSettings,
+    pub accepted_files: AcceptedFiles,
+    pub files_question: Option<OpenFilesQuestion>,
+    pub events: Vec<EventKind>,
+}
+
+pub struct SettingsOnTheDisk<'daemon> {
+    pub shared_config: SharedConfig,
+    pub settings: SharedSettings,
+    pub data_directory: &'daemon DataDirectory,
+    pub home_directory: &'daemon Path,
+}
+
+struct AcceptedEarlier {
+    revision: String,
+    files: Result<AcceptedFiles, String>,
+    shared: Result<(SharedConfig, SharedSettings), String>,
+}
+
+impl SettingsOnTheDisk<'_> {
+    pub fn compared_with_the_accepted_by(
+        self,
+        earlier_daemon: &EarlierDaemon,
+    ) -> Result<SettingsAtTheStart, DaemonError> {
+        let Some(accepted) = self.accepted_by(earlier_daemon) else {
+            let accepted_files = AcceptedFiles::taken_from_the_disk(self.data_directory)?;
+            return Ok(self.accepted_with(accepted_files, earlier_daemon));
+        };
+        let only_the_human_could_change_the_files = earlier_daemon.files_question.is_none()
+            && earlier_daemon.left_nobody_who_could_change_the_files();
+        if only_the_human_could_change_the_files {
+            let accepted_files = match accepted.files {
+                Ok(mut accepted_files) => {
+                    let found_files = accepted_files.found_on_the_disk()?;
+                    accepted_files.accept(found_files)?;
+                    accepted_files
+                }
+                Err(_) => AcceptedFiles::taken_from_the_disk(self.data_directory)?,
+            };
+            return Ok(self.accepted_with(accepted_files, earlier_daemon));
+        }
+        self.waiting_for_an_answer(accepted, earlier_daemon)
+    }
+
+    fn accepted_by(&self, earlier_daemon: &EarlierDaemon) -> Option<AcceptedEarlier> {
+        if let Some(on_record) = &earlier_daemon.accepted {
+            return Some(self.accepted_on(on_record));
+        }
+        let question = earlier_daemon.files_question.as_ref()?;
+        Some(AcceptedEarlier {
+            revision: question.accepted_revision.clone(),
+            files: Err(NOTHING_IS_RECORDED.to_owned()),
+            shared: Err(NOTHING_IS_RECORDED.to_owned()),
+        })
+    }
+
+    fn accepted_on(&self, on_record: &AcceptedOnRecord) -> AcceptedEarlier {
+        AcceptedEarlier {
+            revision: on_record.revision.clone(),
+            files: AcceptedFiles::recorded_as(
+                self.data_directory,
+                &on_record.revision,
+                &on_record.files_sha256,
+            )
+            .map_err(|loss| loss.to_string()),
+            shared: KeptSharedConfig::in_the(self.data_directory)
+                .recorded_as(
+                    on_record.shared_config_sha256.as_deref(),
+                    &self.shared_config,
+                )
+                .map_err(|loss| loss.to_string())
+                .and_then(|shared_config| {
+                    let settings = SharedSettings::of(&shared_config, self.home_directory)
+                        .map_err(|failure| failure.to_string())?;
+                    Ok((shared_config, settings))
+                }),
+        }
+    }
+
+    fn accepted_with(
+        self,
+        accepted_files: AcceptedFiles,
+        earlier_daemon: &EarlierDaemon,
+    ) -> SettingsAtTheStart {
+        let change = AcceptedOnRecord::of(&self.shared_config, &accepted_files)
+            .change_since(earlier_daemon.accepted.as_ref());
+        SettingsAtTheStart {
+            shared_config: self.shared_config,
+            settings: self.settings,
+            accepted_files,
+            files_question: None,
+            events: change.into_iter().collect(),
+        }
+    }
+
+    fn waiting_for_an_answer(
+        self,
+        accepted: AcceptedEarlier,
+        earlier_daemon: &EarlierDaemon,
+    ) -> Result<SettingsAtTheStart, DaemonError> {
+        let mut losses = Vec::new();
+        let accepted_files = accepted.files.unwrap_or_else(|loss| {
+            losses.push(loss.clone());
+            AcceptedFiles::lost(self.data_directory, &accepted.revision, loss)
+        });
+        let (shared_config, settings) = match accepted.shared {
+            Ok(shared) => shared,
+            Err(loss) => {
+                losses.push(loss.clone());
+                (
+                    SharedConfig::lost(self.shared_config.file(), loss),
+                    self.settings,
+                )
+            }
+        };
+        losses.dedup();
+        let found = UnacceptedFiles::found_beside(&shared_config, &accepted_files)?;
+        let recorded_question = earlier_daemon.files_question.as_ref();
+        let mut events = Vec::new();
+        if losses.is_empty() {
+            events.extend(
+                AcceptedOnRecord::of(&shared_config, &accepted_files)
+                    .change_since(earlier_daemon.accepted.as_ref()),
+            );
+        }
+        let files_question = match (found, recorded_question) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                let revision = accepted_files.revision().commit().to_owned();
+                events.push(EventKind::UnacceptedFilesDecided {
+                    choice: None,
+                    revision_before: revision.clone(),
+                    revision_after: revision,
+                    rejected: None,
+                });
+                None
+            }
+            (Some(files), Some(recorded)) => {
+                Some(OpenFilesQuestion::about(files, recorded.at_work.clone()))
+            }
+            (Some(files), None) => {
+                events.push(EventKind::UnacceptedFilesFound {
+                    files: files.names(),
+                    at_work: earlier_daemon.launched.iter().cloned().collect(),
+                });
+                Some(OpenFilesQuestion::about(
+                    files,
+                    earlier_daemon.launched.clone(),
+                ))
+            }
+        };
+        Ok(SettingsAtTheStart {
+            shared_config,
+            settings,
+            accepted_files,
+            files_question: files_question.map(|question| question.with_losses(&losses)),
+            events,
+        })
+    }
+}

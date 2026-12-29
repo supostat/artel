@@ -743,6 +743,7 @@ impl TaskState {
                 );
             }
             EventKind::DaemonStarted { .. }
+            | EventKind::DaemonStopped
             | EventKind::ProjectRegistered { .. }
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }

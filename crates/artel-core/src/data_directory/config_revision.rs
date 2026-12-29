@@ -10,16 +10,24 @@ pub struct ConfigRevision {
 }
 
 impl ConfigRevision {
+    pub(super) fn recorded_as(commit: &str) -> Self {
+        Self {
+            commit: commit.to_owned(),
+        }
+    }
+
     pub(super) fn of(
         FoundFiles { files }: &FoundFiles,
         data_directory: &DataDirectory,
     ) -> Result<Self, DataDirectoryError> {
         let repository = data_directory.repository();
         let last_commit = repository.last_commit()?;
-        let committed_files = match &last_commit {
-            Some(last_commit) => repository.files_of(last_commit)?,
-            None => BTreeMap::new(),
+        let files_of_the_last_commit = match &last_commit {
+            Some(last_commit) => repository.files_still_kept_in(last_commit)?,
+            None => Some(BTreeMap::new()),
         };
+        let history_is_lost = files_of_the_last_commit.is_none();
+        let committed_files = files_of_the_last_commit.unwrap_or_default();
         let committed_objects: BTreeSet<&str> = files
             .iter()
             .filter(|(_, file)| file.content_kept_in_memory().is_some())
@@ -49,6 +57,9 @@ impl ConfigRevision {
             }
         }
         let commit = match last_commit {
+            _ if history_is_lost => {
+                repository.commit_that_begins_a_history(&files_to_commit, COMMIT_MESSAGE)?
+            }
             Some(last_commit) if files_to_commit == committed_files => last_commit,
             _ => repository.commit(&files_to_commit, COMMIT_MESSAGE)?,
         };

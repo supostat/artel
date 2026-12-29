@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
-use artel_agents::LaunchOwner;
-use artel_core::unaccepted_files::UnacceptedFiles;
+use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
 use artel_proto::{ChoiceAboutFiles, ChosenAnswer};
 
 use crate::answer_refusal::AnswerRefusal;
 
 pub struct OpenFilesQuestion {
     files: UnacceptedFiles,
-    owners_at_work: BTreeSet<LaunchOwner>,
+    at_work: BTreeSet<String>,
+    loss_of_the_accepted: Option<String>,
     was_shown: bool,
 }
 
@@ -16,20 +16,28 @@ impl OpenFilesQuestion {
     pub const ACCEPT: &'static str = "accept";
     pub const REVERT: &'static str = "revert";
 
-    pub fn about(files: UnacceptedFiles, owners_at_work: BTreeSet<LaunchOwner>) -> Self {
+    pub fn about(files: UnacceptedFiles, at_work: BTreeSet<String>) -> Self {
         Self {
             files,
-            owners_at_work,
+            at_work,
+            loss_of_the_accepted: None,
             was_shown: false,
         }
     }
 
-    pub fn take_in(&mut self, files: UnacceptedFiles, owners_at_work: BTreeSet<LaunchOwner>) {
+    pub fn with_losses(self, losses: &[String]) -> Self {
+        Self {
+            loss_of_the_accepted: (!losses.is_empty()).then(|| losses.join(", ")),
+            ..self
+        }
+    }
+
+    pub fn take_in(&mut self, files: UnacceptedFiles, at_work: BTreeSet<String>) {
         if self.files == files {
             return;
         }
         self.files = files;
-        self.owners_at_work.extend(owners_at_work);
+        self.at_work.extend(at_work);
         self.was_shown = false;
     }
 
@@ -41,11 +49,23 @@ impl OpenFilesQuestion {
         &self.files
     }
 
-    pub fn owners_at_work(&self) -> Vec<String> {
-        self.owners_at_work
-            .iter()
-            .map(LaunchOwner::to_string)
-            .collect()
+    pub fn at_work(&self) -> Vec<String> {
+        self.at_work.iter().cloned().collect()
+    }
+
+    pub fn loss_of_the_accepted(&self) -> Option<&str> {
+        self.loss_of_the_accepted.as_deref()
+    }
+
+    pub fn affected_projects(&self) -> AffectedProjects {
+        if self.loss_of_the_accepted.is_some() {
+            return AffectedProjects::Every;
+        }
+        self.files.affected_projects()
+    }
+
+    pub fn is_about_the_shared_config(&self) -> bool {
+        self.loss_of_the_accepted.is_some() || self.files.change_the_shared_config()
     }
 
     pub fn choice(
@@ -66,7 +86,7 @@ impl OpenFilesQuestion {
         match answer {
             ChosenAnswer::Option(option) => match option.as_str() {
                 Self::ACCEPT => Ok(ChoiceAboutFiles::Accept),
-                Self::REVERT => Ok(ChoiceAboutFiles::Revert),
+                Self::REVERT if self.loss_of_the_accepted.is_none() => Ok(ChoiceAboutFiles::Revert),
                 _ => Err(AnswerRefusal::NoSuchOption { attention, option }),
             },
             ChosenAnswer::Text(_) => Err(AnswerRefusal::AnswerInWords { attention }),

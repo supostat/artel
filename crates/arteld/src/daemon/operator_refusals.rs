@@ -30,7 +30,10 @@ impl Daemon {
         match place {
             PlaceOfTheRefusal::Task(task) => vec![task.project.clone()],
             PlaceOfTheRefusal::Project(project) => vec![project.clone()],
-            PlaceOfTheRefusal::EveryProject => self.journals.keys().cloned().collect(),
+            PlaceOfTheRefusal::EveryProject => self
+                .journals_of_registered_projects()
+                .map(|(project, _)| project.clone())
+                .collect(),
         }
     }
 

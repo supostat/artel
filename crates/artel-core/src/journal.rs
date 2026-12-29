@@ -58,9 +58,26 @@ impl Journal {
         project_directory: &ProjectDirectory,
         opened_at: Timestamp,
     ) -> Result<Self, JournalError> {
+        let mut journal = Self::without_events(project_directory)?;
+        journal.take_in_what_is_on_the_disk(opened_at)?;
+        journal.events_about_the_findings.clear();
+        Ok(journal)
+    }
+
+    pub fn begin(
+        project_directory: &ProjectDirectory,
+        begun_at: Timestamp,
+    ) -> Result<Self, JournalError> {
+        let mut journal = Self::without_events(project_directory)?;
+        journal.put_in_order_every_day(begun_at)?;
+        journal.events_about_the_findings.clear();
+        Ok(journal)
+    }
+
+    fn without_events(project_directory: &ProjectDirectory) -> Result<Self, JournalError> {
         let journal_directory = project_directory.journal_directory();
         fs::create_dir_all(&journal_directory).map_err(JournalError::io(&journal_directory))?;
-        let mut journal = Self {
+        Ok(Self {
             project: project_directory.name().to_owned(),
             body_store: BodyStore::new(project_directory.bodies_directory()),
             journal_directory,
@@ -69,10 +86,7 @@ impl Journal {
             noticed_days: RefCell::default(),
             waiting_findings: Vec::new(),
             events_about_the_findings: Vec::new(),
-        };
-        journal.take_in_what_is_on_the_disk(opened_at)?;
-        journal.events_about_the_findings.clear();
-        Ok(journal)
+        })
     }
 
     pub fn append(&mut self, occurrence: Occurrence) -> Result<Event, JournalError> {

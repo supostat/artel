@@ -1,0 +1,104 @@
+#![allow(dead_code)]
+
+use std::fs;
+
+use artel_proto::{Event, ListedAttention, OperatorClient, TaskAddress};
+
+use crate::task_client::{client_with_the_project, created_task, question_about_the_files};
+use crate::task_stage::{TaskStage, events_named};
+
+pub const CONFIG_OF_THE_PROJECT: &str = "projects/web/config.toml";
+pub const TEMPLATE: &str = "workflows/feature.toml";
+pub const AGENT_AT_WORK: &str = "agent `scripted` of task web/1";
+pub const LONGER_GATE: &str = "[gate]\ntimeout = \"5m\"\n";
+
+pub const STEP_THE_HUMAN_APPROVES: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+approve = true
+"#;
+
+pub const PLAN_WITH_A_SERVER: &str = r#"
+[[step]]
+id = "plan"
+instruction = "Write the plan."
+gate = ["exec sleep 300 > /dev/null 2>&1 & echo $! > ../server.pid"]
+base_gate = false
+"#;
+
+pub struct StageWithALivingAgent {
+    pub stage: TaskStage,
+    pub task: TaskAddress,
+}
+
+impl StageWithALivingAgent {
+    pub async fn between_its_turns() -> (Self, OperatorClient) {
+        let (living, client) = Self::with_an_agent_that_runs("true").await;
+        living.stage.events_with_attention(1, "approval");
+        (living, client)
+    }
+
+    pub async fn with_an_agent_that_runs(commands_of_the_agent: &str) -> (Self, OperatorClient) {
+        let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "operator-channel");
+        stage
+            .stage
+            .write_program("commands-of-the-agent", commands_of_the_agent);
+        stage.write_workflow("feature", STEP_THE_HUMAN_APPROVES);
+        let mut client = client_with_the_project(&stage).await;
+        let task = created_task(&mut client, "feature").await;
+        stage.events_with(1, "turn_ended");
+        (Self { stage, task }, client)
+    }
+
+    pub fn write(&self, path_in_the_data_directory: &str, content: &str) {
+        self.stage
+            .stage
+            .write_into_data_directory(path_in_the_data_directory, content);
+    }
+
+    pub fn text(&self, path_in_the_data_directory: &str) -> Option<String> {
+        fs::read_to_string(
+            self.stage
+                .stage
+                .data_directory()
+                .join(path_in_the_data_directory),
+        )
+        .ok()
+    }
+
+    pub fn add_to_the_shared_config(&self, addition: &str) {
+        let config = format!("{}{addition}", self.stage.stage.shared_config());
+        fs::write(self.stage.stage.shared_config_file(), config).unwrap();
+    }
+
+    pub fn name_of_the_shared_config(&self) -> String {
+        self.stage
+            .stage
+            .shared_config_file()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    pub fn events_named(&self, kind_name: &str) -> Vec<Event> {
+        events_named(&self.stage.events(), kind_name)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+}
+
+pub async fn asked(client: &mut OperatorClient) -> ListedAttention {
+    question_about_the_files(client)
+        .await
+        .expect("arteld asks about the changed files")
+}
+
+pub fn options_of(question: &ListedAttention) -> Vec<&str> {
+    question
+        .options
+        .iter()
+        .map(|option| option.id.as_str())
+        .collect()
+}

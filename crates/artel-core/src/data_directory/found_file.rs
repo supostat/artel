@@ -10,7 +10,7 @@ use super::{CommittedFile, DataDirectoryError};
 use crate::fingerprint::Fingerprint;
 use crate::regular_file::regular_file_at;
 
-const LARGEST_READ_FILE_IN_BYTES: u64 = 1024 * 1024;
+pub(super) const LARGEST_READ_FILE_IN_BYTES: u64 = 1024 * 1024;
 const BYTES_HASHED_AT_ONCE: usize = 64 * 1024;
 const OWNER_MAY_EXECUTE: u32 = 0o100;
 
@@ -61,7 +61,7 @@ impl FoundFile {
         (&mut file)
             .take(LARGEST_READ_FILE_IN_BYTES + 1)
             .read_to_end(&mut content)?;
-        if content.len() as u64 <= LARGEST_READ_FILE_IN_BYTES {
+        if fits_in_memory(&content) {
             return Ok(Self::Read {
                 content,
                 executable,
@@ -91,6 +91,34 @@ impl FoundFile {
             Self::Read { content, .. } => Some(Fingerprint::of(content).to_string()),
             Self::TooLarge { sha256, .. } => Some(sha256.clone()),
             Self::Link { .. } | Self::NotOpened { .. } => None,
+        }
+    }
+
+    pub(super) fn with_content(content: Vec<u8>, executable: bool) -> Self {
+        if fits_in_memory(&content) {
+            Self::Read {
+                content,
+                executable,
+            }
+        } else {
+            Self::TooLarge {
+                sha256: Fingerprint::of(&content).to_string(),
+                executable,
+            }
+        }
+    }
+
+    pub(crate) fn description(&self) -> Vec<u8> {
+        match self {
+            Self::Read {
+                content,
+                executable,
+            } => format!("file {executable} {}", Fingerprint::of(content)).into_bytes(),
+            Self::TooLarge { sha256, executable } => {
+                format!("file {executable} {sha256}").into_bytes()
+            }
+            Self::Link { target } => [b"link ", target.as_os_str().as_bytes()].concat(),
+            Self::NotOpened { reason } => format!("not opened {reason}").into_bytes(),
         }
     }
 
@@ -134,6 +162,10 @@ impl FoundFile {
             Self::TooLarge { .. } | Self::NotOpened { .. } => None,
         }
     }
+}
+
+fn fits_in_memory(content: &[u8]) -> bool {
+    content.len() as u64 <= LARGEST_READ_FILE_IN_BYTES
 }
 
 pub(super) fn copy_with_sha256(path: &Path, receiver: &mut impl Write) -> io::Result<String> {

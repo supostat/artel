@@ -206,6 +206,12 @@ impl TaskRun {
         }
     }
 
+    pub fn end_the_work_in_progress(&mut self) {
+        self.work = None;
+        self.session = None;
+        self.provider_pause = None;
+    }
+
     pub fn waits_out_the_awaited_pause(&self, awaited_effect: Option<&Effect>) -> bool {
         matches!(
             (&self.provider_pause, awaited_effect),

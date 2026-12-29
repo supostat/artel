@@ -20,6 +20,13 @@ impl SharedConfig {
         }
     }
 
+    pub fn lost(file: &Path, reason: String) -> Self {
+        Self {
+            file: file.to_owned(),
+            found: Some(FoundFile::NotOpened { reason }),
+        }
+    }
+
     pub(crate) fn found_on_the_disk(&self) -> Self {
         Self {
             found: FoundFile::at(&self.file),
@@ -43,7 +50,18 @@ impl SharedConfig {
             .map_err(SettingsError::io(&self.file))
     }
 
+    pub(super) fn content(&self) -> Option<&[u8]> {
+        match &self.found {
+            Some(FoundFile::Read { content, .. }) => Some(content),
+            _ => None,
+        }
+    }
+
     pub fn rewritten_as(&self, text: String) -> Self {
+        self.with_the_content(text.into_bytes())
+    }
+
+    pub(super) fn with_the_content(&self, content: Vec<u8>) -> Self {
         let executable = matches!(
             self.found,
             Some(FoundFile::Read {
@@ -54,7 +72,7 @@ impl SharedConfig {
         Self {
             file: self.file.clone(),
             found: Some(FoundFile::Read {
-                content: text.into_bytes(),
+                content,
                 executable,
             }),
         }

@@ -12,7 +12,9 @@ use std::time::Duration;
 use artel_proto::{
     CopyScript, Event, EventKind, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
 };
-use client_after_a_while::client_after_seconds_without_the_daemon;
+use client_after_a_while::{
+    client_after_seconds_without_the_daemon, client_of_the_stopped_daemon_started_after,
+};
 use daemon_stage::{git, write};
 use jiff::{SignedDuration, Timestamp};
 use task_client::{client_with_the_project, created_task, refusal_of, soon};
@@ -649,8 +651,9 @@ async fn key_written_while_the_daemon_is_stopped_counts_its_hour_from_the_start(
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
 
+    stage.stop_daemon();
     stage.write_project_config(ONE_DAY);
-    let mut client = client_after_seconds_without_the_daemon(&mut stage, 3 * DAY).await;
+    let mut client = client_of_the_stopped_daemon_started_after(3 * DAY, &mut stage).await;
     let copies_after_the_start = tasks_with_a_listed_copy(&mut client, PROJECT).await;
     let all_was_quiet_after_the_start = nothing_was_removed_or_kept(&stage);
     let _client = client_after_seconds_without_the_daemon(&mut stage, 61 * MINUTE).await;
@@ -669,11 +672,12 @@ async fn key_written_while_the_daemon_looks_at_the_settings_leaves_its_hour_too(
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
+    stage.stop_daemon();
     stage
         .stage
         .write_program("git", GIT_DURING_WHOSE_ANSWER_THE_KEY_IS_WRITTEN);
 
-    let mut client = client_after_seconds_without_the_daemon(&mut stage, 3 * DAY).await;
+    let mut client = client_of_the_stopped_daemon_started_after(3 * DAY, &mut stage).await;
     let key_was_written_at_the_start = fs::read_to_string(
         stage
             .stage

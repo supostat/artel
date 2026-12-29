@@ -107,7 +107,7 @@ impl Daemon {
             self.journal(project)?;
         }
         let mut tallies: BTreeMap<AgentInRole, GateTally> = BTreeMap::new();
-        for (project, journal) in &self.journals {
+        for (project, journal) in self.journals_of_registered_projects() {
             let is_left_out = stats_gates
                 .only_project
                 .as_ref()

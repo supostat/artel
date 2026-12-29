@@ -7,7 +7,9 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::{ChosenAnswer, Event, EventKind, ProviderFailure};
-use client_after_a_while::client_after_seconds_without_the_daemon;
+use client_after_a_while::{
+    client_after_seconds_without_the_daemon, client_of_the_stopped_daemon_started_after,
+};
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{ScriptedAgent, TaskStage, events_named};
 
@@ -184,6 +186,7 @@ async fn agent_of_a_begun_step_that_does_not_start_is_replaced_only_by_the_human
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
     stage.events_with(1, "turn_interrupted");
+    stage.stop_daemon();
     change_the_shared_config(
         &stage,
         "env = [\"PATH\"]\n",
@@ -191,7 +194,7 @@ async fn agent_of_a_begun_step_that_does_not_start_is_replaced_only_by_the_human
     );
 
     let mut client =
-        client_after_seconds_without_the_daemon(&mut stage, SECONDS_LONGER_THAN_THE_FIRST_PAUSE)
+        client_of_the_stopped_daemon_started_after(SECONDS_LONGER_THAN_THE_FIRST_PAUSE, &mut stage)
             .await;
     let events_before_the_answer = stage.events_with_attention(1, "no_agent_engaged");
     let no_agent = only_attention_item(&mut client).await;

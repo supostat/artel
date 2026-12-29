@@ -1,4 +1,5 @@
 mod daemon_stage;
+mod living_agent;
 mod readiness_stage;
 mod repository_traces;
 mod task_client;
@@ -10,9 +11,13 @@ use std::process::Command;
 
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
-    ChosenAnswer, Event, EventKind, ListedAttention, OperatorClient, TaskAddress,
+    ChosenAnswer, EventKind, ListedAttention, OperatorClient,
 };
 use daemon_stage::git;
+use living_agent::{
+    AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, PLAN_WITH_A_SERVER, StageWithALivingAgent,
+    TEMPLATE, asked,
+};
 use readiness_stage::ReadinessStage;
 use task_client::{
     accept_the_changed_files, answer_about_the_files, client_with_the_project, created_task,
@@ -22,25 +27,10 @@ use task_stage::{
     PROJECT, TASK_TITLE, TaskStage, events_named, names_of, process_is_alive, wait_until,
 };
 
-const STEP_THE_HUMAN_APPROVES: &str = r#"
-[[step]]
-id = "implement"
-instruction = "Implement the feature."
-approve = true
-"#;
-
 const ANOTHER_STEP: &str = r#"
 [[step]]
 id = "describe"
 instruction = "Describe the feature."
-"#;
-
-const PLAN_WITH_A_SERVER: &str = r#"
-[[step]]
-id = "plan"
-instruction = "Write the plan."
-gate = ["exec sleep 300 > /dev/null 2>&1 & echo $! > ../server.pid"]
-base_gate = false
 "#;
 
 const PLAN: &str = r#"
@@ -48,73 +38,6 @@ const PLAN: &str = r#"
 id = "plan"
 instruction = "Write the plan."
 "#;
-
-const CONFIG_OF_THE_PROJECT: &str = "projects/web/config.toml";
-const TEMPLATE: &str = "workflows/feature.toml";
-const AGENT_AT_WORK: &str = "agent `scripted` of task web/1";
-const LONGER_GATE: &str = "[gate]\ntimeout = \"5m\"\n";
-
-struct StageWithALivingAgent {
-    stage: TaskStage,
-    task: TaskAddress,
-}
-
-impl StageWithALivingAgent {
-    async fn between_its_turns() -> (Self, OperatorClient) {
-        let (living, client) = Self::with_an_agent_that_runs("true").await;
-        living.stage.events_with_attention(1, "approval");
-        (living, client)
-    }
-
-    async fn with_an_agent_that_runs(commands_of_the_agent: &str) -> (Self, OperatorClient) {
-        let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "operator-channel");
-        stage
-            .stage
-            .write_program("commands-of-the-agent", commands_of_the_agent);
-        stage.write_workflow("feature", STEP_THE_HUMAN_APPROVES);
-        let mut client = client_with_the_project(&stage).await;
-        let task = created_task(&mut client, "feature").await;
-        stage.events_with(1, "turn_ended");
-        (Self { stage, task }, client)
-    }
-
-    fn write(&self, path_in_the_data_directory: &str, content: &str) {
-        self.stage
-            .stage
-            .write_into_data_directory(path_in_the_data_directory, content);
-    }
-
-    fn text(&self, path_in_the_data_directory: &str) -> Option<String> {
-        fs::read_to_string(
-            self.stage
-                .stage
-                .data_directory()
-                .join(path_in_the_data_directory),
-        )
-        .ok()
-    }
-
-    fn add_to_the_shared_config(&self, addition: &str) {
-        let config = format!("{}{addition}", self.stage.stage.shared_config());
-        fs::write(self.stage.stage.shared_config_file(), config).unwrap();
-    }
-
-    fn name_of_the_shared_config(&self) -> String {
-        self.stage
-            .stage
-            .shared_config_file()
-            .to_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    fn events_named(&self, kind_name: &str) -> Vec<Event> {
-        events_named(&self.stage.events(), kind_name)
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-}
 
 async fn stage_with_a_turn_that_lasts_until_a_file(workflow: &str) -> (TaskStage, OperatorClient) {
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "turn-until-a-file");
@@ -127,10 +50,6 @@ async fn stage_with_a_turn_that_lasts_until_a_file(workflow: &str) -> (TaskStage
 
 fn let_the_turn_end(stage: &TaskStage) {
     fs::write(stage.copy_directory().join("turn-may-end"), "").unwrap();
-}
-
-async fn asked(client: &mut OperatorClient) -> ListedAttention {
-    question_about_the_files(client).await.unwrap()
 }
 
 async fn answered(
@@ -234,12 +153,13 @@ async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_the
         }
     );
     assert_eq!(living.stage.body_text(decided), question.output.unwrap());
-    assert_eq!(
+    assert!(matches!(
         settings_changed.occurrence.kind,
         EventKind::SettingsChanged {
-            shared_config_sha256: None
+            shared_config_sha256: None,
+            accepted_files_sha256: Some(_),
         }
-    );
+    ));
     assert_eq!(
         living.events_named("settings_changed").len(),
         changed_before_the_answer + 1
@@ -303,7 +223,8 @@ async fn shared_config_changed_beside_a_living_agent_has_no_force_until_it_is_ac
     assert!(matches!(
         living.stage.events().last().unwrap().occurrence.kind,
         EventKind::SettingsChanged {
-            shared_config_sha256: Some(_)
+            shared_config_sha256: Some(_),
+            accepted_files_sha256: Some(_),
         }
     ));
 }
@@ -518,8 +439,8 @@ async fn change_made_right_before_the_stop_is_found() {
     stage.stop_daemon();
 
     assert_eq!(
-        events_named(&stage.events(), "unaccepted_files_found").len(),
-        1
+        names_of(&stage.events())[stage.events().len() - 2..],
+        ["unaccepted_files_found", "daemon_stopped"]
     );
 }
 
@@ -532,8 +453,8 @@ async fn change_made_right_before_the_stop_with_nobody_at_work_is_accepted() {
     stage.stop_daemon();
 
     assert_eq!(
-        names_of(&stage.events()).last().unwrap(),
-        "settings_changed"
+        names_of(&stage.events())[stage.events().len() - 2..],
+        ["settings_changed", "daemon_stopped"]
     );
     assert_eq!(stage.stage.uncommitted_changes_of_data(), "");
 }

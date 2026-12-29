@@ -38,6 +38,22 @@ pub enum DataDirectoryError {
     NothingToPutBack { path: PathBuf },
     #[error("the content of {path} kept in git is not the accepted one")]
     KeptContentIsForeign { path: PathBuf },
+    #[error("git does not keep the content of {path}")]
+    KeptContentIsMissing { path: PathBuf },
+    #[error("revision {revision} with the accepted files is lost: {source}")]
+    AcceptedFilesAreLost {
+        revision: String,
+        #[source]
+        source: Box<DataDirectoryError>,
+    },
+    #[error("the files that git keeps in revision {revision} are not the accepted ones")]
+    KeptFilesAreForeign { revision: String },
+    #[error("the accepted text of {file} is lost: {source}")]
+    AcceptedSharedConfigIsLost {
+        file: PathBuf,
+        #[source]
+        source: Box<DataDirectoryError>,
+    },
     #[error("project name {name:?} is not a single directory name")]
     InvalidProjectName { name: String },
 }

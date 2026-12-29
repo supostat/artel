@@ -9,6 +9,7 @@ mod found_files;
 mod project_directory;
 
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 pub use accepted_files::AcceptedFiles;
@@ -67,6 +68,33 @@ impl DataDirectory {
 
     pub fn project_directory(&self, project: &str) -> Result<ProjectDirectory, DataDirectoryError> {
         ProjectDirectory::new(&self.root.join(PROJECTS_DIRECTORY), project)
+    }
+
+    pub fn projects_with_a_journal(&self) -> Result<Vec<String>, DataDirectoryError> {
+        let projects_directory = self.root.join(PROJECTS_DIRECTORY);
+        let entries = match fs::read_dir(&projects_directory) {
+            Ok(entries) => entries,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(DataDirectoryError::io(&projects_directory)(source)),
+        };
+        let mut projects = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(DataDirectoryError::io(&projects_directory))?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let leads_to_a_directory = match fs::metadata(entry.path()) {
+                Ok(metadata) => metadata.is_dir(),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => false,
+                Err(source) => return Err(DataDirectoryError::io(&entry.path())(source)),
+            };
+            if leads_to_a_directory && exists(&self.project_directory(&name)?.journal_directory())?
+            {
+                projects.push(name);
+            }
+        }
+        projects.sort();
+        Ok(projects)
     }
 
     pub fn project_of(path_in_the_data_directory: &Path) -> Option<&str> {

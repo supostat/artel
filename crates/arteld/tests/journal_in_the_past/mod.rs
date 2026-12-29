@@ -7,7 +7,7 @@ use crate::task_stage::TaskStage;
 
 const FIELDS_WITH_A_MOMENT: [&str; 2] = ["time", "next_turn_at"];
 
-fn turn_the_journals_back_by(seconds: i64, stage: &TaskStage) {
+pub fn turn_the_journals_back_by(seconds: i64, stage: &TaskStage) {
     for project in fs::read_dir(stage.stage.data_directory().join("projects")).unwrap() {
         let journal_directory = project.unwrap().path().join("journal");
         turn_the_journal_back_by(seconds, &journal_directory);

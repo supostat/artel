@@ -200,17 +200,41 @@ fn project_registered_carries_the_path_of_the_repository() {
 fn settings_changed_names_the_shared_config_only_when_that_file_changed() {
     let inside_the_data_directory = written_and_read_back(EventKind::SettingsChanged {
         shared_config_sha256: None,
+        accepted_files_sha256: Some("60303ae2".to_owned()),
     });
     let of_the_shared_config = written_and_read_back(EventKind::SettingsChanged {
         shared_config_sha256: Some("9f86d081".to_owned()),
+        accepted_files_sha256: Some("60303ae2".to_owned()),
     });
 
     assert_eq!(
         kind_fields(&inside_the_data_directory),
-        json!({"type": "settings_changed"})
+        json!({"type": "settings_changed", "accepted_files_sha256": "60303ae2"})
     );
     assert_eq!(
         kind_fields(&of_the_shared_config),
-        json!({"type": "settings_changed", "shared_config_sha256": "9f86d081"})
+        json!({
+            "type": "settings_changed",
+            "shared_config_sha256": "9f86d081",
+            "accepted_files_sha256": "60303ae2",
+        })
     );
+}
+
+#[test]
+fn settings_changed_of_an_arteld_that_did_not_describe_the_accepted_files_is_read() {
+    assert_eq!(
+        read_from(&json!({"type": "settings_changed", "shared_config_sha256": "9f86d081"})),
+        EventKind::SettingsChanged {
+            shared_config_sha256: Some("9f86d081".to_owned()),
+            accepted_files_sha256: None,
+        }
+    );
+}
+
+#[test]
+fn daemon_stopped_carries_nothing_but_its_name() {
+    let json = written_and_read_back(EventKind::DaemonStopped);
+
+    assert_eq!(kind_fields(&json), json!({"type": "daemon_stopped"}));
 }

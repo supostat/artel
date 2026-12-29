@@ -18,12 +18,15 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Not::not")]
         keeps_ledger: bool,
     },
+    DaemonStopped,
     ProjectRegistered {
         path: String,
     },
     SettingsChanged {
         #[serde(skip_serializing_if = "Option::is_none")]
         shared_config_sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted_files_sha256: Option<String>,
     },
     JournalRepaired {
         file: String,

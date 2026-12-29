@@ -1,7 +1,10 @@
+use std::collections::BTreeSet;
 use std::mem;
 use std::path::Path;
 use std::time::Duration;
 
+use artel_agents::LaunchOwner;
+use artel_core::settings::KeptSharedConfig;
 use artel_core::task::StartOfWork;
 use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
 use artel_proto::{
@@ -35,10 +38,6 @@ impl Daemon {
         }
     }
 
-    pub fn look_at_the_files_before_the_stop(&mut self) {
-        self.a_look_lets_the_tasks_go_on();
-    }
-
     pub(super) fn look_at_the_files_and_go_on(&mut self) {
         if self.a_look_lets_the_tasks_go_on() {
             self.drive_every_task();
@@ -64,9 +63,9 @@ impl Daemon {
             return self.close_the_question_whose_files_came_back();
         };
         if let Some(question) = &mut self.files_question {
-            let waited_before = question.files().affected_projects();
-            question.take_in(files, owners_at_work);
-            return Ok(question.files().affected_projects() != waited_before);
+            let waited_before = question.affected_projects();
+            question.take_in(files, names_of(&owners_at_work));
+            return Ok(question.affected_projects() != waited_before);
         }
         self.owners_at_work_since_the_last_look = self
             .launched_processes
@@ -77,10 +76,10 @@ impl Daemon {
             self.go_on_with_the_accepted(&settings_changed)?;
             return Ok(true);
         }
-        let question = OpenFilesQuestion::about(files, owners_at_work);
+        let question = OpenFilesQuestion::about(files, names_of(&owners_at_work));
         let found = EventKind::UnacceptedFilesFound {
             files: question.files().names(),
-            at_work: question.owners_at_work(),
+            at_work: question.at_work(),
         };
         self.files_question = Some(question);
         self.record_in_every_journal(&found, None)?;
@@ -89,28 +88,36 @@ impl Daemon {
 
     pub(super) fn question_about_the_files(&self) -> Option<ListedAttention> {
         let question = self.files_question.as_ref()?;
+        let waiting = self.projects_that_wait(question);
+        let mut options = vec![AttentionOption {
+            id: OpenFilesQuestion::ACCEPT.to_owned(),
+            label: "Accept the changes".to_owned(),
+        }];
+        let asked = if let Some(loss) = question.loss_of_the_accepted() {
+            format!(
+                "arteld cannot tell what changed in the files with settings: {loss}. \
+                 The files have no force until you answer. {waiting}. \
+                 Do you accept the files as they are now?"
+            )
+        } else {
+            options.push(AttentionOption {
+                id: OpenFilesQuestion::REVERT.to_owned(),
+                label: "Put the accepted files back".to_owned(),
+            });
+            format!(
+                "Files with settings changed while processes of artel worked: {}. \
+                 The changes have no force until you answer. {waiting}. \
+                 Do you accept the changes?",
+                question.at_work().join(", ")
+            )
+        };
         Some(ListedAttention {
             subject: AttentionSubject::Settings,
             number: question.files().item(),
             step: None,
             reason: AttentionReason::UnacceptedFiles,
-            question: format!(
-                "Files with settings changed while processes of artel worked: {}. \
-                 The changes have no force until you answer. {}. \
-                 Do you accept the changes?",
-                question.owners_at_work().join(", "),
-                self.projects_that_wait(question.files())
-            ),
-            options: vec![
-                AttentionOption {
-                    id: OpenFilesQuestion::ACCEPT.to_owned(),
-                    label: "Accept the changes".to_owned(),
-                },
-                AttentionOption {
-                    id: OpenFilesQuestion::REVERT.to_owned(),
-                    label: "Put the accepted files back".to_owned(),
-                },
-            ],
+            question: asked,
+            options,
             recommended: None,
             rationale: None,
             output: Some(self.shown_changes(question.files())),
@@ -153,7 +160,7 @@ impl Daemon {
         let waits = self
             .files_question
             .as_ref()
-            .is_some_and(|question| question.files().change_the_shared_config());
+            .is_some_and(OpenFilesQuestion::is_about_the_shared_config);
         if waits {
             return Err(DaemonError::SharedConfigWaitsForAnAnswer);
         }
@@ -164,7 +171,7 @@ impl Daemon {
         let waits = self
             .files_question
             .as_ref()
-            .is_some_and(|question| question.files().affected_projects().include(project));
+            .is_some_and(|question| question.affected_projects().include(project));
         if waits {
             StartOfWork::WaitsForAnAnswer
         } else {
@@ -224,7 +231,11 @@ impl Daemon {
     }
 
     fn close_the_question_whose_files_came_back(&mut self) -> Result<bool, DaemonError> {
-        if self.files_question.is_none() {
+        let files_are_back = self
+            .files_question
+            .as_ref()
+            .is_some_and(|question| question.loss_of_the_accepted().is_none());
+        if !files_are_back {
             return Ok(false);
         }
         self.record_in_every_journal(
@@ -257,20 +268,26 @@ impl Daemon {
                 .shared_config
                 .sha256()
                 .filter(|_| shared_config_changed),
+            accepted_files_sha256: Some(self.accepted_files.sha256()),
         })
     }
 
     fn go_on_with_the_accepted(&mut self, settings_changed: &EventKind) -> Result<(), DaemonError> {
         self.record_in_every_journal(settings_changed, None)?;
+        self.keep_the_accepted_shared_config()?;
         self.cancel_the_readiness_checks_nobody_leads()
+    }
+
+    pub(super) fn keep_the_accepted_shared_config(&self) -> Result<(), DaemonError> {
+        Ok(KeptSharedConfig::in_the(&self.data_directory).keep(&self.shared_config)?)
     }
 
     fn accepted_revision(&self) -> String {
         self.accepted_files.revision().commit().to_owned()
     }
 
-    fn projects_that_wait(&self, files: &UnacceptedFiles) -> String {
-        let affected = files.affected_projects();
+    fn projects_that_wait(&self, question: &OpenFilesQuestion) -> String {
+        let affected = question.affected_projects();
         if affected == AffectedProjects::Every {
             return "Every project waits for the answer".to_owned();
         }
@@ -312,6 +329,10 @@ impl Daemon {
         }
         shown.join("\n")
     }
+}
+
+fn names_of(owners: &BTreeSet<LaunchOwner>) -> BTreeSet<String> {
+    owners.iter().map(LaunchOwner::to_string).collect()
 }
 
 fn quoted_for_the_shell(path: &Path) -> String {

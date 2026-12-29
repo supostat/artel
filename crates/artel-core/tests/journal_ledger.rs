@@ -703,6 +703,35 @@ fn lines_of_a_journal_that_lost_its_ledger_are_accepted_and_named_as_unverified(
 }
 
 #[test]
+fn change_of_the_settings_with_the_accepted_files_tells_that_the_journal_had_a_ledger() {
+    for (accepted_files_sha256, unverified) in
+        [(Some("60303ae2".to_owned()), Some(1)), (None, None)]
+    {
+        let project = ProjectOnDisk::create();
+        let mut journal = project.open_journal_at(OPENED_AT);
+        let settings_changed = EventKind::SettingsChanged {
+            shared_config_sha256: None,
+            accepted_files_sha256,
+        };
+        journal
+            .append(Occurrence::new(time(OPENED_AT), settings_changed))
+            .unwrap();
+        drop(journal);
+        project.remove_the_ledgers();
+
+        let reopened = project.open_journal_at(REOPENED_AT);
+
+        let named_as_unverified = kinds(&reopened.read_after(1).unwrap())
+            .into_iter()
+            .find_map(|kind| match kind {
+                EventKind::ForeignLinesFound { unverified, .. } => unverified,
+                _ => None,
+            });
+        assert_eq!(named_as_unverified, unverified);
+    }
+}
+
+#[test]
 fn ledger_that_a_crash_left_unfinished_is_finished_on_the_next_open() {
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at(OPENED_AT);
@@ -943,4 +972,39 @@ fn text_left_by_a_crash_before_its_event_is_not_a_finding() {
         b"second"
     );
     assert!(reopened.take_the_events_about_the_findings().is_empty());
+}
+
+#[test]
+fn history_that_lay_in_the_journal_before_it_was_begun_is_foreign_even_with_a_ledger() {
+    let project = ProjectOnDisk::create();
+    let mut forged = project.open_journal_at(OPENED_AT);
+    append_daemon_started(&mut forged, OPENED_AT);
+    append_messages(&mut forged, DAY, &[10]);
+    append_messages(&mut forged, NEXT_DAY, &[10]);
+    drop(forged);
+    let lines_of_the_day = lines_of(&project.day_file(DAY));
+
+    let begun = Journal::begin(&project.directory, time(REOPENED_AT)).unwrap();
+
+    let events = begun.read_after(0).unwrap();
+    assert_eq!(
+        kinds(&events),
+        [
+            found_in("2026-12-24.ledger", 1, 0, &[]),
+            found_in("2026-12-24.jsonl", 1, 0, &[]),
+            found_in("2026-12-23.ledger", 2, 0, &[]),
+            found_in_the_day_file(2, 0),
+        ]
+    );
+    for line in lines_of_the_day {
+        assert!(foreign_lines_of(&project, DAY).contains(&line), "{line}");
+    }
+    drop(begun);
+    assert_eq!(
+        project
+            .open_journal_at("2026-12-25T09:00:00Z")
+            .read_after(0)
+            .unwrap(),
+        events
+    );
 }

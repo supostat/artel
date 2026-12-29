@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::composed_path::composed;
+use super::found_files::sha256_of;
 use super::{ConfigRevision, DataDirectory, DataDirectoryError, FoundFile, FoundFiles};
 
 #[derive(Debug, Clone)]
@@ -10,6 +11,7 @@ pub struct AcceptedFiles {
     data_directory: DataDirectory,
     files: BTreeMap<PathBuf, FoundFile>,
     revision: ConfigRevision,
+    loss: Option<String>,
 }
 
 impl AcceptedFiles {
@@ -21,10 +23,65 @@ impl AcceptedFiles {
         };
         let found_files =
             FoundFiles::on_the_disk(data_directory, |path| committed_files.contains_key(path))?;
+        Self::holding(found_files, data_directory)
+    }
+
+    pub fn recorded_as(
+        data_directory: &DataDirectory,
+        revision: &str,
+        sha256: &str,
+    ) -> Result<Self, DataDirectoryError> {
+        let repository = data_directory.repository();
+        let committed_files = repository.files_of(revision);
+        let found_files = FoundFiles::on_the_disk(data_directory, |path| {
+            committed_files
+                .as_ref()
+                .is_ok_and(|files| files.contains_key(path))
+        })?;
+        if found_files.sha256() == sha256 {
+            return Self::holding(found_files, data_directory);
+        }
+        let kept_files = committed_files
+            .and_then(|files| FoundFiles::kept_in(&repository, files))
+            .map_err(|source| DataDirectoryError::AcceptedFilesAreLost {
+                revision: revision.to_owned(),
+                source: Box::new(source),
+            })?;
+        if kept_files.sha256() != sha256 {
+            return Err(DataDirectoryError::KeptFilesAreForeign {
+                revision: revision.to_owned(),
+            });
+        }
+        Ok(Self {
+            data_directory: data_directory.clone(),
+            files: kept_files.files,
+            revision: ConfigRevision::recorded_as(revision),
+            loss: None,
+        })
+    }
+
+    pub fn lost(data_directory: &DataDirectory, revision: &str, reason: String) -> Self {
+        Self {
+            data_directory: data_directory.clone(),
+            files: BTreeMap::new(),
+            revision: ConfigRevision::recorded_as(revision),
+            loss: Some(reason),
+        }
+    }
+
+    pub(crate) fn are_lost(&self) -> bool {
+        self.loss.is_some()
+    }
+
+    fn holding(
+        found_files: FoundFiles,
+        data_directory: &DataDirectory,
+    ) -> Result<Self, DataDirectoryError> {
         Ok(Self {
             data_directory: data_directory.clone(),
             revision: ConfigRevision::of(&found_files, data_directory)?,
             files: found_files.files,
+            loss: None,
         })
     }
 
@@ -56,9 +113,12 @@ impl AcceptedFiles {
     }
 
     pub fn accept(&mut self, found_files: FoundFiles) -> Result<(), DataDirectoryError> {
-        self.revision = ConfigRevision::of(&found_files, &self.data_directory)?;
-        self.files = found_files.files;
+        *self = Self::holding(found_files, &self.data_directory)?;
         Ok(())
+    }
+
+    pub fn sha256(&self) -> String {
+        sha256_of(&self.files)
     }
 
     pub fn revision(&self) -> &ConfigRevision {
@@ -71,12 +131,14 @@ impl AcceptedFiles {
 
     pub fn text_of(&self, file: &Path) -> io::Result<Option<&str>> {
         let path = self.path_in_the_data_directory(file)?;
+        self.refuse_to_read_what_is_lost()?;
         self.refuse_an_obstacle_above(&path)?;
         self.files.get(&path).map(FoundFile::text).transpose()
     }
 
     pub fn names_in(&self, directory: &Path) -> io::Result<Vec<&str>> {
         let directory = self.path_in_the_data_directory(directory)?;
+        self.refuse_to_read_what_is_lost()?;
         self.refuse_an_obstacle_above(&directory)?;
         if let Some(file) = self.files.get(&directory) {
             return Err(
@@ -100,6 +162,13 @@ impl AcceptedFiles {
                     self.data_directory.root().display()
                 ))
             })
+    }
+
+    fn refuse_to_read_what_is_lost(&self) -> io::Result<()> {
+        match &self.loss {
+            None => Ok(()),
+            Some(reason) => Err(io::Error::other(reason.clone())),
+        }
     }
 
     fn refuse_an_obstacle_above(&self, path: &Path) -> io::Result<()> {

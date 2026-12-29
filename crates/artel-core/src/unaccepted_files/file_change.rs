@@ -56,7 +56,10 @@ impl FileChange {
         let mut described = self.place.in_a_snapshot().as_os_str().as_bytes().to_vec();
         for file in [&self.accepted, &self.found] {
             described.push(0);
-            described.extend(description_for_the_fingerprint(file.as_ref()));
+            described.extend(
+                file.as_ref()
+                    .map_or_else(|| b"nothing".to_vec(), FoundFile::description),
+            );
         }
         Fingerprint::of(&described)
     }
@@ -90,20 +93,5 @@ fn unusual_kind_of(file: &FoundFile) -> Option<String> {
             visible_line(target.as_os_str().as_bytes())
         )),
         FoundFile::NotOpened { reason } => Some(format!("not readable ({reason})")),
-    }
-}
-
-fn description_for_the_fingerprint(file: Option<&FoundFile>) -> Vec<u8> {
-    match file {
-        None => b"nothing".to_vec(),
-        Some(FoundFile::Read {
-            content,
-            executable,
-        }) => format!("file {executable} {}", Fingerprint::of(content)).into_bytes(),
-        Some(FoundFile::TooLarge { sha256, executable }) => {
-            format!("file {executable} {sha256}").into_bytes()
-        }
-        Some(FoundFile::Link { target }) => [b"link ", target.as_os_str().as_bytes()].concat(),
-        Some(FoundFile::NotOpened { reason }) => format!("not opened {reason}").into_bytes(),
     }
 }

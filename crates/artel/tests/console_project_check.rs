@@ -195,6 +195,7 @@ fn leave_the_journal_of_an_earlier_arteld(stage: &TaskStage) {
                 let fields = event.as_object_mut().unwrap();
                 fields.remove("environment");
                 fields.remove("keeps_ledger");
+                fields.remove("accepted_files_sha256");
                 format!("{event}\n")
             })
             .collect();
