@@ -12,16 +12,18 @@ use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, ChosenAnswer, ClientError, EventKind,
     ListedAttention, ListedTask, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
 };
+use daemon_stage::DaemonStage;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use journal_stage::{StageWithAnApproval, items_about, question_about_the_journal, the_journal};
 use serde_json::json;
 use task_client::{client_after_a_restart, created_task, refusal_of, soon};
-use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, wait_until};
+use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, names_of, wait_until};
 
 const LONG_ENOUGH_FOR_WORK_TO_START: Duration = Duration::from_secs(1);
 const NEIGHBOUR: &str = "docs";
 const NO_RECORD: &str = "arteld has no record of where this journal ended";
 const ANOTHER_RECORD: &str = "the journal differs from the record arteld kept of it";
+const LINES_TO_LOOK_AT: &str = "lines about approvals, closed tasks, stops of arteld and settings:";
 const REFUSAL_OF_NEW_WORK: &str = "project `web` starts no new work until you answer about its \
                                    journal, which arteld cannot verify: look at it with \
                                    `artel attention list`";
@@ -55,7 +57,11 @@ impl StageWithAnApproval {
             .zip(forged)
             .map(|(place, kind)| format!("{}\n", self.event_nobody_recorded(place, kind.clone())))
             .collect();
-        self.write_into_the_last_file("jsonl", &lines);
+        self.started_with_lines(&lines).await
+    }
+
+    async fn started_with_lines(&mut self, lines: &str) -> OperatorClient {
+        self.write_into_the_last_file("jsonl", lines);
         self.remove_the_ledger();
         self.remove_the_record_of_the_end();
         self.stage.start_daemon_again();
@@ -78,6 +84,22 @@ impl StageWithAnApproval {
         assert!(events_named(&self.stage.events(), "task_closed").is_empty());
     }
 
+    fn lines_of_the_journal(&self) -> Vec<String> {
+        let mut day_files: Vec<_> = fs::read_dir(self.project_directory().join("journal"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|file| file.extension().is_some_and(|found| found == "jsonl"))
+            .collect();
+        day_files.sort();
+        day_files
+            .iter()
+            .flat_map(|file| {
+                let events = fs::read_to_string(file).unwrap();
+                events.lines().map(str::to_owned).collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn number_of_the_unverified_journal(&self) -> u64 {
         events_named(&self.stage.events(), "unverified_journal_found")
             .last()
@@ -85,7 +107,7 @@ impl StageWithAnApproval {
             .sequence_number
     }
 
-    fn question_because(&self, cause: &str, lines: usize) -> ListedAttention {
+    fn question_because(&self, cause: &str, lines: usize, shown: &str) -> ListedAttention {
         let number = self.number_of_the_unverified_journal();
         ListedAttention {
             subject: the_journal(),
@@ -105,10 +127,19 @@ impl StageWithAnApproval {
             recommended: None,
             rationale: None,
             output: Some(format!(
-                "event {number}: {cause}, lines taken without a check: {lines}"
+                "event {number}: {cause}, lines taken without a check: {lines}\n{shown}"
             )),
         }
     }
+}
+
+fn shown_under(number_of_all: &str, lines: &[String]) -> String {
+    let mut shown = format!("{LINES_TO_LOOK_AT} {number_of_all}");
+    for line in lines {
+        shown.push_str("\n  ");
+        shown.push_str(line);
+    }
+    shown
 }
 
 fn option(id: &str) -> ChosenAnswer {
@@ -198,7 +229,15 @@ async fn journal_without_a_record_of_its_end_is_accepted_only_by_the_option_acce
         );
     }
 
-    assert_eq!(question, approval.question_because(NO_RECORD, written));
+    let settings_at_the_registration = &approval.lines_of_the_journal()[1..2];
+    assert_eq!(
+        question,
+        approval.question_because(
+            NO_RECORD,
+            written,
+            &shown_under("1", settings_at_the_registration)
+        )
+    );
     assert_eq!(question_after_the_second_restart, question);
     assert_eq!(approval.stage.events(), events_before_the_answers);
 
@@ -232,7 +271,11 @@ async fn journal_that_differs_from_its_record_is_named_so_in_the_question() {
 
     assert_eq!(
         question_about_the_journal(&mut client).await,
-        approval.question_because(ANOTHER_RECORD, written)
+        approval.question_because(
+            ANOTHER_RECORD,
+            written,
+            &shown_under("1", &approval.lines_of_the_journal()[1..2])
+        )
     );
 }
 
@@ -296,10 +339,14 @@ async fn acceptance_of_the_journal_closes_the_foreign_lines_found_beside_it() {
     assert_eq!(
         last.output,
         Some(format!(
-            "event {}, {day_file}: 1 foreign taken out\n  the second line\n\
-             event {}: {NO_RECORD}, lines taken without a check: {written}\n\
+            "event {}: {NO_RECORD}, lines taken without a check: {written}\n\
+             {}\n\
+             event {}, {day_file}: 1 foreign taken out\n  the second line\n\
              event {}, {day_file}: 1 foreign taken out\n  the first line",
-            last.number, unverified.number, first.number
+            unverified.number,
+            shown_under("1", &approval.lines_of_the_journal()[1..2]),
+            last.number,
+            first.number
         ))
     );
 
@@ -307,6 +354,220 @@ async fn acceptance_of_the_journal_closes_the_foreign_lines_found_beside_it() {
     assert_eq!(items_about(&mut client, &the_journal()).await, []);
     let mut client = approval.restarted().await;
     assert_eq!(items_about(&mut client, &the_journal()).await, []);
+}
+
+#[tokio::test]
+async fn approvals_closed_tasks_stops_and_settings_are_shown_in_the_order_of_the_journal() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let [approved, ready_branch] = approval.end_of_the_last_step();
+    let closed = EventKind::TaskClosed {
+        outcome: TaskOutcome::Done,
+        steps: 1,
+        returns: 0,
+        agent_milliseconds: 1000,
+        human_wait_milliseconds: 1000,
+    };
+    let changed_settings = EventKind::SettingsChanged {
+        shared_config_sha256: None,
+        accepted_files_sha256: None,
+    };
+
+    let mut client = approval
+        .killed_and_started_with_forged(&[
+            EventKind::DaemonStopped,
+            approved,
+            ready_branch,
+            EventKind::StepPassed,
+            closed,
+            changed_settings,
+        ])
+        .await;
+    let question = question_about_the_journal(&mut client).await;
+    let mut client = approval.restarted().await;
+    let question_after_the_second_restart = question_about_the_journal(&mut client).await;
+
+    let lines = approval.lines_of_the_journal();
+    let [
+        settings_at_the_registration,
+        stop,
+        approved,
+        closed,
+        changed_settings,
+    ] = [1, written, written + 1, written + 4, written + 5].map(|place| lines[place].clone());
+    assert_eq!(
+        question,
+        approval.question_because(
+            NO_RECORD,
+            written + 6,
+            &shown_under(
+                "5",
+                &[
+                    settings_at_the_registration,
+                    stop,
+                    approved,
+                    closed,
+                    changed_settings
+                ]
+            )
+        )
+    );
+    assert_eq!(question_after_the_second_restart, question);
+}
+
+#[tokio::test]
+async fn only_the_last_ten_lines_are_shown_and_the_rest_is_named() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+
+    let mut client = approval
+        .killed_and_started_with_forged(&vec![EventKind::StepApproved; 11])
+        .await;
+
+    let lines = approval.lines_of_the_journal();
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(
+            NO_RECORD,
+            written + 11,
+            &shown_under(
+                "12, the last 10 are shown, all of them are in `artel feed --project web`",
+                &lines[written + 1..written + 11]
+            )
+        )
+    );
+}
+
+#[tokio::test]
+async fn ten_lines_are_shown_as_all_there_are() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+
+    let mut client = approval
+        .killed_and_started_with_forged(&vec![EventKind::StepApproved; 9])
+        .await;
+
+    let lines = approval.lines_of_the_journal();
+    let shown: Vec<String> = [&lines[1..2], &lines[written..written + 9]].concat();
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(NO_RECORD, written + 9, &shown_under("10", &shown))
+    );
+}
+
+#[tokio::test]
+async fn shown_line_keeps_what_arteld_does_not_know_and_shows_its_hidden_characters() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    approval.stage.kill_daemon();
+    let forged = approval.approval_nobody_gave().replace(
+        "\"type\":\"step_approved\"}",
+        "\"type\":\"step_approved\",\"by\":\"\u{202e}human\"}",
+    );
+
+    let mut client = approval.started_with_lines(&format!("{forged}\n")).await;
+    let output = question_about_the_journal(&mut client).await.output;
+
+    let output = output.unwrap();
+    assert!(
+        output.ends_with(&format!("\n  {}", forged.replace('\u{202e}', "\\u{202e}"))),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn journal_unverified_twice_shows_the_lines_once_and_from_its_beginning() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    approval.killed_and_started_with_forged(&[]).await;
+    let first = approval.number_of_the_unverified_journal();
+
+    let mut client = approval
+        .killed_and_started_with_forged(&[EventKind::StepApproved])
+        .await;
+    let output = question_about_the_journal(&mut client).await.output;
+
+    let names = names_of(&approval.stage.events());
+    let written_before_the_second = names
+        .iter()
+        .rposition(|name| name == "unverified_journal_found")
+        .unwrap();
+    let lines = approval.lines_of_the_journal();
+    let settings_after_the_first_start = written + 2;
+    assert_eq!(names[settings_after_the_first_start], "settings_changed");
+    let shown = [
+        1,
+        settings_after_the_first_start,
+        written_before_the_second - 1,
+    ]
+    .map(|place| lines[place].clone());
+    assert_eq!(
+        output,
+        Some(format!(
+            "event {}: {NO_RECORD}, lines taken without a check: {written_before_the_second}\n\
+             {}\n\
+             event {first}: {NO_RECORD}, lines taken without a check: {written}",
+            approval.number_of_the_unverified_journal(),
+            shown_under("3", &shown),
+        ))
+    );
+    accept_the_journal(&mut client).await;
+    assert_eq!(items_about(&mut client, &the_journal()).await, []);
+}
+
+#[tokio::test]
+async fn noise_written_after_the_start_does_not_push_the_lines_out() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let mut client = approval
+        .killed_and_started_with_forged(&[EventKind::StepApproved])
+        .await;
+    let before_the_noise = question_about_the_journal(&mut client)
+        .await
+        .output
+        .unwrap();
+
+    approval.write_into_the_last_file("jsonl", &"noise\n".repeat(300));
+    soon(client.pause_task(&approval.task)).await.unwrap();
+    let output = question_about_the_journal(&mut client)
+        .await
+        .output
+        .unwrap();
+
+    let lines = approval.lines_of_the_journal();
+    assert!(
+        before_the_noise.ends_with(&shown_under(
+            "2",
+            &[lines[1].clone(), lines[written].clone()]
+        )),
+        "{before_the_noise}"
+    );
+    assert!(output.starts_with(&before_the_noise), "{output}");
+    assert!(
+        output.ends_with(
+            "\n  noise\nmore was found: look for `foreign_lines_found` in \
+             `artel feed --project web`"
+        ),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn journal_without_such_lines_says_that_there_are_none() {
+    let stage = DaemonStage::new(env!("CARGO_BIN_EXE_arteld"));
+    let repository = stage.repository("web-repository");
+    stage.write_shared_config(&format!("[projects.{PROJECT}]\npath = {repository:?}\n"));
+
+    let _daemon = stage.start_daemon();
+    let mut client = soon(OperatorClient::connect(&stage.operator_socket()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        question_about_the_journal(&mut client).await.output,
+        Some(format!(
+            "event 1: {NO_RECORD}, lines taken without a check: 0\n{LINES_TO_LOOK_AT} 0"
+        ))
+    );
 }
 
 #[tokio::test]

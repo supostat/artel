@@ -2,11 +2,13 @@ use artel_proto::{ChosenAnswer, Event, EventKind};
 
 use crate::answer_refusal::AnswerRefusal;
 use crate::journal_finding::JournalFinding;
+use crate::lines_taken_without_a_check::LinesTakenWithoutACheck;
 use crate::unverified_journal::UnverifiedJournal;
 
 #[derive(Default)]
 pub struct OpenJournalQuestion {
     findings: Vec<JournalFinding>,
+    lines_taken_without_a_check: Option<LinesTakenWithoutACheck>,
 }
 
 impl OpenJournalQuestion {
@@ -14,7 +16,10 @@ impl OpenJournalQuestion {
     pub const ACCEPT: &'static str = "accept";
 
     pub fn of(events: &[Event]) -> Self {
-        let mut question = Self::default();
+        let mut question = Self {
+            lines_taken_without_a_check: LinesTakenWithoutACheck::among(events),
+            ..Self::default()
+        };
         for event in events {
             question.apply(event);
         }
@@ -39,8 +44,24 @@ impl OpenJournalQuestion {
             .find_map(JournalFinding::unverified_journal)
     }
 
-    pub fn findings_from_the_last(&self) -> impl Iterator<Item = &JournalFinding> {
+    fn findings_from_the_last(&self) -> impl Iterator<Item = &JournalFinding> {
         self.findings.iter().rev()
+    }
+
+    pub fn findings_as_shown(&self) -> impl Iterator<Item = &JournalFinding> {
+        let (with_lines_to_look_at, others): (Vec<_>, Vec<_>) = self
+            .findings_from_the_last()
+            .partition(|finding| self.lines_taken_without_a_check_at(finding).is_some());
+        with_lines_to_look_at.into_iter().chain(others)
+    }
+
+    pub fn lines_taken_without_a_check_at(
+        &self,
+        finding: &JournalFinding,
+    ) -> Option<&LinesTakenWithoutACheck> {
+        self.lines_taken_without_a_check
+            .as_ref()
+            .filter(|lines| lines.found_by_event == finding.number())
     }
 
     pub fn answered(

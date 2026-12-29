@@ -37,6 +37,7 @@ mod foreign_finding;
 mod hidden_command;
 mod journal_finding;
 mod led_readiness_check;
+mod lines_taken_without_a_check;
 mod measured_run;
 mod new_work;
 mod open_files_question;

@@ -7,6 +7,7 @@ use artel_proto::{
 use super::{Answer, Daemon};
 use crate::daemon_error::DaemonError;
 use crate::journal_finding::JournalFinding;
+use crate::lines_taken_without_a_check::LinesTakenWithoutACheck;
 use crate::open_journal_question::OpenJournalQuestion;
 
 const LONGEST_OUTPUT_IN_LINES: usize = 200;
@@ -99,8 +100,11 @@ impl Daemon {
         question: &OpenJournalQuestion,
     ) -> Result<String, DaemonError> {
         let mut shown = Vec::new();
-        for finding in question.findings_from_the_last() {
+        for finding in question.findings_as_shown() {
             shown.extend(self.shown_finding(project, finding)?);
+            if let Some(lines) = question.lines_taken_without_a_check_at(finding) {
+                shown.extend(shown_beside_the_question(project, lines)?);
+            }
             if shown.len() > LONGEST_OUTPUT_IN_LINES {
                 shown.truncate(LONGEST_OUTPUT_IN_LINES);
                 shown.push(format!(
@@ -122,9 +126,25 @@ impl Daemon {
             shown.extend(
                 self.text_for_the_human(project, foreign_lines)?
                     .lines()
-                    .map(|line| format!("  {}", visible_line(line.as_bytes()))),
+                    .map(shown_line),
             );
         }
         Ok(shown)
     }
+}
+
+fn shown_beside_the_question(
+    project: &str,
+    lines: &LinesTakenWithoutACheck,
+) -> Result<Vec<String>, DaemonError> {
+    let written = lines
+        .as_written_in_the_day_file()
+        .map_err(|source| DaemonError::UnwritableFrame { source })?;
+    let mut shown = vec![lines.summary(project)];
+    shown.extend(written.iter().map(|line| shown_line(line)));
+    Ok(shown)
+}
+
+fn shown_line(line: &str) -> String {
+    format!("  {}", visible_line(line.as_bytes()))
 }

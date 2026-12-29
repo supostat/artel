@@ -7,6 +7,7 @@ mod task_stage;
 
 use std::fs::{self, File};
 use std::io::Write;
+use std::path::PathBuf;
 
 use artel_proto::EventKind;
 use daemon_stage::{git, write_whole};
@@ -62,21 +63,27 @@ fn project_config(stage: &TaskStage) -> Option<String> {
     .ok()
 }
 
-fn write_a_foreign_line(stage: &TaskStage) {
+fn day_file_of(stage: &TaskStage) -> PathBuf {
     let journal = stage
         .stage
         .data_directory()
         .join("projects")
         .join(PROJECT)
         .join("journal");
-    let day_file = fs::read_dir(journal)
+    fs::read_dir(journal)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|file| file.extension().is_some_and(|found| found == "jsonl"))
         .max()
-        .unwrap();
+        .unwrap()
+}
+
+fn write_a_foreign_line(stage: &TaskStage) {
     writeln!(
-        File::options().append(true).open(day_file).unwrap(),
+        File::options()
+            .append(true)
+            .open(day_file_of(stage))
+            .unwrap(),
         "{FOREIGN_LINE}"
     )
     .unwrap();
@@ -193,6 +200,10 @@ fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted
     let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
     let shown_after_the_answer = printed_by(&stage, &["task", "show", TASK]);
 
+    let journal = fs::read_to_string(day_file_of(&stage)).unwrap();
+    let lines: Vec<&str> = journal.lines().collect();
+    assert!(lines[1].contains("\"type\":\"settings_changed\""));
+    assert!(lines[written].contains("\"type\":\"daemon_stopped\""));
     let cause = "arteld has no record of where this journal ended";
     assert!(
         listed.starts_with(&format!(
@@ -202,9 +213,14 @@ fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted
              Do you accept the journal as it is now?\n\
              \toption accept\tAccept the journal\n\
              \toutput\tevent {number}: {cause}, lines taken without a check: {}\n\
+             \toutput\tlines about approvals, closed tasks, stops of arteld and settings: 2\n\
+             \toutput\t  {}\n\
+             \toutput\t  {}\n\
              web/1\titem {approval}\t",
             stage.stage.data_directory().display(),
-            written + 1
+            written + 1,
+            lines[1],
+            lines[written],
         )),
         "{listed}"
     );
