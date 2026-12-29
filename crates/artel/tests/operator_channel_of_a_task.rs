@@ -254,7 +254,7 @@ fn agent_without_its_name_is_refused_every_operation_and_its_step_waits_for_the_
 
     stage.write_workflow("another", STEP_FOR_THE_HUMAN);
     let_go(&stage.stage, "the-settings-to-change");
-    stage.events_with_attention(1, "approval");
+    stage.events_with(1, "turn_ended");
 
     let events = stage.events();
     for call in ["first-approval", "second-approval", "list", "feed"] {
@@ -283,6 +283,7 @@ fn agent_without_its_name_is_refused_every_operation_and_its_step_waits_for_the_
     let shown = printed_by(&stage, &["task", "show", TASK]);
     let feed = printed_by(&stage, &["feed"]);
     accept_the_changed_files(&stage);
+    stage.events_with_attention(1, "approval");
     printed_by(&stage, &["review", "approve", TASK]);
     stage.events_with(1, "task_closed");
 

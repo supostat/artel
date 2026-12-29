@@ -1,6 +1,6 @@
 mod task_in_journal;
 
-use artel_core::task::{Effect, ReadySignal, TaskCommand};
+use artel_core::task::{Effect, ReadySignal, StartOfWork, TaskCommand};
 use artel_proto::{
     AttentionReason, CheckKind, Event, EventKind, MessageDelivery, Occurrence, StepMode,
     TaskOutcome,
@@ -553,7 +553,7 @@ fn task_from_an_earlier_journal_goes_on_without_a_quick_check() {
 
     assert_eq!(state.pending_effects(), []);
     let consequences: Vec<EventKind> = state
-        .consequences(task.now())
+        .consequences(task.now(), StartOfWork::Allowed)
         .into_iter()
         .map(|occurrence| occurrence.kind)
         .collect();

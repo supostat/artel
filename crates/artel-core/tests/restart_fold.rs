@@ -1,7 +1,7 @@
 mod task_in_journal;
 
 use artel_core::attention::{AttentionMatter, DecisionOption};
-use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand};
+use artel_core::task::{Effect, HarnessNote, ReadySignal, StartOfWork, TaskCommand};
 use artel_proto::{AttentionReason, EventKind, MessageDelivery, ProviderFailure};
 use task_in_journal::{
     PLAIN_INTERRUPTION, TASK_TITLE, TaskInJournal, kinds, prompt_of, session_for,
@@ -249,12 +249,13 @@ fn journal_cut_between_the_events_of_one_command_is_completed_after_the_restart(
                 passed: true,
             },
             moment,
+            StartOfWork::Allowed,
         )
         .unwrap();
     task.append_without_applying(events_of_the_green_gate[0].clone());
 
     let folded = task.folded_from_the_journal();
-    let completion = folded.consequences(moment);
+    let completion = folded.consequences(moment, StartOfWork::Allowed);
 
     assert_eq!(events_of_the_green_gate.len(), 3);
     assert_eq!(completion, events_of_the_green_gate[1..]);

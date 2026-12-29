@@ -36,7 +36,11 @@ impl Daemon {
             .map_err(DaemonError::from)?;
         let change = TaskCommand::ChangeSteps(plan.clone());
         run.state
-            .decide(change.clone(), Timestamp::now())
+            .decide(
+                change.clone(),
+                Timestamp::now(),
+                self.start_of_work_in(&task.project),
+            )
             .map_err(DaemonError::from)?;
         if let Some(step) = run.state.current_step()
             && run.runs_a_check_of_the_step()

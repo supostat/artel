@@ -67,6 +67,9 @@ mode = "dialog"
 quick = ["echo notes.txt is missing; exit 4"]
 "#;
 
+const WAIT_FOR_THE_ANSWER_ABOUT_THE_FILES: &str = "waits\tno new work starts until you answer about the changed files with settings: \
+     look at them with `artel attention list`";
+
 const NO_READY_SIGNAL_QUESTION: &str = "The turn ended without a ready signal: \
                                         signal that the step is ready or tell the agent how to go on.";
 
@@ -679,6 +682,37 @@ fn held_restore_and_a_stack_that_did_not_return_are_told_to_the_human() {
              \toption continue\tLeave the stack as it is\n\
              \toption abandon\tAbandon the task\n\
              \toutput\tno tables\n"
+        )
+    );
+}
+
+#[test]
+fn task_that_waits_for_the_answer_about_the_files_says_so_until_the_answer() {
+    let stage = stage_with_a_task("hold", STEP_WITHOUT_A_GATE);
+    stage.events_with(1, "turn_started");
+    let shows_the_wait = || {
+        printed_by(&stage, &["task", "show", "web/1"])
+            .lines()
+            .any(|line| line == WAIT_FOR_THE_ANSWER_ABOUT_THE_FILES)
+    };
+
+    let before_the_change = shows_the_wait();
+    stage.write_project_config("[gate]\ntimeout = \"5m\"\n");
+    let before_the_answer = shows_the_wait();
+    let refused = artel(&stage, &["task", "create", "web", "feature", "Another"]);
+    accept_the_changed_files(&stage);
+    let after_the_answer = shows_the_wait();
+
+    assert_eq!(
+        [before_the_change, before_the_answer, after_the_answer],
+        [false, true, false]
+    );
+    assert_eq!(
+        (refused.exit_code, refused.errors.as_str()),
+        (
+            Some(1),
+            "artel: arteld refused: project `web` starts no new work until you answer about \
+             the changed files with settings: look at them with `artel attention list`\n"
         )
     );
 }

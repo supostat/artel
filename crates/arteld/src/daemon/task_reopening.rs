@@ -16,6 +16,8 @@ impl Daemon {
             discard_changes,
         } = task_reopen;
         let task = TaskAddress { project, task };
+        self.journal(&task.project)?;
+        self.refuse_new_work_in(&task.project)?;
         let branch = self.branch_to_go_on_with(&task)?;
         let run = self.run(&task)?;
         let project_settings = self.project_settings(&task.project)?;

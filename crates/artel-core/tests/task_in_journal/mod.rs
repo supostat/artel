@@ -5,8 +5,8 @@ mod demo_project;
 use artel_core::attention::{AttentionAnswer, AttentionItem};
 use artel_core::settings::ProjectSettings;
 use artel_core::task::{
-    Continuation, Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, TaskCommand,
-    TaskCommandRefusal, TaskState, TurnPrompt,
+    Continuation, Effect, HarnessNote, NewTask, ReadySignal, SessionOpening, StartOfWork,
+    TaskCommand, TaskCommandRefusal, TaskState, TurnPrompt,
 };
 use artel_proto::{
     BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, FinishedSync,
@@ -32,6 +32,7 @@ pub const PLAIN_INTERRUPTION: EventKind = EventKind::TurnInterrupted {
 pub struct TaskInJournal {
     project: DemoProject,
     state: TaskState,
+    start_of_work: StartOfWork,
     now: Timestamp,
 }
 
@@ -98,6 +99,7 @@ impl TaskInJournal {
         Self {
             project,
             state,
+            start_of_work: StartOfWork::Allowed,
             now,
         }
     }
@@ -120,6 +122,25 @@ impl TaskInJournal {
         effects.remove(0)
     }
 
+    pub fn holds_back(&self, effect: &Effect) -> bool {
+        self.state.holds_back(effect, self.start_of_work)
+    }
+
+    pub fn holds_back_its_only_effect(&self) -> bool {
+        self.holds_back(&self.only_effect())
+    }
+
+    pub fn ask_the_human_about_the_files_of_the_project(&mut self) {
+        self.start_of_work = StartOfWork::WaitsForAnAnswer;
+    }
+
+    pub fn answer_about_the_files_of_the_project(&mut self) -> Vec<Event> {
+        self.start_of_work = StartOfWork::Allowed;
+        let answered_at = self.next_moment();
+        let consequences = self.state.consequences(answered_at, self.start_of_work);
+        self.record(consequences, None)
+    }
+
     pub fn events(&self) -> Vec<Event> {
         self.project.journal.read_after(0).unwrap()
     }
@@ -134,13 +155,16 @@ impl TaskInJournal {
 
     pub fn try_handle(&mut self, command: TaskCommand) -> Result<Vec<Event>, TaskCommandRefusal> {
         let moment = self.next_moment();
-        let occurrences = self.state.decide(command, moment)?;
+        let occurrences = self.state.decide(command, moment, self.start_of_work)?;
         Ok(self.record(occurrences, None))
     }
 
     pub fn handle_with_output(&mut self, command: TaskCommand, output: &str) -> Vec<Event> {
         let moment = self.next_moment();
-        let occurrences = self.state.decide(command, moment).unwrap();
+        let occurrences = self
+            .state
+            .decide(command, moment, self.start_of_work)
+            .unwrap();
         self.record(occurrences, Some(output.as_bytes()))
     }
 
@@ -154,7 +178,7 @@ impl TaskInJournal {
             None,
         );
         self.state = self.folded_from_the_journal();
-        let consequences = self.state.consequences(restarted_at);
+        let consequences = self.state.consequences(restarted_at, self.start_of_work);
         recorded.extend(self.record(consequences, None));
         recorded
     }
@@ -165,7 +189,7 @@ impl TaskInJournal {
             ..Occurrence::new(self.next_moment(), kind)
         };
         let mut recorded = self.record(vec![happened], None);
-        let consequences = self.state.consequences(self.now);
+        let consequences = self.state.consequences(self.now, self.start_of_work);
         recorded.extend(self.record(consequences, None));
         recorded
     }
@@ -313,13 +337,13 @@ impl TaskInJournal {
             )
         };
         self.record(vec![tool_call], None);
-        let consequences = self.state.consequences(time);
+        let consequences = self.state.consequences(time, self.start_of_work);
         self.record(consequences, None);
     }
 
     pub fn let_time_pass(&mut self, seconds: i64) -> Vec<Event> {
         self.now += SignedDuration::from_secs(seconds);
-        let consequences = self.state.consequences(self.now);
+        let consequences = self.state.consequences(self.now, self.start_of_work);
         self.record(consequences, None)
     }
 

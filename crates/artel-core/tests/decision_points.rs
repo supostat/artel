@@ -4,7 +4,7 @@ use artel_core::attention::{
     AgentQuestion, AttentionMatter, DecisionHandling, DecisionOption, DecisionPoint,
 };
 use artel_core::settings::DecisionMode;
-use artel_core::task::TaskCommand;
+use artel_core::task::{StartOfWork, TaskCommand};
 use artel_proto::{CopyScript, EventKind};
 use task_in_journal::TaskInJournal;
 
@@ -286,7 +286,7 @@ fn task_at_a_decision_does_not_move_by_itself() {
         let later = task.next_moment();
 
         assert_eq!(task.effects(), []);
-        assert_eq!(task.state().consequences(later), []);
+        assert_eq!(task.state().consequences(later, StartOfWork::Allowed), []);
     }
 }
 

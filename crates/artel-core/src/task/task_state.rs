@@ -47,8 +47,8 @@ use super::turn_signal::TurnSignal;
 use super::unreturned_stack::UnreturnedStack;
 use super::{
     BranchObstacle, Continuation, Effect, FailedCommand, HarnessNote, NewTask, QuestionAnswer,
-    QueuedMessage, ReadySignal, Remark, Rework, SavedStackState, SessionOpening, TaskCommand,
-    TaskCommandRefusal, TestCountFinding, TurnPrompt,
+    QueuedMessage, ReadySignal, Remark, Rework, SavedStackState, SessionOpening, StartOfWork,
+    TaskCommand, TaskCommandRefusal, TestCountFinding, TurnPrompt,
 };
 use crate::attention::{
     AgentQuestion, AttentionAnswer, AttentionItem, AttentionMatter, DecisionOption, DecisionPoint,
@@ -164,7 +164,7 @@ impl TaskState {
             },
         );
         let mut occurrences = vec![created];
-        occurrences.extend(state.consequences(time));
+        occurrences.extend(state.consequences(time, StartOfWork::Allowed));
         occurrences
     }
 
@@ -194,6 +194,7 @@ impl TaskState {
         &self,
         command: TaskCommand,
         time: Timestamp,
+        start_of_work: StartOfWork,
     ) -> Result<Vec<Occurrence>, TaskCommandRefusal> {
         let Some(first_occurrence) = self.first_occurrence_of(command, time)? else {
             return Ok(Vec::new());
@@ -201,14 +202,14 @@ impl TaskState {
         let mut state = self.clone();
         state.apply_not_recorded_yet(&first_occurrence);
         let mut occurrences = vec![first_occurrence];
-        occurrences.extend(state.consequences(time));
+        occurrences.extend(state.consequences(time, start_of_work));
         Ok(occurrences)
     }
 
-    pub fn consequences(&self, time: Timestamp) -> Vec<Occurrence> {
+    pub fn consequences(&self, time: Timestamp, start_of_work: StartOfWork) -> Vec<Occurrence> {
         let mut state = self.clone();
         let mut consequences = Vec::new();
-        while let Some(consequence) = state.next_consequence(time) {
+        while let Some(consequence) = state.next_consequence(time, start_of_work) {
             let state_before = state.clone();
             state.apply_not_recorded_yet(&consequence);
             let moved_the_task = state != state_before;
@@ -2425,11 +2426,11 @@ impl TaskState {
         })
     }
 
-    fn next_consequence(&self, time: Timestamp) -> Option<Occurrence> {
+    fn next_consequence(&self, time: Timestamp, start_of_work: StartOfWork) -> Option<Occurrence> {
         self.resolution_of_settled_attention(time)
             .or_else(|| self.delivery_of_sent_message(time))
             .or_else(|| self.removal_of_message_the_closed_task_never_sent(time))
-            .or_else(|| self.stop_for_message_to_deliver_now(time))
+            .or_else(|| self.stop_for_message_to_deliver_now(time, start_of_work))
             .or_else(|| self.next_move_of_the_cycle(time))
             .or_else(|| self.raising_of_awaited_attention(time))
     }
@@ -2475,8 +2476,12 @@ impl TaskState {
         ))
     }
 
-    fn stop_for_message_to_deliver_now(&self, time: Timestamp) -> Option<Occurrence> {
-        if self.paused {
+    fn stop_for_message_to_deliver_now(
+        &self,
+        time: Timestamp,
+        start_of_work: StartOfWork,
+    ) -> Option<Occurrence> {
+        if self.new_work_waits(start_of_work) {
             return None;
         }
         match self.phase()? {

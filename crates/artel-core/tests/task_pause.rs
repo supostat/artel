@@ -71,10 +71,6 @@ fn current_step_of(task: &TaskInJournal) -> Option<&str> {
     task.state().current_step().map(|step| step.id.as_str())
 }
 
-fn holds_back_its_only_effect(task: &TaskInJournal) -> bool {
-    task.state().holds_back(&task.only_effect())
-}
-
 fn outcome_and_wait_for_the_human(events: &[Event]) -> (TaskOutcome, u64) {
     let Some(EventKind::TaskClosed {
         outcome,
@@ -90,9 +86,9 @@ fn outcome_and_wait_for_the_human(events: &[Event]) -> (TaskOutcome, u64) {
 #[test]
 fn paused_task_holds_back_a_new_turn_and_still_stops_a_running_one() {
     let mut task = task_on_its_last_step();
-    let holds_back_before_the_pause = holds_back_its_only_effect(&task);
+    let holds_back_before_the_pause = task.holds_back_its_only_effect();
     task.handle(TaskCommand::Pause);
-    let holds_back_the_new_turn = holds_back_its_only_effect(&task);
+    let holds_back_the_new_turn = task.holds_back_its_only_effect();
     task.handle(TaskCommand::Resume);
     let turn = task.start_the_due_turn();
     task.handle(TaskCommand::Pause);
@@ -101,7 +97,7 @@ fn paused_task_holds_back_a_new_turn_and_still_stops_a_running_one() {
     assert!(!holds_back_before_the_pause);
     assert!(holds_back_the_new_turn);
     assert_eq!(task.only_effect(), Effect::CancelTurn { turn });
-    assert!(!holds_back_its_only_effect(&task));
+    assert!(!task.holds_back_its_only_effect());
 }
 
 #[test]
@@ -123,11 +119,11 @@ fn green_gate_moves_a_paused_task_to_the_next_step_whose_turn_waits() {
     assert_eq!(current_step_of(&task), Some("polish"));
     assert!(task.state().is_paused());
     assert!(matches!(task.only_effect(), Effect::StartTurn { .. }));
-    assert!(holds_back_its_only_effect(&task));
+    assert!(task.holds_back_its_only_effect());
 
     task.handle(TaskCommand::Resume);
 
-    assert!(!holds_back_its_only_effect(&task));
+    assert!(!task.holds_back_its_only_effect());
 }
 
 #[test]
@@ -178,7 +174,7 @@ fn paused_task_whose_last_step_is_over_can_still_return_to_an_earlier_step() {
         ]
     );
     assert_eq!(current_step_of(&task), Some("plan"));
-    assert!(holds_back_its_only_effect(&task));
+    assert!(task.holds_back_its_only_effect());
 }
 
 #[test]
@@ -262,7 +258,7 @@ fn step_skipped_on_pause_gives_way_to_the_next_one_whose_turn_waits() {
     assert_eq!(current_step_of(&task), Some("implement"));
     assert!(task.state().is_paused());
     assert!(!task.state().skips_its_last_step_after_the_pause());
-    assert!(holds_back_its_only_effect(&task));
+    assert!(task.holds_back_its_only_effect());
 }
 
 #[test]
@@ -340,7 +336,7 @@ fn abandon_closes_a_paused_task_at_once_and_its_copy_is_folded() {
     );
     assert!(!task.state().is_paused());
     assert_eq!(task.only_effect(), Effect::FoldCopy);
-    assert!(!holds_back_its_only_effect(&task));
+    assert!(!task.holds_back_its_only_effect());
 }
 
 #[test]

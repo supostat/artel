@@ -1,7 +1,9 @@
 mod task_in_journal;
 
 use artel_core::attention::{AttentionAnswer, AttentionMatter, DecisionOption};
-use artel_core::task::{Effect, HarnessNote, ReadySignal, TaskCommand, TaskCommandRefusal};
+use artel_core::task::{
+    Effect, HarnessNote, ReadySignal, StartOfWork, TaskCommand, TaskCommandRefusal,
+};
 use artel_proto::{AttentionReason, Event, EventKind, MessageDelivery, StepMode, TaskOutcome};
 use task_in_journal::{
     PLAIN_INTERRUPTION, TASK_NUMBER, TASK_TITLE, TaskInJournal, kinds, plain_interruption_of,
@@ -521,7 +523,11 @@ fn turn_that_an_earlier_daemon_started_after_three_failures_is_read_from_its_jou
     let moment = task.next_moment();
     let third_failure = task
         .state()
-        .decide(plain_interruption_of(third_turn), moment)
+        .decide(
+            plain_interruption_of(third_turn),
+            moment,
+            StartOfWork::Allowed,
+        )
         .unwrap()
         .remove(0);
     task.append_without_applying(third_failure);

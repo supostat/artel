@@ -720,9 +720,9 @@ fn paused_task_begins_no_check() {
 
     let check = task.only_effect();
     assert_eq!(check, check_of("migrate", &[HAS_MIGRATIONS, HAS_CHANGES]));
-    assert!(task.state().holds_back(&check));
+    assert!(task.holds_back(&check));
     task.handle(TaskCommand::Resume);
-    assert!(!task.state().holds_back(&check));
+    assert!(!task.holds_back(&check));
     assert_eq!(task.only_effect(), check);
 }
 
@@ -743,7 +743,7 @@ fn check_begun_before_the_pause_moves_the_paused_task() {
     );
     assert_eq!(current_step_of(&task), Some("polish"));
     assert!(task.state().is_paused());
-    assert!(task.state().holds_back(&task.only_effect()));
+    assert!(task.holds_back_its_only_effect());
 }
 
 #[test]

@@ -957,7 +957,7 @@ fn restore_asked_for_on_a_pause_goes_to_its_end() {
     request_the_restore(&mut task, BEFORE_THE_SECOND_TURN);
 
     let assert_goes_on = |task: &TaskInJournal| {
-        assert!(!task.state().holds_back(&task.only_effect()));
+        assert!(!task.holds_back_its_only_effect());
     };
     assert_goes_on(&task);
     save_the_stack_before_the_restore(&mut task);
@@ -966,7 +966,7 @@ fn restore_asked_for_on_a_pause_goes_to_its_end() {
     assert_goes_on(&task);
     return_the_stack(&mut task);
     task.queue_message(MessageDelivery::AfterTurn, "Продолжай.");
-    assert!(task.state().holds_back(&task.only_effect()));
+    assert!(task.holds_back_its_only_effect());
 }
 
 #[test]
@@ -1003,7 +1003,7 @@ fn snapshot_the_step_owes_waits_for_the_restore_and_is_not_mixed_up_with_its_own
     restore_whole(&mut task, BEFORE_THE_SECOND_TURN);
 
     assert_eq!(task.only_effect(), owed);
-    assert!(task.state().holds_back(&owed));
+    assert!(task.holds_back(&owed));
 }
 
 #[test]

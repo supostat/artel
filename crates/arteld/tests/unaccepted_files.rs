@@ -18,7 +18,9 @@ use task_client::{
     accept_the_changed_files, answer_about_the_files, client_with_the_project, created_task,
     question_about_the_files, refusal_of, soon,
 };
-use task_stage::{PROJECT, TaskStage, events_named, names_of, process_is_alive, wait_until};
+use task_stage::{
+    PROJECT, TASK_TITLE, TaskStage, events_named, names_of, process_is_alive, wait_until,
+};
 
 const STEP_THE_HUMAN_APPROVES: &str = r#"
 [[step]]
@@ -59,10 +61,12 @@ struct StageWithALivingAgent {
 
 impl StageWithALivingAgent {
     async fn between_its_turns() -> (Self, OperatorClient) {
-        Self::after_the_commands("true").await
+        let (living, client) = Self::with_an_agent_that_runs("true").await;
+        living.stage.events_with_attention(1, "approval");
+        (living, client)
     }
 
-    async fn after_the_commands(commands_of_the_agent: &str) -> (Self, OperatorClient) {
+    async fn with_an_agent_that_runs(commands_of_the_agent: &str) -> (Self, OperatorClient) {
         let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "operator-channel");
         stage
             .stage
@@ -70,7 +74,7 @@ impl StageWithALivingAgent {
         stage.write_workflow("feature", STEP_THE_HUMAN_APPROVES);
         let mut client = client_with_the_project(&stage).await;
         let task = created_task(&mut client, "feature").await;
-        stage.events_with_attention(1, "approval");
+        stage.events_with(1, "turn_ended");
         (Self { stage, task }, client)
     }
 
@@ -154,7 +158,7 @@ fn printed_by_the_shown(command: &str) -> String {
 
 #[tokio::test]
 async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_them() {
-    let (living, mut client) = StageWithALivingAgent::after_the_commands(
+    let (living, mut client) = StageWithALivingAgent::with_an_agent_that_runs(
         "printf '[gate]\\ntimeout = \"5m\"\\n' > ../../config.toml",
     )
     .await;
@@ -213,8 +217,12 @@ async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_the
         }
     );
     let events = living.stage.events();
-    let [.., decided, settings_changed] = &events[..] else {
-        panic!("the decision is recorded");
+    let position_of_the_decision = names_of(&events)
+        .iter()
+        .position(|name| name == "unaccepted_files_decided")
+        .expect("the decision is recorded");
+    let [decided, settings_changed, ..] = &events[position_of_the_decision..] else {
+        panic!("the change of the settings is recorded after the decision");
     };
     assert_eq!(
         decided.occurrence.kind,
@@ -246,10 +254,11 @@ async fn template_changed_between_the_turns_of_a_living_agent_has_no_force_until
     let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
 
     living.stage.write_workflow("feature", ANOTHER_STEP);
-    let before_the_answer = created_task(&mut client, "feature").await;
+    let refusal = refusal_of(soon(client.create_task(PROJECT, "feature", TASK_TITLE, None)).await);
     let question = asked(&mut client).await;
     accept_the_changed_files(&mut client).await;
     let after_the_answer = created_task(&mut client, "feature").await;
+    let shown = soon(client.show_task(&after_the_answer)).await.unwrap();
 
     assert!(
         question
@@ -258,12 +267,12 @@ async fn template_changed_between_the_turns_of_a_living_agent_has_no_force_until
         "{}",
         question.question
     );
-    let mut first_steps = Vec::new();
-    for task in [before_the_answer, after_the_answer] {
-        let shown = soon(client.show_task(&task)).await.unwrap();
-        first_steps.push(shown.steps[0].id.clone());
-    }
-    assert_eq!(first_steps, ["implement", "describe"]);
+    assert!(
+        refusal.starts_with("project `web` starts no new work until you answer"),
+        "{refusal}"
+    );
+    assert_eq!(after_the_answer.task, living.task.task + 1);
+    assert_eq!(shown.steps[0].id, "describe");
 }
 
 #[tokio::test]
@@ -452,7 +461,7 @@ async fn change_is_found_by_the_clock_while_the_turn_is_silent() {
     });
     assert!(events_named(&stage.events(), "turn_ended").is_empty());
     let_the_turn_end(&stage);
-    stage.events_with(1, "task_closed");
+    stage.events_with(1, "turn_ended");
 }
 
 #[tokio::test]
@@ -461,7 +470,7 @@ async fn change_is_found_before_the_events_of_the_report_that_follows_it() {
 
     stage.write_project_config(LONGER_GATE);
     let_the_turn_end(&stage);
-    stage.events_with(1, "task_closed");
+    stage.events_with(1, "turn_ended");
 
     let names = names_of(&stage.events());
     let position_of = |name: &str| names.iter().position(|named| named == name).unwrap();

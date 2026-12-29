@@ -38,6 +38,7 @@ impl Daemon {
                 was_already_running: true,
             });
         }
+        self.refuse_new_work_in(&project)?;
         let stop = Arc::new(ReadinessStop::default());
         let check = self.readiness_check_of(&project, Arc::clone(&stop))?;
         let started_by_event = self

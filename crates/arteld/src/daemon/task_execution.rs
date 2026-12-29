@@ -83,7 +83,11 @@ impl Daemon {
         command: TaskCommand,
         body: Option<&[u8]>,
     ) -> Result<Vec<Event>, DaemonError> {
-        let occurrences = self.run(task)?.state.decide(command, Timestamp::now())?;
+        let start_of_work = self.start_of_work_in(&task.project);
+        let occurrences = self
+            .run(task)?
+            .state
+            .decide(command, Timestamp::now(), start_of_work)?;
         let mut body_of_the_first_event = body.filter(|body| !body.is_empty());
         let mut events = Vec::new();
         for occurrence in occurrences {
@@ -176,7 +180,11 @@ impl Daemon {
         &mut self,
         task: &TaskAddress,
     ) -> Result<(), DaemonError> {
-        let consequences = self.run(task)?.state.consequences(Timestamp::now());
+        let start_of_work = self.start_of_work_in(&task.project);
+        let consequences = self
+            .run(task)?
+            .state
+            .consequences(Timestamp::now(), start_of_work);
         for occurrence in consequences {
             self.record(&task.project, occurrence, None)?;
         }
@@ -197,6 +205,7 @@ impl Daemon {
     }
 
     fn new_work_of(&mut self, task: &TaskAddress) -> Result<Option<NewWork>, DaemonError> {
+        let start_of_work = self.start_of_work_in(&task.project);
         let run = self.run_mut(task)?;
         let awaited_effect = run.state.pending_effects().into_iter().next();
         run.drop_what_is_no_longer_awaited(awaited_effect.as_ref());
@@ -207,7 +216,7 @@ impl Daemon {
             return Ok(Some(NewWork::UndoingOfTheSync { after_event }));
         }
         Ok(awaited_effect
-            .filter(|effect| !run.state.holds_back(effect))
+            .filter(|effect| !run.state.holds_back(effect, start_of_work))
             .map(NewWork::Effect))
     }
 
@@ -696,6 +705,7 @@ impl Daemon {
         turn: u64,
         saved_checkpoint: Result<SavedCheckpoint, String>,
     ) -> Result<(), DaemonError> {
+        let start_of_work = self.start_of_work_in(&task.project);
         let run = self.run_mut(task)?;
         let (output_tail_lines, limits) = match run.work {
             Some(Work::SavingCheckpoint {
@@ -723,7 +733,7 @@ impl Daemon {
             .pending_effects()
             .into_iter()
             .next()
-            .filter(|effect| !run.state.holds_back(effect))
+            .filter(|effect| !run.state.holds_back(effect, start_of_work))
         else {
             return Ok(());
         };

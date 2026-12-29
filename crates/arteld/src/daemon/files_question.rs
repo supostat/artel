@@ -2,6 +2,7 @@ use std::mem;
 use std::path::Path;
 use std::time::Duration;
 
+use artel_core::task::StartOfWork;
 use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
@@ -35,16 +36,16 @@ impl Daemon {
     }
 
     pub fn look_at_the_files_before_the_stop(&mut self) {
-        self.settings_changed_since_the_last_look();
+        self.a_look_lets_the_tasks_go_on();
     }
 
     pub(super) fn look_at_the_files_and_go_on(&mut self) {
-        if self.settings_changed_since_the_last_look() {
+        if self.a_look_lets_the_tasks_go_on() {
             self.drive_every_task();
         }
     }
 
-    fn settings_changed_since_the_last_look(&mut self) -> bool {
+    fn a_look_lets_the_tasks_go_on(&mut self) -> bool {
         self.take_in_the_changes_of_the_settings()
             .unwrap_or_else(|failure| {
                 eprintln!("arteld: the changes of the settings are not taken in: {failure}");
@@ -60,12 +61,12 @@ impl Daemon {
         let found = UnacceptedFiles::found_beside(&self.shared_config, &self.accepted_files)?;
         let mut owners_at_work = mem::take(&mut self.owners_at_work_since_the_last_look);
         let Some(files) = found else {
-            self.close_the_question_whose_files_came_back()?;
-            return Ok(false);
+            return self.close_the_question_whose_files_came_back();
         };
         if let Some(question) = &mut self.files_question {
+            let waited_before = question.files().affected_projects();
             question.take_in(files, owners_at_work);
-            return Ok(false);
+            return Ok(question.files().affected_projects() != waited_before);
         }
         self.owners_at_work_since_the_last_look = self
             .launched_processes
@@ -139,10 +140,11 @@ impl Daemon {
             })
             .map_err(|refusal| DaemonError::SettingsAnswer { refusal })?;
         let answered = match choice {
-            ChoiceAboutFiles::Accept => self.accept_the_shown(files)?,
-            ChoiceAboutFiles::Revert => self.put_the_accepted_back_in_place_of(&files)?,
+            ChoiceAboutFiles::Accept => self.accept_the_shown(files),
+            ChoiceAboutFiles::Revert => self.put_the_accepted_back_in_place_of(&files),
         };
-        Answer::of(answered)
+        self.drive_every_task();
+        Answer::of(answered?)
     }
 
     pub(super) fn refuse_to_write_over_a_change_of_the_shared_config(
@@ -156,6 +158,27 @@ impl Daemon {
             return Err(DaemonError::SharedConfigWaitsForAnAnswer);
         }
         Ok(())
+    }
+
+    pub(super) fn start_of_work_in(&self, project: &str) -> StartOfWork {
+        let waits = self
+            .files_question
+            .as_ref()
+            .is_some_and(|question| question.files().affected_projects().include(project));
+        if waits {
+            StartOfWork::WaitsForAnAnswer
+        } else {
+            StartOfWork::Allowed
+        }
+    }
+
+    pub(super) fn refuse_new_work_in(&self, project: &str) -> Result<(), DaemonError> {
+        match self.start_of_work_in(project) {
+            StartOfWork::Allowed => Ok(()),
+            StartOfWork::WaitsForAnAnswer => Err(DaemonError::ProjectWaitsForAnAnswer {
+                project: project.to_owned(),
+            }),
+        }
     }
 
     fn accept_the_shown(
@@ -176,7 +199,6 @@ impl Daemon {
             Some(shown.as_bytes()),
         )?;
         self.go_on_with_the_accepted(&settings_changed)?;
-        self.drive_every_task();
         Ok(AnsweredAttention::Recorded)
     }
 
@@ -201,9 +223,9 @@ impl Daemon {
         Ok(AnsweredAttention::WithRejectedFiles { rejected })
     }
 
-    fn close_the_question_whose_files_came_back(&mut self) -> Result<(), DaemonError> {
-        if self.files_question.take().is_none() {
-            return Ok(());
+    fn close_the_question_whose_files_came_back(&mut self) -> Result<bool, DaemonError> {
+        if self.files_question.is_none() {
+            return Ok(false);
         }
         self.record_in_every_journal(
             &EventKind::UnacceptedFilesDecided {
@@ -213,7 +235,9 @@ impl Daemon {
                 rejected: None,
             },
             None,
-        )
+        )?;
+        self.files_question = None;
+        Ok(true)
     }
 
     fn accept(&mut self, files: UnacceptedFiles) -> Result<EventKind, DaemonError> {

@@ -3,7 +3,7 @@ use jiff::Timestamp;
 
 use super::super::pending_leave::PendingLeave;
 use super::super::step_phase::StepPhase;
-use super::super::{Effect, TaskCommandRefusal};
+use super::super::{Effect, StartOfWork, TaskCommandRefusal};
 use super::TaskState;
 
 impl TaskState {
@@ -11,12 +11,18 @@ impl TaskState {
         self.paused
     }
 
-    pub fn holds_back(&self, effect: &Effect) -> bool {
+    pub fn holds_back(&self, effect: &Effect, start_of_work: StartOfWork) -> bool {
         let begins_no_work = matches!(
             effect,
-            Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. }
+            Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. } | Effect::FoldCopy
         );
-        self.paused && !begins_no_work && !self.holds_the_step_for_a_restore()
+        self.new_work_waits(start_of_work)
+            && !begins_no_work
+            && !self.holds_the_step_for_a_restore()
+    }
+
+    pub(super) fn new_work_waits(&self, start_of_work: StartOfWork) -> bool {
+        self.paused || start_of_work == StartOfWork::WaitsForAnAnswer
     }
 
     pub fn skips_its_last_step_after_the_pause(&self) -> bool {

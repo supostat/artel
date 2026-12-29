@@ -668,17 +668,9 @@ fn paused_task_begins_no_snapshot_and_finishes_the_one_it_has_begun() {
     paused_meanwhile.handle(result_of(DUMP_THE_QUEUE, Some(0), false));
     finish_the_snapshot(&mut paused_meanwhile, true);
 
-    assert!(
-        paused_before
-            .state()
-            .holds_back(&paused_before.only_effect())
-    );
+    assert!(paused_before.holds_back_its_only_effect());
     assert!(starts_a_turn(&paused_meanwhile));
-    assert!(
-        paused_meanwhile
-            .state()
-            .holds_back(&paused_meanwhile.only_effect())
-    );
+    assert!(paused_meanwhile.holds_back_its_only_effect());
 }
 
 #[test]

@@ -95,6 +95,11 @@ pub enum DaemonError {
          look at it with `artel attention list`"
     )]
     SharedConfigWaitsForAnAnswer,
+    #[error(
+        "project `{project}` starts no new work until you answer about the changed files with \
+         settings: look at them with `artel attention list`"
+    )]
+    ProjectWaitsForAnAnswer { project: String },
     #[error("config of the project: {0}")]
     CopySettings(#[from] CopySettingsError),
     #[error(transparent)]
@@ -230,6 +235,7 @@ impl DaemonError {
                 | Self::JournalAnswer { .. }
                 | Self::SettingsAnswer { .. }
                 | Self::SharedConfigWaitsForAnAnswer
+                | Self::ProjectWaitsForAnAnswer { .. }
                 | Self::CopySettings(_)
                 | Self::Copy(
                     CopyError::CheckpointNotFound { .. }
