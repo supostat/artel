@@ -182,18 +182,34 @@ async fn edit_found_after_a_kill_is_accepted_when_arteld_had_started_nobody() {
 }
 
 #[tokio::test]
-async fn edit_beside_the_journal_of_an_arteld_without_a_ledger_is_accepted() {
+async fn edit_beside_the_journal_of_an_arteld_without_a_ledger_can_only_be_accepted() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     leave_the_journal_of_an_arteld_without_a_ledger(&living.stage);
 
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     let mut client = started_again(&mut living.stage).await;
+    let question = asked(&mut client).await;
+    accept_the_changed_files(&mut client).await;
 
+    assert!(
+        question.question.starts_with(
+            "arteld cannot tell what changed in the files with settings: \
+             the journal does not tell which files were accepted. "
+        ),
+        "{}",
+        question.question
+    );
+    assert_eq!(options_of(&question), ["accept"]);
     assert_eq!(question_about_the_files(&mut client).await, None);
     assert_eq!(
-        names_since_the_last_start(&living.stage)[..2],
-        ["daemon_started", "settings_changed"]
+        names_since_the_last_start(&living.stage)[..4],
+        [
+            "daemon_started",
+            "unaccepted_files_found",
+            "unaccepted_files_decided",
+            "settings_changed",
+        ]
     );
 }
 

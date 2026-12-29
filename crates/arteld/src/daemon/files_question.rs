@@ -6,6 +6,7 @@ use std::time::Duration;
 use artel_agents::LaunchOwner;
 use artel_core::settings::KeptSharedConfig;
 use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
+use artel_core::visible_line::visible_line;
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
     ChosenAnswer, EventKind, ListedAttention, ResponseError,
@@ -107,7 +108,7 @@ impl Daemon {
                 "Files with settings changed while processes of artel worked: {}. \
                  The changes have no force until you answer. {waiting}. \
                  Do you accept the changes?",
-                question.at_work().join(", ")
+                visible_line(question.at_work().join(", ").as_bytes())
             )
         };
         Some(ListedAttention {
@@ -237,6 +238,10 @@ impl Daemon {
 
     fn accept(&mut self, files: UnacceptedFiles) -> Result<EventKind, DaemonError> {
         let shared_config_changed = files.change_the_shared_config();
+        let the_accepted_was_lost = self
+            .files_question
+            .as_ref()
+            .is_some_and(|question| question.loss_of_the_accepted().is_some());
         let (found_shared_config, found_files) = files.into_found();
         let opened_settings = if shared_config_changed {
             Some(self.open_the_settings_of(found_shared_config)?)
@@ -251,7 +256,7 @@ impl Daemon {
             shared_config_sha256: self
                 .shared_config
                 .sha256()
-                .filter(|_| shared_config_changed),
+                .filter(|_| shared_config_changed || the_accepted_was_lost),
             accepted_files_sha256: Some(self.accepted_files.sha256()),
         })
     }

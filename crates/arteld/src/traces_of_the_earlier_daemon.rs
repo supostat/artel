@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::mem;
 
 use artel_agents::LaunchOwner;
 use artel_core::task::{StartOfWork, TaskState};
@@ -18,9 +19,11 @@ pub enum LastSignOfTheDaemon {
 #[derive(Default)]
 pub struct TracesOfTheEarlierDaemon {
     pub last_sign: Option<(Timestamp, LastSignOfTheDaemon)>,
-    pub accepted: Option<(Timestamp, Option<AcceptedOnRecord>)>,
+    pub accepted: Option<(Timestamp, AcceptedOnRecord)>,
+    pub accepted_in_unverified_lines: Option<(Timestamp, AcceptedOnRecord)>,
     pub files_question: Option<(Timestamp, Option<RecordedFilesQuestion>)>,
     pub launched: BTreeSet<String>,
+    pub may_hide_somebody: bool,
 }
 
 impl TracesOfTheEarlierDaemon {
@@ -36,12 +39,10 @@ impl TracesOfTheEarlierDaemon {
     fn apply(&mut self, event: &Event) {
         let time = event.occurrence.time;
         match &event.occurrence.kind {
-            EventKind::DaemonStarted { keeps_ledger } => {
+            EventKind::UnverifiedJournalFound { .. } => self.prove_nothing_by_the_lines_above(),
+            EventKind::DaemonStarted { .. } => {
                 self.last_sign = Some((time, LastSignOfTheDaemon::Started));
                 self.launched.clear();
-                if !keeps_ledger {
-                    self.accepted = Some((time, None));
-                }
             }
             EventKind::DaemonStopped => {
                 self.last_sign = Some((time, LastSignOfTheDaemon::Stopped));
@@ -50,12 +51,14 @@ impl TracesOfTheEarlierDaemon {
                 shared_config_sha256,
                 accepted_files_sha256,
             } => {
-                let recorded = self.accepted_after_the_change(
+                if let Some(accepted) = self.accepted_after_the_change(
                     event,
                     shared_config_sha256.as_ref(),
                     accepted_files_sha256.as_ref(),
-                );
-                self.accepted = Some((time, recorded));
+                ) {
+                    self.accepted = Some((time, accepted));
+                    self.may_hide_somebody = false;
+                }
             }
             EventKind::UnacceptedFilesFound { at_work, .. } => {
                 if let Some(accepted_revision) = event.occurrence.config_revision.clone() {
@@ -71,6 +74,23 @@ impl TracesOfTheEarlierDaemon {
         }
     }
 
+    fn prove_nothing_by_the_lines_above(&mut self) {
+        let unverified = mem::take(self);
+        let at_work_at_the_question = unverified
+            .files_question
+            .and_then(|(_, question)| question)
+            .map(|question| question.at_work)
+            .unwrap_or_default();
+        *self = Self {
+            accepted_in_unverified_lines: unverified
+                .accepted
+                .or(unverified.accepted_in_unverified_lines),
+            launched: &unverified.launched | &at_work_at_the_question,
+            may_hide_somebody: true,
+            ..Self::default()
+        };
+    }
+
     fn accepted_after_the_change(
         &self,
         event: &Event,
@@ -80,7 +100,7 @@ impl TracesOfTheEarlierDaemon {
         let earlier_shared_config_sha256 = self
             .accepted
             .as_ref()
-            .and_then(|(_, accepted)| accepted.as_ref()?.shared_config_sha256.as_ref());
+            .and_then(|(_, accepted)| accepted.shared_config_sha256.as_ref());
         Some(AcceptedOnRecord {
             revision: event.occurrence.config_revision.clone()?,
             files_sha256: accepted_files_sha256?.clone(),

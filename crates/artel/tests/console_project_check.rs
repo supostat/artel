@@ -15,7 +15,7 @@ use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use daemon_stage::{git, write};
 use held_repository::HeldRepository;
 use serde_json::Value;
-use task_console::{artel, arteld, printed_by};
+use task_console::{accept_the_changed_files, artel, arteld, printed_by};
 use task_stage::{TaskStage, events_named, names_of, wait_until};
 
 const SECRET_VALUE: &str = "correct-horse-battery-staple";
@@ -24,6 +24,7 @@ const REGISTER_WITHOUT_THE_CHECK: [&str; 5] =
     ["project", "add", "web", "web-repository", "--no-check"];
 const CHECK: [&str; 3] = ["project", "check", "web"];
 const LAST_REPORT: [&str; 4] = ["project", "check", "web", "--last"];
+const ATTENTION: [&str; 2] = ["attention", "list"];
 const DRAFT: [&str; 4] = ["project", "check", "web", "--draft"];
 const STOP: [&str; 4] = ["project", "check", "web", "--stop"];
 
@@ -297,7 +298,22 @@ fn a_report_made_before_the_environment_was_looked_at_is_still_shown() {
     stage.start_daemon_again();
 
     let last_report = printed_by(&stage, &LAST_REPORT);
+    let questions = printed_by(&stage, &ATTENTION);
+    accept_the_changed_files(&stage);
+    let questions_after_the_answer = printed_by(&stage, &ATTENTION);
 
+    assert!(
+        questions.contains(
+            "\tunaccepted_files\tarteld cannot tell what changed in the files with settings: \
+             the journal does not tell which files were accepted. "
+        ),
+        "{questions}"
+    );
+    assert!(!questions.contains("\toption revert\t"), "{questions}");
+    assert!(
+        !questions_after_the_answer.contains("\tunaccepted_files\t"),
+        "{questions_after_the_answer}"
+    );
     assert!(!names_of(&stage.events()).contains(&"foreign_lines_found".to_owned()));
     assert!(
         last_report.contains(

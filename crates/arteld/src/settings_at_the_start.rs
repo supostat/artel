@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use artel_core::data_directory::{AcceptedFiles, DataDirectory};
+use artel_core::data_directory::{AcceptedFiles, ConfigRevision, DataDirectory};
 use artel_core::settings::{KeptSharedConfig, SharedConfig, SharedSettings};
 use artel_core::unaccepted_files::UnacceptedFiles;
 use artel_proto::EventKind;
@@ -38,7 +38,7 @@ impl SettingsOnTheDisk<'_> {
         self,
         earlier_daemon: &EarlierDaemon,
     ) -> Result<SettingsAtTheStart, DaemonError> {
-        let Some(accepted) = self.accepted_by(earlier_daemon) else {
+        let Some(accepted) = self.accepted_by(earlier_daemon)? else {
             let accepted_files = AcceptedFiles::taken_from_the_disk(self.data_directory)?;
             return Ok(self.accepted_with(accepted_files, earlier_daemon));
         };
@@ -58,16 +58,26 @@ impl SettingsOnTheDisk<'_> {
         self.waiting_for_an_answer(accepted, earlier_daemon)
     }
 
-    fn accepted_by(&self, earlier_daemon: &EarlierDaemon) -> Option<AcceptedEarlier> {
+    fn accepted_by(
+        &self,
+        earlier_daemon: &EarlierDaemon,
+    ) -> Result<Option<AcceptedEarlier>, DaemonError> {
         if let Some(on_record) = &earlier_daemon.accepted {
-            return Some(self.accepted_on(on_record));
+            return Ok(Some(self.accepted_on(on_record)));
         }
-        let question = earlier_daemon.files_question.as_ref()?;
-        Some(AcceptedEarlier {
-            revision: question.accepted_revision.clone(),
+        let revision = match &earlier_daemon.files_question {
+            Some(question) => Some(question.accepted_revision.clone()),
+            None if earlier_daemon.left_an_unverified_journal() => {
+                ConfigRevision::last_in(self.data_directory)?
+                    .map(|revision| revision.commit().to_owned())
+            }
+            None => None,
+        };
+        Ok(revision.map(|revision| AcceptedEarlier {
+            revision,
             files: Err(NOTHING_IS_RECORDED.to_owned()),
             shared: Err(NOTHING_IS_RECORDED.to_owned()),
-        })
+        }))
     }
 
     fn accepted_on(&self, on_record: &AcceptedOnRecord) -> AcceptedEarlier {
@@ -99,7 +109,7 @@ impl SettingsOnTheDisk<'_> {
         earlier_daemon: &EarlierDaemon,
     ) -> SettingsAtTheStart {
         let change = AcceptedOnRecord::of(&self.shared_config, &accepted_files)
-            .change_since(earlier_daemon.accepted.as_ref());
+            .change_since(earlier_daemon.accepted_in_every_journal());
         SettingsAtTheStart {
             shared_config: self.shared_config,
             settings: self.settings,
@@ -133,12 +143,6 @@ impl SettingsOnTheDisk<'_> {
         let found = UnacceptedFiles::found_beside(&shared_config, &accepted_files)?;
         let recorded_question = earlier_daemon.files_question.as_ref();
         let mut events = Vec::new();
-        if losses.is_empty() {
-            events.extend(
-                AcceptedOnRecord::of(&shared_config, &accepted_files)
-                    .change_since(earlier_daemon.accepted.as_ref()),
-            );
-        }
         let files_question = match (found, recorded_question) {
             (None, None) => None,
             (None, Some(_)) => {
@@ -155,16 +159,20 @@ impl SettingsOnTheDisk<'_> {
                 Some(OpenFilesQuestion::about(files, recorded.at_work.clone()))
             }
             (Some(files), None) => {
+                let question = OpenFilesQuestion::about(files, earlier_daemon.at_work());
                 events.push(EventKind::UnacceptedFilesFound {
-                    files: files.names(),
-                    at_work: earlier_daemon.launched.iter().cloned().collect(),
+                    files: question.files().names(),
+                    at_work: question.at_work(),
                 });
-                Some(OpenFilesQuestion::about(
-                    files,
-                    earlier_daemon.launched.clone(),
-                ))
+                Some(question)
             }
         };
+        if losses.is_empty() {
+            events.extend(
+                AcceptedOnRecord::of(&shared_config, &accepted_files)
+                    .change_since(earlier_daemon.accepted_in_every_journal()),
+            );
+        }
         Ok(SettingsAtTheStart {
             shared_config,
             settings,

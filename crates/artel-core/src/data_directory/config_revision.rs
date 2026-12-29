@@ -10,6 +10,11 @@ pub struct ConfigRevision {
 }
 
 impl ConfigRevision {
+    pub fn last_in(data_directory: &DataDirectory) -> Result<Option<Self>, DataDirectoryError> {
+        let last_commit = data_directory.repository().last_commit()?;
+        Ok(last_commit.map(|commit| Self { commit }))
+    }
+
     pub(super) fn recorded_as(commit: &str) -> Self {
         Self {
             commit: commit.to_owned(),

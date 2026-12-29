@@ -149,13 +149,16 @@ impl Daemon {
             &daemon_record,
         )?;
         let events_of_the_earlier_daemon = journals
-            .values()
-            .map(|journal| journal.read_after(0))
-            .collect::<Result<Vec<_>, _>>()?;
-        for events in &events_of_the_earlier_daemon {
+            .iter()
+            .map(|(project, journal)| Ok((project.clone(), journal.read_after(0)?)))
+            .collect::<Result<BTreeMap<_, _>, DaemonError>>()?;
+        for events in events_of_the_earlier_daemon.values() {
             ProcessesOfTheEarlierDaemon::recorded_in(events).end_those_that_still_run();
         }
-        let earlier_daemon = EarlierDaemon::recorded_in(&events_of_the_earlier_daemon);
+        let earlier_daemon = EarlierDaemon::recorded_in(
+            &events_of_the_earlier_daemon,
+            &projects_without_a_journal(&settings, &journals),
+        );
         let settings_on_the_disk = SettingsOnTheDisk {
             shared_config,
             settings,
@@ -169,13 +172,8 @@ impl Daemon {
             files_question,
             events: events_about_the_settings,
         } = settings_on_the_disk.compared_with_the_accepted_by(&earlier_daemon)?;
-        let projects_without_a_journal: Vec<String> = settings
-            .projects()
-            .map(|registered| registered.name().to_owned())
-            .filter(|project| !journals.contains_key(project))
-            .collect();
         journals.extend(opened_journals(
-            projects_without_a_journal,
+            projects_without_a_journal(&settings, &journals),
             &data_directory,
             &daemon_record,
         )?);
@@ -800,6 +798,17 @@ fn refuse_another_data_directory(
         }),
         Some(_) | None => Ok(()),
     }
+}
+
+fn projects_without_a_journal(
+    settings: &SharedSettings,
+    journals: &BTreeMap<String, Journal>,
+) -> Vec<String> {
+    settings
+        .projects()
+        .map(|registered| registered.name().to_owned())
+        .filter(|project| !journals.contains_key(project))
+        .collect()
 }
 
 fn opened_journals(
