@@ -1,4 +1,5 @@
 mod daemon_stage;
+mod forged_lines;
 mod journal_stage;
 mod living_agent;
 mod task_client;
@@ -9,23 +10,22 @@ use std::fs;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::SharedConfig;
 use artel_proto::{
-    AttentionSubject, ChosenAnswer, EventKind, ListedAttention, Occurrence, OperatorClient,
+    AttentionSubject, EventKind, ListedAttention, Occurrence, OperatorClient,
     UnverifiedJournalReason,
 };
 use daemon_stage::{DaemonStage, write};
+use forged_lines::{directory_of_the_journal, forge, remove_the_record_of_the_end};
 use jiff::Timestamp;
-use journal_stage::{
-    directory_of_the_journal, forge, items_about, question_about_the_journal,
-    remove_the_record_of_the_end, the_journal,
-};
+use journal_stage::{accept_the_journal, items_about, the_journal};
 use living_agent::{
-    AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, StageWithALivingAgent, asked, options_of,
+    AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, StageWithALivingAgent, TEMPLATE, asked,
+    options_of,
 };
 use task_client::{
     accept_the_changed_files, answer_about_the_files, client_after_a_restart, created_task,
     question_about_the_files, soon,
 };
-use task_stage::{PROJECT, SCRIPTED_AGENT, events_named, names_of};
+use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, names_of, wait_until};
 
 const NEIGHBOUR: &str = "docs";
 const SOMEBODY_HIDDEN: &str = "somebody the unverified journal of project `web` may hide";
@@ -38,6 +38,14 @@ const PLANTED_BORDER: EventKind = EventKind::UnverifiedJournalFound {
 };
 
 impl StageWithALivingAgent {
+    async fn with_a_question_about_the_journal() -> (Self, OperatorClient) {
+        let (mut living, _client) = Self::between_its_turns().await;
+        living.stage.kill_daemon();
+        remove_the_record_of_the_end(&living.stage);
+        let client = living.started_again().await;
+        (living, client)
+    }
+
     fn occurrence_of(&self, kind: EventKind) -> Occurrence {
         Occurrence {
             config_revision: Some(self.stage.stage.data_revision()),
@@ -117,17 +125,6 @@ fn assert_can_only_be_accepted(question: &ListedAttention) {
         question.question
     );
     assert_eq!(options_of(question), ["accept"]);
-}
-
-async fn accept_the_journal(client: &mut OperatorClient) {
-    let number = question_about_the_journal(client).await.number;
-    soon(client.answer_attention(
-        the_journal(),
-        number,
-        ChosenAnswer::Option("accept".to_owned()),
-    ))
-    .await
-    .unwrap();
 }
 
 #[tokio::test]
@@ -348,6 +345,105 @@ async fn verified_journal_of_a_neighbour_is_stronger_than_a_line_from_the_future
         &asked(&mut client).await,
         &[COMMAND_AT_WORK, AGENT_AT_WORK, SOMEBODY_HIDDEN],
     );
+}
+
+#[tokio::test]
+async fn edit_beside_an_open_question_about_the_journal_is_noticed_and_waits() {
+    let (living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
+
+    living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
+    wait_until("arteld to notice the edit without a command", || {
+        !living.events_named("unaccepted_files_found").is_empty()
+    });
+    let question = asked(&mut client).await;
+    answer_about_the_files(&mut client, "revert").await.unwrap();
+
+    assert_asked_about_the_edit_made_beside(&question, &[SOMEBODY_HIDDEN]);
+    assert_eq!(living.text(CONFIG_OF_THE_PROJECT), None);
+}
+
+#[tokio::test]
+async fn edit_made_while_arteld_was_down_waits_as_long_as_the_question_about_the_journal() {
+    for take_down in [
+        |stage: &mut TaskStage| stage.kill_daemon(),
+        |stage: &mut TaskStage| {
+            stage.stop_daemon();
+        },
+    ] {
+        let (mut living, _client) =
+            StageWithALivingAgent::with_a_question_about_the_journal().await;
+
+        take_down(&mut living.stage);
+        living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
+        let mut client = living.started_again().await;
+
+        assert_asked_about_the_edit_made_beside(&asked(&mut client).await, &[SOMEBODY_HIDDEN]);
+    }
+}
+
+#[tokio::test]
+async fn clean_stop_beside_an_open_question_about_the_journal_leaves_only_the_hidden() {
+    let mut living = stage_with_a_neighbour().await;
+    living.stage.kill_daemon();
+    remove_the_record_of_the_end(&living.stage);
+    let mut client = living.started_again().await;
+    soon(client.create_task(NEIGHBOUR, "feature", "Describe the cursor", None))
+        .await
+        .unwrap();
+    wait_until("the agent of the neighbour to start", || {
+        !events_named(&living.stage.stage.events_of(NEIGHBOUR), "agent_started").is_empty()
+    });
+
+    living.stage.stop_daemon();
+    living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
+    let mut client = living.started_again().await;
+
+    assert_asked_about_the_edit_made_beside(&asked(&mut client).await, &[SOMEBODY_HIDDEN]);
+}
+
+#[tokio::test]
+async fn edit_made_after_the_answer_about_the_journal_needs_no_question() {
+    let (mut living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
+    accept_the_journal(&mut client).await;
+
+    living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
+    let beside_a_running_arteld = question_about_the_files(&mut client).await;
+    living.stage.stop_daemon();
+    living.write(CONFIG_OF_THE_PROJECT, "[gate]\ntimeout = \"6m\"\n");
+    let mut client = living.started_again().await;
+
+    assert_eq!(beside_a_running_arteld, None);
+    assert_eq!(question_about_the_files(&mut client).await, None);
+    assert_eq!(living.stage.stage.uncommitted_changes_of_data(), "");
+}
+
+#[tokio::test]
+async fn journal_of_a_project_left_out_of_the_config_holds_no_edit() {
+    let (mut living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
+    let config = living.stage.stage.shared_config();
+    let (config_without_the_project, _) = config.split_once("[projects.web]").unwrap();
+    write(
+        &living.stage.stage.shared_config_file(),
+        config_without_the_project,
+    );
+    let question = asked(&mut client).await;
+    accept_the_changed_files(&mut client).await;
+    let projects = soon(client.list_projects()).await.unwrap();
+
+    living.write(TEMPLATE, "# without steps\n");
+    let beside_a_running_arteld = question_about_the_files(&mut client).await;
+    living.stage.stop_daemon();
+    living.write(TEMPLATE, "# still without steps\n");
+    let mut client = living.started_again().await;
+
+    assert!(
+        question.question.contains(SOMEBODY_HIDDEN),
+        "{}",
+        question.question
+    );
+    assert!(projects.is_empty());
+    assert_eq!(beside_a_running_arteld, None);
+    assert_eq!(question_about_the_files(&mut client).await, None);
 }
 
 #[tokio::test]

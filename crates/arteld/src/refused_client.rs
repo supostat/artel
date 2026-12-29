@@ -5,7 +5,7 @@ use crate::place_of_the_refusal::PlaceOfTheRefusal;
 
 #[derive(Clone)]
 pub struct RefusedClient {
-    whose_command_it_is: String,
+    refusal: String,
     pub agent: Option<String>,
     pub place: PlaceOfTheRefusal,
 }
@@ -47,23 +47,43 @@ impl RefusedClient {
                 None,
                 PlaceOfTheRefusal::EveryProject,
             ),
-            ProcessOrigin::Unidentified => (
-                "arteld could not find out who started this command".to_owned(),
-                None,
-                PlaceOfTheRefusal::EveryProject,
-            ),
+            ProcessOrigin::Unidentified => return Some(Self::that_nobody_can_identify()),
         };
         Some(Self {
-            whose_command_it_is,
+            refusal: refusal_because(&whose_command_it_is),
             agent,
             place,
         })
     }
 
-    pub fn refusal(&self) -> ResponseError {
-        ResponseError::refused(format!(
-            "{}: only the human operates artel",
-            self.whose_command_it_is
-        ))
+    pub fn that_nobody_can_identify() -> Self {
+        Self {
+            refusal: refusal_because("arteld could not find out who started this command"),
+            agent: None,
+            place: PlaceOfTheRefusal::EveryProject,
+        }
     }
+
+    pub fn led_by_a_process_named_without_a_check(leader: u32, project: &str) -> Self {
+        let refusal = refusal_because(&format!(
+            "process {leader}, named in the unverified journal of project `{project}`, \
+             started this command"
+        ));
+        Self {
+            refusal: format!(
+                "{refusal}. If this process is your terminal, its line is forged: \
+                 answer from another one"
+            ),
+            agent: None,
+            place: PlaceOfTheRefusal::Project(project.to_owned()),
+        }
+    }
+
+    pub fn refusal(&self) -> ResponseError {
+        ResponseError::refused(self.refusal.clone())
+    }
+}
+
+fn refusal_because(whose_command_it_is: &str) -> String {
+    format!("{whose_command_it_is}: only the human operates artel")
 }

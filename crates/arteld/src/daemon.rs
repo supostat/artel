@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
-use artel_agents::{KeeperCommand, LaunchOwner, LaunchedProcesses, ProcessOrigin, ToolServer};
+use artel_agents::{KeeperCommand, LaunchedProcesses, ToolServer};
 use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::{Journal, JournalError};
@@ -40,6 +40,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::Instant;
 
 use crate::capabilities_of_agents::CapabilitiesOfAgents;
+use crate::connected_client::ConnectedClient;
 use crate::connection::Connection;
 use crate::copy_term_watch::CopyTermWatch;
 use crate::daemon_error::DaemonError;
@@ -55,7 +56,6 @@ use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
 use crate::readiness_history::ReadinessHistory;
 use crate::readiness_progress::ReadinessProgress;
-use crate::refused_client::RefusedClient;
 use crate::settings_at_the_start::{SettingsAtTheStart, SettingsOnTheDisk};
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
@@ -72,7 +72,7 @@ pub struct Daemon {
     daemon_record: DaemonRecord,
     accepted_files: AcceptedFiles,
     files_question: Option<OpenFilesQuestion>,
-    owners_at_work_since_the_last_look: BTreeSet<LaunchOwner>,
+    at_work_since_the_last_look: BTreeSet<String>,
     next_look_at_the_files: Instant,
     journals: BTreeMap<String, Journal>,
     capabilities_of_agents: CapabilitiesOfAgents,
@@ -171,7 +171,7 @@ impl Daemon {
             accepted_files,
             files_question,
             events: events_about_the_settings,
-        } = settings_on_the_disk.compared_with_the_accepted_by(&earlier_daemon)?;
+        } = settings_on_the_disk.compared_with_the_accepted_by(earlier_daemon)?;
         journals.extend(opened_journals(
             projects_without_a_journal(&settings, &journals),
             &data_directory,
@@ -183,7 +183,7 @@ impl Daemon {
             shared_config,
             accepted_files,
             files_question,
-            owners_at_work_since_the_last_look: BTreeSet::new(),
+            at_work_since_the_last_look: BTreeSet::new(),
             next_look_at_the_files: Instant::now(),
             data_directory,
             daemon_record,
@@ -260,13 +260,12 @@ impl Daemon {
         pid_of_the_client: Option<u32>,
         lines_to_the_client: UnboundedSender<String>,
     ) {
-        let origin = pid_of_the_client.map_or(ProcessOrigin::Unidentified, |pid| {
-            self.launched_processes.origin_of(pid)
-        });
-        self.connections.insert(
-            connection,
-            Connection::new(lines_to_the_client, RefusedClient::with_origin(origin)),
-        );
+        let client = pid_of_the_client
+            .map_or_else(ConnectedClient::that_nobody_can_identify, |pid| {
+                ConnectedClient::with_origin(pid, self.launched_processes.origin_of(pid))
+            });
+        self.connections
+            .insert(connection, Connection::new(lines_to_the_client, client));
     }
 
     pub fn close_connection(&mut self, connection: u64) {

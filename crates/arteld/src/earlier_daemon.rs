@@ -1,17 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use artel_core::settings::SharedSettings;
 use artel_proto::Event;
 use jiff::Timestamp;
 
 use crate::accepted_on_record::AcceptedOnRecord;
 use crate::recorded_files_question::RecordedFilesQuestion;
 use crate::traces_of_the_earlier_daemon::{LastSignOfTheDaemon, TracesOfTheEarlierDaemon};
+use crate::unverified_journal::UnverifiedJournal;
 
 pub struct EarlierDaemon {
     pub accepted: Option<AcceptedOnRecord>,
     pub files_question: Option<RecordedFilesQuestion>,
     launched: BTreeSet<String>,
     projects_with_an_unverified_journal: BTreeSet<String>,
+    projects_it_served_beside_an_unverified_journal: BTreeSet<String>,
     stopped_after_its_processes: bool,
 }
 
@@ -42,6 +45,11 @@ impl EarlierDaemon {
                 .chain(projects_without_a_journal)
                 .cloned()
                 .collect(),
+            projects_it_served_beside_an_unverified_journal: traces
+                .iter()
+                .filter(|(_, traces)| traces.show_work_beside_an_unverified_journal())
+                .map(|(project, _)| (*project).clone())
+                .collect(),
             launched: traces
                 .into_values()
                 .flat_map(|traces| traces.launched)
@@ -49,18 +57,28 @@ impl EarlierDaemon {
         }
     }
 
+    pub fn with_questions_only_about_the_projects_of(self, settings: &SharedSettings) -> Self {
+        let mut projects = self.projects_it_served_beside_an_unverified_journal;
+        projects.retain(|project| settings.project(project).is_some());
+        Self {
+            projects_it_served_beside_an_unverified_journal: projects,
+            ..self
+        }
+    }
+
     pub fn at_work(&self) -> BTreeSet<String> {
-        let hidden = self
-            .projects_with_an_unverified_journal
-            .iter()
-            .map(|project| {
-                format!("somebody the unverified journal of project `{project}` may hide")
-            });
-        self.launched.iter().cloned().chain(hidden).collect()
+        let hidden_beside_it = hidden_in(&self.projects_it_served_beside_an_unverified_journal);
+        if self.stopped_after_its_processes {
+            return hidden_beside_it.collect();
+        }
+        hidden_beside_it
+            .chain(hidden_in(&self.projects_with_an_unverified_journal))
+            .chain(self.launched.iter().cloned())
+            .collect()
     }
 
     pub fn left_nobody_who_could_change_the_files(&self) -> bool {
-        self.stopped_after_its_processes || self.at_work().is_empty()
+        self.at_work().is_empty()
     }
 
     pub fn left_an_unverified_journal(&self) -> bool {
@@ -72,6 +90,12 @@ impl EarlierDaemon {
             .as_ref()
             .filter(|_| !self.left_an_unverified_journal())
     }
+}
+
+fn hidden_in(projects: &BTreeSet<String>) -> impl Iterator<Item = String> {
+    projects
+        .iter()
+        .map(|project| UnverifiedJournal::somebody_it_may_hide(project))
 }
 
 fn latest<'traces, Trace: Clone + 'traces>(

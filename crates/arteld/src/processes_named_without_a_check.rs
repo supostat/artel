@@ -16,20 +16,27 @@ impl ProcessesNamedWithoutACheck {
         }
     }
 
+    pub fn are_none(&self) -> bool {
+        self.processes.is_empty()
+    }
+
     pub fn end_the_survivors(&self) {
-        for survivor in self.survivors() {
+        let Some(sessions) = SessionsBesideThisProcess::seen_now() else {
+            return;
+        };
+        let survivors: Vec<&ProcessOnRecord> = self
+            .processes
+            .iter()
+            .filter(|process| process.is_a_survivor_among(&sessions))
+            .collect();
+        for survivor in survivors {
             survivor.end_when_it_still_runs();
         }
     }
 
-    fn survivors(&self) -> Vec<ProcessOnRecord> {
-        let Some(sessions) = SessionsBesideThisProcess::seen_now() else {
-            return Vec::new();
-        };
+    pub fn have_a_survivor_with(&self, pid: u32, sessions: &SessionsBesideThisProcess) -> bool {
         self.processes
             .iter()
-            .copied()
-            .filter(|process| sessions.have_a_leader_started_at(process.pid, process.started_at))
-            .collect()
+            .any(|process| process.pid == pid && process.is_a_survivor_among(sessions))
     }
 }

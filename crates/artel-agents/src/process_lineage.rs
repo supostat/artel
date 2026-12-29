@@ -25,12 +25,7 @@ impl ProcessLineage {
             false,
             ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
         );
-        let leaders_and_keepers_nearest_first = process_and_its_ancestors
-            .iter()
-            .copied()
-            .flat_map(|process| [session_of(process), pid_of_the_keeper_of(process)])
-            .flatten()
-            .collect();
+        let leaders_and_keepers_nearest_first = leaders_and_keepers_of(&process_and_its_ancestors);
         let has_outlived_the_leader_of_its_session =
             session_of(process).is_some_and(leader_has_ended);
         is_running(process).then_some(Self {
@@ -43,6 +38,13 @@ impl ProcessLineage {
 
     pub(crate) fn leaders_and_keepers_nearest_first(&self) -> &[u32] {
         &self.leaders_and_keepers_nearest_first
+    }
+
+    pub(crate) fn leaders_and_keepers_nearest_first_to(&self, pid: u32) -> Option<Vec<u32>> {
+        let process = Pid::from_u32(pid);
+        let leaders_and_keepers =
+            leaders_and_keepers_of(&process_and_its_ancestors(&self.system, process)?);
+        is_running(process).then_some(leaders_and_keepers)
     }
 
     pub(crate) fn has_outlived_the_leader_of_its_session(&self) -> bool {
@@ -75,6 +77,15 @@ impl ProcessLineage {
             && start_time_of(process) == Some(started_at)
             && session_of(process.pid()) == Some(pid)
     }
+}
+
+fn leaders_and_keepers_of(processes: &[Pid]) -> Vec<u32> {
+    processes
+        .iter()
+        .copied()
+        .flat_map(|process| [session_of(process), pid_of_the_keeper_of(process)])
+        .flatten()
+        .collect()
 }
 
 fn pid_of_the_keeper_of(process: Pid) -> Option<u32> {

@@ -36,11 +36,15 @@ struct AcceptedEarlier {
 impl SettingsOnTheDisk<'_> {
     pub fn compared_with_the_accepted_by(
         self,
-        earlier_daemon: &EarlierDaemon,
+        earlier_daemon: EarlierDaemon,
     ) -> Result<SettingsAtTheStart, DaemonError> {
-        let Some(accepted) = self.accepted_by(earlier_daemon)? else {
+        let Some(accepted) = self.accepted_by(&earlier_daemon)? else {
             let accepted_files = AcceptedFiles::taken_from_the_disk(self.data_directory)?;
-            return Ok(self.accepted_with(accepted_files, earlier_daemon));
+            return Ok(self.accepted_with(accepted_files, &earlier_daemon));
+        };
+        let earlier_daemon = match &accepted.shared {
+            Ok((_, settings)) => earlier_daemon.with_questions_only_about_the_projects_of(settings),
+            Err(_) => earlier_daemon,
         };
         let only_the_human_could_change_the_files = earlier_daemon.files_question.is_none()
             && earlier_daemon.left_nobody_who_could_change_the_files();
@@ -53,9 +57,9 @@ impl SettingsOnTheDisk<'_> {
                 }
                 Err(_) => AcceptedFiles::taken_from_the_disk(self.data_directory)?,
             };
-            return Ok(self.accepted_with(accepted_files, earlier_daemon));
+            return Ok(self.accepted_with(accepted_files, &earlier_daemon));
         }
-        self.waiting_for_an_answer(accepted, earlier_daemon)
+        self.waiting_for_an_answer(accepted, &earlier_daemon)
     }
 
     fn accepted_by(

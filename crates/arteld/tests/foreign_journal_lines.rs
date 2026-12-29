@@ -1,4 +1,5 @@
 mod daemon_stage;
+mod forged_lines;
 mod journal_stage;
 mod task_client;
 mod task_stage;
@@ -11,10 +12,8 @@ use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, ChosenAnswer, Event, EventFeed, EventKind,
     ListedAttention, MessageDelivery, Occurrence, TaskOutcome, UnverifiedJournalReason,
 };
-use journal_stage::{
-    StageWithAnApproval, items_about, last_file_of_the_journal, question_about_the_journal,
-    the_journal,
-};
+use forged_lines::last_file_of_the_journal;
+use journal_stage::{StageWithAnApproval, items_about, question_about_the_journal, the_journal};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
     soon,

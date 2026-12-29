@@ -1,36 +1,34 @@
 mod daemon_stage;
+mod forged_lines;
 mod held_sync;
 mod journal_in_the_past;
 mod journal_stage;
 mod long_process;
 mod readiness_stage;
 mod repository_traces;
+mod shell_session;
 mod task_client;
 mod task_stage;
 
 use std::fs;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use artel_agents::{SessionLeader, StartsASession};
 use artel_proto::{
     ContinuedTask, CopyScript, EventKind, Occurrence, OperatorClient, PlannedRuns,
     ReadinessCancellation, RestorePoint, RunLimits, TaskAddress, TaskOutcome,
 };
 use daemon_stage::{git, write};
+use forged_lines::{about_the_project, about_the_step, forge};
 use held_sync::{let_the_sync_pass, stage_with_a_held_sync, wait_until_the_sync_is_held};
 use jiff::{SignedDuration, Timestamp};
 use journal_in_the_past::turn_the_journals_back_by;
-use journal_stage::{
-    REFUSAL_OF_NEW_WORK, StageWithAnApproval, about_the_project, about_the_step,
-    accept_the_journal, forge,
-};
+use journal_stage::{REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal};
 use long_process::LongProcess;
 use readiness_stage::ReadinessStage;
-use rustix::process::{Pid, Signal, kill_process_group};
+use shell_session::ShellInItsOwnSession;
 use task_client::{
     accept_the_changed_files, client_after_a_restart, client_with_the_project, created_task,
     refusal_of, soon,
@@ -245,57 +243,9 @@ async fn only_a_named_leader_of_its_session_that_started_when_the_line_says_is_e
     assert!(!without_its_own_session.has_ended());
 }
 
-struct ShellThatStartsArteld {
-    leader: SessionLeader,
-    shell: Child,
-}
-
-impl ShellThatStartsArteld {
-    fn waiting_beside(stage: &TaskStage, script_with_arteld: &str) -> Self {
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg(format!(
-                "until test -f '{}'; do sleep 0.02; done; {script_with_arteld}",
-                Self::permission_to_start(stage).display()
-            ))
-            .env_clear()
-            .env("HOME", stage.stage.home_directory())
-            .env("PATH", stage.stage.path_with_the_programs())
-            .env("ARTELD", env!("CARGO_BIN_EXE_arteld"))
-            .env("CONFIG", stage.stage.config_directory())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let (leader, shell) = command.start_a_session().unwrap();
-        Self { leader, shell }
-    }
-
-    fn permission_to_start(stage: &TaskStage) -> PathBuf {
-        stage.root().join("arteld-may-start")
-    }
-
-    async fn client_of_its_arteld(&self, stage: &TaskStage) -> OperatorClient {
-        write(&Self::permission_to_start(stage), "");
-        let socket = stage.stage.operator_socket();
-        wait_until("the start of arteld by the shell", || {
-            UnixStream::connect(&socket).is_ok()
-        });
-        client_after_a_restart(stage).await
-    }
-}
-
-impl Drop for ShellThatStartsArteld {
-    fn drop(&mut self) {
-        let _the_group_may_have_ended =
-            kill_process_group(Pid::from_child(&self.shell), Signal::KILL);
-        self.shell.wait().unwrap();
-    }
-}
-
 #[tokio::test]
 async fn arteld_ends_neither_its_ancestor_nor_the_leader_of_its_session() {
-    for script in [
+    for script_with_arteld in [
         "\"$ARTELD\" --config-dir \"$CONFIG\" & wait",
         "(\"$ARTELD\" --config-dir \"$CONFIG\" &); sleep 600",
     ] {
@@ -303,25 +253,37 @@ async fn arteld_ends_neither_its_ancestor_nor_the_leader_of_its_session() {
         let mut stage = approval.stage;
         let mut survivor = LongProcess::started_in_its_own_session();
         stage.kill_daemon();
-        let mut shell = ShellThatStartsArteld::waiting_beside(&stage, script);
+        let permission_to_start = stage.root().join("arteld-may-start");
+        let mut shell = ShellInItsOwnSession::running(
+            &stage,
+            Path::new(env!("CARGO_BIN_EXE_arteld")),
+            &format!(
+                "until test -f '{}'; do sleep 0.02; done; {script_with_arteld}",
+                permission_to_start.display()
+            ),
+        );
         forge(
             &stage,
             [
                 about_the_step(EventKind::AgentStarted {
-                    pid: shell.leader.pid,
-                    started_at: shell.leader.started_at.unwrap(),
+                    pid: shell.pid(),
+                    started_at: shell.start_time(),
                 }),
                 agent_process(&survivor, survivor.start_time()),
             ],
         );
 
-        let mut client = shell.client_of_its_arteld(&stage).await;
+        write(&permission_to_start, "");
+        wait_until("the start of arteld by the shell", || {
+            UnixStream::connect(stage.stage.operator_socket()).is_ok()
+        });
+        let mut client = client_after_a_restart(&stage).await;
         accept_the_journal(&mut client).await;
         survivor.wait_for_its_end();
         let projects = soon(client.list_projects()).await.unwrap();
 
-        assert_eq!(projects.len(), 1, "{script}");
-        assert_eq!(shell.shell.try_wait().unwrap(), None, "{script}");
+        assert_eq!(projects.len(), 1, "{script_with_arteld}");
+        assert!(!shell.has_ended(), "{script_with_arteld}");
     }
 }
 

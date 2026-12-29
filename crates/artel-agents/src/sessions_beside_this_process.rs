@@ -19,4 +19,9 @@ impl SessionsBesideThisProcess {
             lineage.leaders_and_keepers_nearest_first().contains(&pid);
         !its_end_would_end_this_process && lineage.saw_a_leader_started_at(pid, started_at)
     }
+
+    pub fn leaders_nearest_first_to(&self, pid: u32) -> Option<Vec<u32>> {
+        self.lineage_of_this_process
+            .leaders_and_keepers_nearest_first_to(pid)
+    }
 }

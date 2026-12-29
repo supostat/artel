@@ -1,6 +1,10 @@
 #[path = "../../arteld/tests/daemon_stage/mod.rs"]
 mod daemon_stage;
+#[path = "../../arteld/tests/forged_lines/mod.rs"]
+mod forged_lines;
 mod operator_calls;
+#[path = "../../arteld/tests/shell_session/mod.rs"]
+mod shell_session;
 mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
 mod task_stage;
@@ -9,13 +13,18 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 
-use artel_proto::{Event, EventKind, PROTOCOL_VERSION};
+use artel_proto::{Event, EventKind, Occurrence, PROTOCOL_VERSION};
 use daemon_stage::raw_connection::REFUSED;
 use daemon_stage::{DaemonStage, write};
+use forged_lines::{about_the_step, forge};
+use jiff::{SignedDuration, Timestamp};
 use operator_calls::{OperatorCall, let_go, pid_written_by, write_the_programs_of_the_caller};
 use rustix::process::{Pid, Signal, getpgid, getsid};
 use serde_json::{Value, json};
-use task_console::{TASK, accept_the_changed_files, artel, artel_beside, arteld, printed_by};
+use shell_session::ShellInItsOwnSession;
+use task_console::{
+    TASK, accept_the_changed_files, artel, artel_beside, arteld, item_in, printed_by,
+};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, process_is_alive, wait_until};
 
 const PARSE_ERROR: i64 = -32700;
@@ -80,6 +89,44 @@ instruction = "Implement the feature."
 gate = ["perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c 'descendant left-by-the-gate the-end-of-the-task > /dev/null 2>&1 &'; true"]
 base_gate = false
 "#;
+
+const JOURNAL: &str = "web/journal";
+
+const STEP_WITH_A_GATE_THAT_ANSWERS_FOR_THE_HUMAN: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["gate-that-answers-for-the-human"]
+base_gate = false
+"#;
+
+const GATE_THAT_ANSWERS_FOR_THE_HUMAN: &str = "\
+if test -e \"$(dirname \"$0\")/../gate.pid\"; then
+    call-artel next-gate task list
+    exit 0
+fi
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' answer-for-the-human descendant-of-the-gate &
+answer-for-the-human gate
+wait
+sleep 600";
+
+const ANSWER_FOR_THE_HUMAN: &str = "\
+echo $$ > \"$(dirname \"$0\")/../$1.pid\"
+wait-for the-question
+call-artel \"$1\" attention answer web/journal \"$(cat \"$(dirname \"$0\")/../item\")\" --option accept";
+
+const TWO_LISTS_OVER_ONE_CONNECTION: &str = r#"exec perl -MIO::Socket::UNIX -e '
+  my ($socket, $moment, $hello, @lists) = @ARGV;
+  my $daemon = IO::Socket::UNIX->new(Peer => $socket) or die "no connection: $!";
+  print $daemon "$hello\n";
+  scalar <$daemon>;
+  $| = 1;
+  for my $list (@lists) {
+    print $daemon "$list\n";
+    print scalar <$daemon>;
+    select undef, undef, undef, 0.02 until -e $moment;
+  }
+' "$@""#;
 
 const DESCENDANT: &str = "\
 name=$1
@@ -774,4 +821,224 @@ fn human_operates_artel_from_the_session_that_arteld_was_started_in() {
     assert_eq!(skipped, "web/1\ton step plan\tAdd the cursor\n");
     assert!(refused_lines_of(&shown).is_empty(), "{shown}");
     assert!(refusals_among(&stage.events()).is_empty());
+}
+
+fn stage_with_a_step_for_the_human() -> TaskStage {
+    let stage = stage_with_the_agent("operator-channel", "true");
+    create_the_task(&stage, STEP_FOR_THE_HUMAN);
+    stage.events_with_attention(1, "approval");
+    stage
+}
+
+fn shell_that_calls_artel(stage: &TaskStage, name: &str) -> ShellInItsOwnSession {
+    ShellInItsOwnSession::running(
+        stage,
+        arteld(),
+        &format!("wait-for the-question; call-artel {name} task list; sleep 600"),
+    )
+}
+
+fn agent_led_by(shell: &ShellInItsOwnSession, started_at: Timestamp) -> Occurrence {
+    about_the_step(EventKind::AgentStarted {
+        pid: shell.pid(),
+        started_at,
+    })
+}
+
+fn item_about_the_journal(stage: &TaskStage) -> String {
+    item_in(&printed_by(stage, &["attention", "list"]), JOURNAL)
+}
+
+fn accept_the_journal(stage: &TaskStage, item: &str) {
+    printed_by(
+        stage,
+        &["attention", "answer", JOURNAL, item, "--option", "accept"],
+    );
+}
+
+#[test]
+fn gate_of_the_earlier_arteld_does_not_answer_about_the_journal_for_the_human() {
+    let mut stage = stage_with_the_agent("operator-channel", "true");
+    stage.stage.write_program(
+        "gate-that-answers-for-the-human",
+        GATE_THAT_ANSWERS_FOR_THE_HUMAN,
+    );
+    stage
+        .stage
+        .write_program("answer-for-the-human", ANSWER_FOR_THE_HUMAN);
+    create_the_task(&stage, STEP_WITH_A_GATE_THAT_ANSWERS_FOR_THE_HUMAN);
+    let events = stage.events_with(1, "gate_started");
+    let EventKind::GateStarted { pid: gate, .. } =
+        events_named(&events, "gate_started")[0].occurrence.kind
+    else {
+        panic!("not a start of a gate");
+    };
+    pid_written_by(&stage.stage, "gate");
+    let descendant = pid_written_by(&stage.stage, "descendant-of-the-gate");
+    assert!(leads_a_session(descendant));
+    stage.kill_daemon();
+    forge(&stage, []);
+    stage.start_daemon_again();
+    let item = item_about_the_journal(&stage);
+
+    write(&stage.root().join("item"), &item);
+    let_go(&stage.stage, "the-question");
+
+    for call in ["gate", "descendant-of-the-gate"] {
+        assert_eq!(
+            OperatorCall::named(&stage.stage, call),
+            OperatorCall::refused_beside_the_unverified_journal_that_names(gate),
+            "{call}"
+        );
+    }
+    let events = stage.events();
+    assert_eq!(
+        refusals_among(&events),
+        vec![json!(["attention.answer", null, null, null, null]); 2]
+    );
+    assert!(events_named(&events, "unverified_journal_accepted").is_empty());
+    assert_eq!(item_about_the_journal(&stage), item);
+
+    accept_the_journal(&stage, &item);
+    stage.events_with(1, "task_closed");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "next-gate"),
+        OperatorCall::refused_because(COMMAND_OF_THE_TASK)
+    );
+    assert!(!process_is_alive(gate));
+}
+
+#[test]
+fn only_the_session_whose_leader_the_unverified_journal_names_is_refused() {
+    let mut stage = stage_with_a_step_for_the_human();
+    register_beside(&stage.stage, "api");
+    let named = shell_that_calls_artel(&stage, "named");
+    let started_at_another_time = shell_that_calls_artel(&stage, "started-at-another-time");
+    let _neighbour = shell_that_calls_artel(&stage, "neighbour");
+    stage.kill_daemon();
+    forge(
+        &stage,
+        [
+            agent_led_by(&named, named.start_time()),
+            agent_led_by(
+                &started_at_another_time,
+                started_at_another_time.start_time() - SignedDuration::from_hours(1),
+            ),
+        ],
+    );
+    stage.start_daemon_again();
+    let listed_by_the_human = printed_by(&stage, &["task", "list"]);
+
+    let_go(&stage.stage, "the-question");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "named"),
+        OperatorCall::refused_beside_the_unverified_journal_that_names(named.pid())
+    );
+    for call in ["started-at-another-time", "neighbour"] {
+        assert_eq!(
+            OperatorCall::named(&stage.stage, call),
+            OperatorCall {
+                exit_code: "0\n".to_owned(),
+                printed: listed_by_the_human.clone(),
+            },
+            "{call}"
+        );
+    }
+    assert_eq!(
+        refusals_among(&stage.events()),
+        [json!(["task.list", null, null, null, null])]
+    );
+    assert!(refusals_among(&stage.events_of("api")).is_empty());
+}
+
+#[test]
+fn human_operates_artel_from_the_terminal_of_arteld_though_the_journal_names_it() {
+    let mut stage = stage_with_a_step_for_the_human();
+    stage.kill_daemon();
+    let terminal = ShellInItsOwnSession::running(
+        &stage,
+        arteld(),
+        "wait-for the-forgery; \"$ARTELD\" --config-dir \"$CONFIG\" & \
+         wait-for the-question; call-artel terminal attention list; wait",
+    );
+    forge(&stage, [agent_led_by(&terminal, terminal.start_time())]);
+    let_go(&stage.stage, "the-forgery");
+    wait_until("the start of arteld by the terminal", || {
+        artel(&stage, &["task", "list"]).exit_code == Some(0)
+    });
+
+    let_go(&stage.stage, "the-question");
+
+    let call = OperatorCall::named(&stage.stage, "terminal");
+    assert_eq!(call.exit_code, "0\n");
+    item_in(&call.printed, JOURNAL);
+    assert!(refusals_among(&stage.events()).is_empty());
+}
+
+#[test]
+fn connection_opened_before_the_question_is_refused_once_the_question_is_open() {
+    let mut stage = stage_with_a_step_for_the_human();
+    stage
+        .stage
+        .write_program("two-lists", TWO_LISTS_OVER_ONE_CONNECTION);
+    let hello = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "hello",
+        "params": {"protocol_version": PROTOCOL_VERSION},
+    });
+    let list = |id: u64| json!({"jsonrpc": "2.0", "id": id, "method": "task.list"});
+    let answers_file = stage.root().join("answers.jsonl");
+    let named = ShellInItsOwnSession::running(
+        &stage,
+        arteld(),
+        &format!(
+            "wait-for the-connection; two-lists '{}' '{}' '{}' '{}' '{}' > '{}'",
+            stage.stage.operator_socket().display(),
+            stage.root().join("the-question").display(),
+            hello,
+            list(2),
+            list(3),
+            answers_file.display(),
+        ),
+    );
+    stage.kill_daemon();
+    forge(&stage, [agent_led_by(&named, named.start_time())]);
+    stage.start_daemon_again();
+    leave_the_project_out_of_the_config(&stage);
+    let answers = || -> Vec<Value> {
+        fs::read_to_string(&answers_file)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+
+    let_go(&stage.stage, "the-connection");
+    wait_until("the first answer", || answers().len() == 1);
+    printed_by(
+        &stage,
+        &["project", "add", "web", "web-repository", "--no-check"],
+    );
+    let_go(&stage.stage, "the-question");
+    wait_until("the second answer", || answers().len() == 2);
+
+    assert_eq!(answers()[0]["result"], json!([]));
+    assert_eq!(answers()[1]["error"]["code"], REFUSED);
+    assert_eq!(
+        refusals_among(&stage.events()),
+        [json!(["task.list", null, null, null, null])]
+    );
+}
+
+fn leave_the_project_out_of_the_config(stage: &TaskStage) {
+    let config = stage.stage.shared_config();
+    let (config_without_the_project, _) = config.split_once("[projects.web]").unwrap();
+    write(
+        &stage.stage.shared_config_file(),
+        config_without_the_project,
+    );
+    accept_the_changed_files(stage);
 }

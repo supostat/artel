@@ -16,6 +16,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
+artel-agents.workspace = true
 artel-fake-agent.workspace = true
 artel-worktree.workspace = true
 jiff.workspace = true

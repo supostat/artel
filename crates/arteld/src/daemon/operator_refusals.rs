@@ -1,9 +1,12 @@
+use artel_agents::SessionsBesideThisProcess;
 use artel_proto::{EventKind, Occurrence, Operation, ResponseError};
 use jiff::Timestamp;
 
 use super::Daemon;
+use crate::connected_client::ConnectedClient;
 use crate::daemon_error::DaemonError;
 use crate::place_of_the_refusal::PlaceOfTheRefusal;
+use crate::processes_named_without_a_check::ProcessesNamedWithoutACheck;
 use crate::refused_client::RefusedClient;
 
 impl Daemon {
@@ -12,7 +15,13 @@ impl Daemon {
         connection: u64,
         operation: &Operation,
     ) -> Result<(), ResponseError> {
-        let Some(client) = self.connection(connection)?.refused_client.clone() else {
+        let refused = match &self.connection(connection)?.client {
+            ConnectedClient::Refused(refused) => Some(refused.clone()),
+            ConnectedClient::OutsideArtel { pid } => {
+                self.refused_beside_an_unverified_journal(*pid)
+            }
+        };
+        let Some(client) = refused else {
             return Ok(());
         };
         let method = operation.method();
@@ -24,6 +33,34 @@ impl Daemon {
             }
         }
         Err(client.refusal())
+    }
+
+    fn refused_beside_an_unverified_journal(&self, pid: u32) -> Option<RefusedClient> {
+        let named_in_the_journals: Vec<(&String, &ProcessesNamedWithoutACheck)> = self
+            .journal_questions
+            .iter()
+            .filter_map(|(project, question)| {
+                Some((project, question.processes_that_may_still_run()?))
+            })
+            .collect();
+        if named_in_the_journals.is_empty() {
+            return None;
+        }
+        let sessions = SessionsBesideThisProcess::seen_now();
+        let Some((sessions, leaders)) = sessions.and_then(|sessions| {
+            let leaders = sessions.leaders_nearest_first_to(pid)?;
+            Some((sessions, leaders))
+        }) else {
+            return Some(RefusedClient::that_nobody_can_identify());
+        };
+        leaders.into_iter().find_map(|leader| {
+            let (project, _) = named_in_the_journals
+                .iter()
+                .find(|(_, processes)| processes.have_a_survivor_with(leader, &sessions))?;
+            Some(RefusedClient::led_by_a_process_named_without_a_check(
+                leader, project,
+            ))
+        })
     }
 
     fn projects_that_record_the_refusal(&self, place: &PlaceOfTheRefusal) -> Vec<String> {

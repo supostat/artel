@@ -24,6 +24,7 @@ pub struct TracesOfTheEarlierDaemon {
     pub files_question: Option<(Timestamp, Option<RecordedFilesQuestion>)>,
     pub launched: BTreeSet<String>,
     pub may_hide_somebody: bool,
+    journal_is_in_question: bool,
 }
 
 impl TracesOfTheEarlierDaemon {
@@ -36,10 +37,15 @@ impl TracesOfTheEarlierDaemon {
         traces
     }
 
+    pub fn show_work_beside_an_unverified_journal(&self) -> bool {
+        self.journal_is_in_question && (self.last_sign.is_some() || self.accepted.is_some())
+    }
+
     fn apply(&mut self, event: &Event) {
         let time = event.occurrence.time;
         match &event.occurrence.kind {
             EventKind::UnverifiedJournalFound { .. } => self.prove_nothing_by_the_lines_above(),
+            EventKind::UnverifiedJournalAccepted { .. } => self.journal_is_in_question = false,
             EventKind::DaemonStarted { .. } => {
                 self.last_sign = Some((time, LastSignOfTheDaemon::Started));
                 self.launched.clear();
@@ -87,6 +93,7 @@ impl TracesOfTheEarlierDaemon {
                 .or(unverified.accepted_in_unverified_lines),
             launched: &unverified.launched | &at_work_at_the_question,
             may_hide_somebody: true,
+            journal_is_in_question: true,
             ..Self::default()
         };
     }

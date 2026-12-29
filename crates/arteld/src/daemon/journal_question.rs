@@ -9,6 +9,7 @@ use crate::daemon_error::DaemonError;
 use crate::journal_finding::JournalFinding;
 use crate::lines_taken_without_a_check::LinesTakenWithoutACheck;
 use crate::open_journal_question::OpenJournalQuestion;
+use crate::unverified_journal::UnverifiedJournal;
 
 const LONGEST_OUTPUT_IN_LINES: usize = 200;
 
@@ -63,9 +64,15 @@ impl Daemon {
     }
 
     pub(super) fn waits_for_an_answer_about_the_journal(&self, project: &str) -> bool {
+        self.projects_with_an_unverified_journal()
+            .any(|waiting| waiting == project)
+    }
+
+    pub(super) fn projects_with_an_unverified_journal(&self) -> impl Iterator<Item = &String> {
         self.journal_questions
-            .get(project)
-            .is_some_and(|question| question.unverified_journal().is_some())
+            .iter()
+            .filter(|(_, question)| question.unverified_journal().is_some())
+            .map(|(project, _)| project)
     }
 
     pub(super) fn answer_about_the_journal(
@@ -89,6 +96,8 @@ impl Daemon {
         let work_waited = self.waits_for_an_answer_about_the_journal(project);
         self.record_kind(project, answered)?;
         if work_waited {
+            self.at_work_since_the_last_look
+                .insert(UnverifiedJournal::somebody_it_may_hide(project));
             self.end_the_survivors_of_the_unverified_journal(project);
             self.go_on_after_the_earlier_daemon()?;
         }

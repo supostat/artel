@@ -24,6 +24,17 @@ impl OperatorCall {
         }
     }
 
+    pub fn refused_beside_the_unverified_journal_that_names(leader: u32) -> Self {
+        Self {
+            exit_code: "1\n".to_owned(),
+            printed: format!(
+                "artel: arteld refused: process {leader}, named in the unverified journal of \
+                 project `web`, started this command: only the human operates artel. If this \
+                 process is your terminal, its line is forged: answer from another one\n"
+            ),
+        }
+    }
+
     pub fn named(caller: &DaemonStage, name: &str) -> Self {
         let exit_code = caller
             .root()

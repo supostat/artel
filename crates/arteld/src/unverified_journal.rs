@@ -18,6 +18,10 @@ impl UnverifiedJournal {
         })
     }
 
+    pub fn somebody_it_may_hide(project: &str) -> String {
+        format!("somebody the unverified journal of project `{project}` may hide")
+    }
+
     pub fn cause(&self) -> &'static str {
         match self.reason {
             UnverifiedJournalReason::RecordMissing => {

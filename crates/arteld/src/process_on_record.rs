@@ -1,4 +1,4 @@
-use artel_agents::{end_process_tree, start_time_of_process};
+use artel_agents::{SessionsBesideThisProcess, end_process_tree, start_time_of_process};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
 use rustix::process::Pid;
@@ -30,6 +30,10 @@ impl ProcessOnRecord {
             } => Some(Self { pid, started_at }),
             _ => None,
         }
+    }
+
+    pub fn is_a_survivor_among(&self, sessions: &SessionsBesideThisProcess) -> bool {
+        sessions.have_a_leader_started_at(self.pid, self.started_at)
     }
 
     pub fn end_when_it_still_runs(&self) {

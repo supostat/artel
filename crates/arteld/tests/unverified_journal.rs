@@ -1,4 +1,5 @@
 mod daemon_stage;
+mod forged_lines;
 mod journal_stage;
 mod task_client;
 mod task_stage;
@@ -14,10 +15,10 @@ use artel_proto::{
 };
 use daemon_stage::DaemonStage;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
+use forged_lines::{last_file_of_the_journal, remove_the_ledger, remove_the_record_of_the_end};
 use journal_stage::{
-    REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal, items_about,
-    last_file_of_the_journal, option, question_about_the_journal, remove_the_ledger,
-    remove_the_record_of_the_end, the_journal,
+    REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal, items_about, option,
+    question_about_the_journal, the_journal,
 };
 use serde_json::json;
 use task_client::{client_after_a_restart, created_task, refusal_of, soon};

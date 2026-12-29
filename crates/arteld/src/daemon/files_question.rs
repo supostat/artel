@@ -17,6 +17,7 @@ use super::{Answer, Daemon};
 use crate::answer_refusal::AnswerRefusal;
 use crate::daemon_error::DaemonError;
 use crate::open_files_question::OpenFilesQuestion;
+use crate::unverified_journal::UnverifiedJournal;
 
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_secs(5);
 const MOST_FILES_SHOWN: usize = 200;
@@ -29,10 +30,11 @@ impl Daemon {
 
     pub fn look_at_the_files_in_time(&mut self) {
         self.next_look_at_the_files = Instant::now() + TIME_BETWEEN_LOOKS;
-        let somebody_worked = !self.owners_at_work_since_the_last_look.is_empty()
+        let somebody_worked = !self.at_work_since_the_last_look.is_empty()
             || !self
                 .launched_processes
-                .nobody_worked_since_the_last_question();
+                .nobody_worked_since_the_last_question()
+            || self.projects_with_an_unverified_journal().next().is_some();
         if somebody_worked {
             self.look_at_the_files_and_go_on();
         }
@@ -53,30 +55,27 @@ impl Daemon {
     }
 
     pub(super) fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
-        self.owners_at_work_since_the_last_look.extend(
-            self.launched_processes
-                .owners_at_work_since_the_last_question(),
-        );
+        let at_work_before_the_look = self.at_work_since_the_last_question();
+        self.at_work_since_the_last_look
+            .extend(at_work_before_the_look);
         let found = UnacceptedFiles::found_beside(&self.shared_config, &self.accepted_files)?;
-        let mut owners_at_work = mem::take(&mut self.owners_at_work_since_the_last_look);
+        let mut at_work = mem::take(&mut self.at_work_since_the_last_look);
         let Some(files) = found else {
             return self.close_the_question_whose_files_came_back();
         };
         if let Some(question) = &mut self.files_question {
             let waited_before = question.affected_projects();
-            question.take_in(files, names_of(&owners_at_work));
+            question.take_in(files, at_work);
             return Ok(question.affected_projects() != waited_before);
         }
-        self.owners_at_work_since_the_last_look = self
-            .launched_processes
-            .owners_at_work_since_the_last_question();
-        owners_at_work.extend(self.owners_at_work_since_the_last_look.iter().cloned());
-        if owners_at_work.is_empty() {
+        self.at_work_since_the_last_look = self.at_work_since_the_last_question();
+        at_work.extend(self.at_work_since_the_last_look.iter().cloned());
+        if at_work.is_empty() {
             let settings_changed = self.accept(files)?;
             self.go_on_with_the_accepted(&settings_changed)?;
             return Ok(true);
         }
-        let question = OpenFilesQuestion::about(files, names_of(&owners_at_work));
+        let question = OpenFilesQuestion::about(files, at_work);
         let found = EventKind::UnacceptedFilesFound {
             files: question.files().names(),
             at_work: question.at_work(),
@@ -84,6 +83,18 @@ impl Daemon {
         self.files_question = Some(question);
         self.record_in_every_journal(&found, None)?;
         Ok(false)
+    }
+
+    fn at_work_since_the_last_question(&self) -> BTreeSet<String> {
+        let launched = self
+            .launched_processes
+            .owners_at_work_since_the_last_question();
+        let hidden = self.projects_with_an_unverified_journal();
+        launched
+            .iter()
+            .map(LaunchOwner::to_string)
+            .chain(hidden.map(|project| UnverifiedJournal::somebody_it_may_hide(project)))
+            .collect()
     }
 
     pub(super) fn question_about_the_files(&self) -> Option<ListedAttention> {
@@ -318,10 +329,6 @@ impl Daemon {
         }
         shown.join("\n")
     }
-}
-
-fn names_of(owners: &BTreeSet<LaunchOwner>) -> BTreeSet<String> {
-    owners.iter().map(LaunchOwner::to_string).collect()
 }
 
 fn quoted_for_the_shell(path: &Path) -> String {

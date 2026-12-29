@@ -3,6 +3,7 @@ use artel_proto::{ChosenAnswer, Event, EventKind};
 use crate::answer_refusal::AnswerRefusal;
 use crate::journal_finding::JournalFinding;
 use crate::lines_taken_without_a_check::LinesTakenWithoutACheck;
+use crate::processes_named_without_a_check::ProcessesNamedWithoutACheck;
 use crate::unverified_journal::UnverifiedJournal;
 
 #[derive(Default)]
@@ -42,6 +43,14 @@ impl OpenJournalQuestion {
     pub fn unverified_journal(&self) -> Option<&UnverifiedJournal> {
         self.findings_from_the_last()
             .find_map(JournalFinding::unverified_journal)
+    }
+
+    pub fn processes_that_may_still_run(&self) -> Option<&ProcessesNamedWithoutACheck> {
+        self.unverified_journal()?;
+        self.lines_taken_without_a_check
+            .as_ref()
+            .map(|lines| &lines.processes)
+            .filter(|processes| !processes.are_none())
     }
 
     pub fn end_the_survivors(&self) {

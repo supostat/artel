@@ -1,15 +1,16 @@
 #![allow(dead_code)]
 
-use std::fs::{self, File};
-use std::io::Write;
 use std::path::PathBuf;
 
 use artel_proto::{
-    AnsweredAttention, AttentionReason, AttentionSubject, ChosenAnswer, Event, EventKind,
-    ListedAttention, Occurrence, OperatorClient, TaskAddress,
+    AnsweredAttention, AttentionReason, AttentionSubject, ChosenAnswer, EventKind, ListedAttention,
+    OperatorClient, TaskAddress,
 };
-use jiff::Timestamp;
 
+use crate::forged_lines::{
+    about_the_step, forge, last_file_of_the_journal, line_nobody_recorded,
+    write_into_the_last_file_of_the_journal,
+};
 use crate::task_client::{client_after_a_restart, client_with_the_project, created_task, soon};
 use crate::task_stage::{PROJECT, TaskStage, events_named};
 
@@ -103,80 +104,6 @@ impl StageWithAnApproval {
             [(AttentionReason::Approval, Some("implement"))]
         );
     }
-}
-
-pub fn directory_of_the_journal(stage: &TaskStage, project: &str) -> PathBuf {
-    stage
-        .stage
-        .data_directory()
-        .join("projects")
-        .join(project)
-        .join("journal")
-}
-
-pub fn last_file_of_the_journal(stage: &TaskStage, extension: &str) -> PathBuf {
-    fs::read_dir(directory_of_the_journal(stage, PROJECT))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|file| file.extension().is_some_and(|found| found == extension))
-        .max()
-        .unwrap()
-}
-
-pub fn write_into_the_last_file_of_the_journal(stage: &TaskStage, extension: &str, written: &str) {
-    write!(
-        File::options()
-            .append(true)
-            .open(last_file_of_the_journal(stage, extension))
-            .unwrap(),
-        "{written}"
-    )
-    .unwrap();
-}
-
-pub fn remove_the_ledger(stage: &TaskStage) {
-    fs::remove_file(last_file_of_the_journal(stage, "ledger")).unwrap();
-}
-
-pub fn remove_the_record_of_the_end(stage: &TaskStage) {
-    fs::remove_file(stage.stage.daemon_record().end_of_the_journal(PROJECT)).unwrap();
-}
-
-pub fn about_the_step(kind: EventKind) -> Occurrence {
-    Occurrence {
-        task: Some(1),
-        step: Some("implement".to_owned()),
-        ..about_the_project(kind)
-    }
-}
-
-pub fn about_the_project(kind: EventKind) -> Occurrence {
-    Occurrence::new(Timestamp::now(), kind)
-}
-
-pub fn line_nobody_recorded(
-    stage: &TaskStage,
-    place_after_the_last: u64,
-    occurrence: Occurrence,
-) -> String {
-    let last_number = stage.events().last().unwrap().sequence_number;
-    let event = Event::new(
-        last_number + place_after_the_last,
-        PROJECT,
-        occurrence,
-        None,
-    );
-    serde_json::to_string(&event).unwrap()
-}
-
-pub fn forge(stage: &TaskStage, forged: impl IntoIterator<Item = Occurrence>) {
-    let lines: String = (1..)
-        .zip(forged)
-        .map(|(place, occurrence)| format!("{}\n", line_nobody_recorded(stage, place, occurrence)))
-        .collect();
-    write_into_the_last_file_of_the_journal(stage, "jsonl", &lines);
-    remove_the_ledger(stage);
-    remove_the_record_of_the_end(stage);
 }
 
 pub fn option(id: &str) -> ChosenAnswer {
