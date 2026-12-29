@@ -35,6 +35,7 @@ unicode-normalization = "0.1"
 
 [profile.dev]
 debug = "line-tables-only"
+split-debuginfo = "off"
 
 [profile.dev.package."*"]
 debug = false
