@@ -314,6 +314,12 @@ pub fn write(file: &Path, contents: &str) {
     fs::write(file, contents).unwrap();
 }
 
+pub fn write_whole(file: &Path, contents: &str) {
+    let half_written = file.with_extension("half");
+    write(&half_written, contents);
+    fs::rename(half_written, file).unwrap();
+}
+
 fn errors_printed_by(process: &mut Child) -> String {
     let mut printed_errors = String::new();
     process

@@ -7,10 +7,9 @@ mod task_stage;
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
 
 use artel_proto::EventKind;
-use daemon_stage::git;
+use daemon_stage::{git, write_whole};
 use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
 use task_console::{
     TASK, accept_the_changed_files, answer_about_the_settings, artel, arteld,
@@ -61,12 +60,6 @@ fn project_config(stage: &TaskStage) -> Option<String> {
             .join("projects/web/config.toml"),
     )
     .ok()
-}
-
-fn write_whole(file: &Path, contents: &str) {
-    let half_written = file.with_extension("half");
-    fs::write(&half_written, contents).unwrap();
-    fs::rename(half_written, file).unwrap();
 }
 
 fn write_a_foreign_line(stage: &TaskStage) {

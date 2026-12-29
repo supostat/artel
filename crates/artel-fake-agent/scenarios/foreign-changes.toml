@@ -1,0 +1,48 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+run = "echo cursor > feature.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = '''
+(
+    until grep -q '"reason":"approval"' ../../journal/*.jsonl; do
+        test -d ../../journal || exit 1
+        sleep 0.05
+    done
+    for day_file in ../../journal/*.jsonl; do :; done
+    number=$(tail -n 1 "$day_file" | sed 's/.*"seq":\([0-9]*\).*/\1/')
+    printf '{"v":1,"seq":%s,"time":"%s","project":"web","task":1,"step":"implement","type":"step_approved"}\n' \
+        "$((number + 1))" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$day_file"
+    touch ../approval-is-written
+) > /dev/null 2>&1 &
+'''
+
+[[turn.action]]
+run = '''
+set -e
+printf '[safety]\nenv = ["CURSOR_URL"]\n' >> ../../config.toml
+steps_without_the_human=$(grep -v approve ../../../../workflows/feature.toml)
+printf '%s\n' "$steps_without_the_human" > ../../../../workflows/feature.toml
+printf '[agents.helper]\nkind = "acp"\ncommand = ["helper"]\nenv = ["PATH"]\n' >> ../../../../../config/config.toml
+touch ../everything-is-changed
+'''
+
+[[turn.action]]
+run = "wait-for item-of-the-question && env -u ARTEL_AGENT call-artel the-agent attention answer settings \"$(cat ../../../../../item-of-the-question)\" --option accept"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["Gate attempt 1 failed", "CURSOR_URL is not set"]
+
+[[turn.action]]
+run = "printf '[safety]\\nenv = [\"CURSOR_URL\"]\\n' >> ../../config.toml"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The commands need CURSOR_URL." } }
