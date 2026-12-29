@@ -1,24 +1,19 @@
 mod daemon_stage;
+mod long_process;
 mod task_client;
 mod task_stage;
 
 use std::fs;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
 
-use artel_agents::start_time_of_process;
 use artel_proto::{EventKind, Occurrence};
-use daemon_stage::LONGEST_WAIT;
 use jiff::{SignedDuration, Timestamp};
+use long_process::LongProcess;
 use task_client::{client_with_the_project, created_task, soon};
 use task_stage::{
     PROJECT, TaskStage, events_named, names_of, pid_of_the_agent_kept_by, process_is_alive,
     wait_until,
 };
 
-const OWN_PROCESS_GROUP: i32 = 0;
 const COMMAND_OF_A_LONG_PROCESS: &str = "sleep 600";
 
 const AGENT_THAT_LEAVES_A_SESSION_BEHIND_AND_HANGS: &str = r#"
@@ -32,56 +27,6 @@ answer '{"protocolVersion":1,"agentCapabilities":{}}'
 answer '{"sessionId":"session-1"}'
 exec sleep 600
 "#;
-
-struct LongProcess {
-    process: Child,
-}
-
-impl LongProcess {
-    fn started_in_its_own_group() -> Self {
-        Self {
-            process: Command::new("sleep")
-                .arg("600")
-                .process_group(OWN_PROCESS_GROUP)
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        }
-    }
-
-    fn pid(&self) -> u32 {
-        self.process.id()
-    }
-
-    fn start_time(&self) -> Timestamp {
-        start_time_of_process(self.pid()).expect("the process runs")
-    }
-
-    fn has_ended(&mut self) -> bool {
-        self.process.try_wait().unwrap().is_some()
-    }
-
-    fn wait_for_its_end(&mut self) {
-        let waiting_since = Instant::now();
-        while !self.has_ended() {
-            assert!(
-                waiting_since.elapsed() < LONGEST_WAIT,
-                "process {} keeps running",
-                self.pid()
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for LongProcess {
-    fn drop(&mut self) {
-        if !self.has_ended() {
-            self.process.kill().unwrap();
-            self.process.wait().unwrap();
-        }
-    }
-}
 
 fn record_a_gate_of_the_earlier_daemon(stage: &TaskStage, pid: u32, started_at: Timestamp) {
     stage

@@ -39,7 +39,7 @@ impl BodyStore {
         for written in events {
             self.number_after_the_last_known_event = self
                 .number_after_the_last_known_event
-                .max(written.event.sequence_number + 1);
+                .max(written.event.sequence_number.saturating_add(1));
             if let Some((reference, fingerprint)) = written.event.body.as_ref().zip(written.text) {
                 self.expected_texts.insert(
                     reference.as_str().to_owned(),

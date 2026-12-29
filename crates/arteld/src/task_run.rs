@@ -1,7 +1,7 @@
 use std::thread::JoinHandle;
 
 use artel_agents::SessionLimits;
-use artel_core::task::{Effect, Remark, SessionOpening, TaskState};
+use artel_core::task::{Effect, Remark, SessionOpening, StartOfWork, TaskState};
 use artel_proto::{Event, ShownBranch, ShownStack, StepProgress, TaskOutcome, TaskStep};
 use jiff::Timestamp;
 
@@ -240,11 +240,27 @@ impl TaskRun {
         self.work.is_some() || !self.state.pending_effects().is_empty()
     }
 
-    pub fn closing_with_nothing_left_to_do(&self) -> Option<Timestamp> {
+    pub fn closing_with_nothing_left_to_do(&self, start_of_work: StartOfWork) -> Option<Timestamp> {
         if self.teardown_is_not_over() {
             return None;
         }
-        self.history.closed_at()
+        self.history
+            .closing()
+            .filter(|closing| !start_of_work.waits_for_an_answer_about_the_event(closing.by_event))
+            .map(|closing| closing.closed_at)
+    }
+
+    pub fn holds_back_the_undoing_of_its_sync(&self, start_of_work: StartOfWork) -> bool {
+        self.history.unfinished_sync().is_some_and(|sync| {
+            start_of_work.waits_for_an_answer_about_the_event(sync.started_by_event)
+        })
+    }
+
+    pub fn holds_back_what_an_unverified_line_began(&self, start_of_work: StartOfWork) -> bool {
+        self.holds_back_the_undoing_of_its_sync(start_of_work)
+            || self
+                .state
+                .holds_back_what_an_unverified_line_began(start_of_work)
     }
 
     pub fn has_a_turn_or_work_in_progress(&self) -> bool {

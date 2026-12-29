@@ -132,13 +132,18 @@ impl Daemon {
             .readiness
             .iter()
             .filter(|(project, _)| !self.running_readiness_checks.contains_key(*project))
-            .filter_map(|(project, history)| {
-                let check = history.unfinished_check()?;
-                Some((
+            .filter_map(|(project, history)| Some((project, history.unfinished_check()?)))
+            .filter(|(project, check)| {
+                !self
+                    .start_of_work_in(project)
+                    .waits_for_an_answer_about_the_event(check.started_by_event)
+            })
+            .map(|(project, check)| {
+                (
                     project.clone(),
                     check.started_by_event,
                     check.planned_runs.clone(),
-                ))
+                )
             })
             .collect();
         for (project, started_by_event, planned_runs) in left_checks {

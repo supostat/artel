@@ -53,7 +53,7 @@ impl Daemon {
         let Some(copy) = copy_on_the_disk else {
             return self.work_saved_before_the_copy_was_gone(task, branch, discard_changes);
         };
-        let event = self.journal(&task.project)?.last_sequence_number() + 1;
+        let event = self.journal(&task.project)?.number_of_the_next_event()?;
         if let Some(SavedWork {
             checkpoint,
             uncommitted: UncommittedWork::CarriedOver,
@@ -182,8 +182,12 @@ impl Daemon {
         let tasks_closed_during_the_takeover: Vec<TaskAddress> = self
             .tasks
             .iter()
-            .filter(|(_, run)| {
-                run.state.outcome().is_some() && run.history.takeover_not_finished().is_some()
+            .filter(|(task, run)| {
+                run.state.outcome().is_some()
+                    && run.history.takeover_not_finished().is_some()
+                    && !self
+                        .start_of_work_in(&task.project)
+                        .waits_for_an_answer_about_the_event(run.history.created_by_event())
             })
             .map(|(task, _)| task.clone())
             .collect();

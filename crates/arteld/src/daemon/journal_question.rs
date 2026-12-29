@@ -89,9 +89,16 @@ impl Daemon {
         let work_waited = self.waits_for_an_answer_about_the_journal(project);
         self.record_kind(project, answered)?;
         if work_waited {
-            self.drive_every_task();
+            self.end_the_survivors_of_the_unverified_journal(project);
+            self.go_on_after_the_earlier_daemon()?;
         }
         Answer::of(AnsweredAttention::Recorded)
+    }
+
+    fn end_the_survivors_of_the_unverified_journal(&self, project: &str) {
+        if let Some(question) = self.journal_questions.get(project) {
+            question.end_the_survivors();
+        }
     }
 
     fn shown_findings(

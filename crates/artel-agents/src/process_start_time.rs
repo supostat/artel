@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub fn start_time_of_process(pid: u32) -> Option<Timestamp> {
     let pid = sysinfo::Pid::from_u32(pid);
@@ -9,6 +9,10 @@ pub fn start_time_of_process(pid: u32) -> Option<Timestamp> {
         false,
         ProcessRefreshKind::nothing(),
     );
-    let seconds_since_the_epoch = i64::try_from(system.process(pid)?.start_time()).ok()?;
+    start_time_of(system.process(pid)?)
+}
+
+pub(crate) fn start_time_of(process: &Process) -> Option<Timestamp> {
+    let seconds_since_the_epoch = i64::try_from(process.start_time()).ok()?;
     Timestamp::from_second(seconds_since_the_epoch).ok()
 }

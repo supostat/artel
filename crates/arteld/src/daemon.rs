@@ -212,12 +212,17 @@ impl Daemon {
             daemon.record_in_every_journal(event, None)?;
         }
         daemon.keep_the_accepted_shared_config()?;
-        daemon.cancel_the_readiness_checks_nobody_leads()?;
-        daemon.record_the_copies_replaced_before_the_stop();
-        daemon.record_the_copies_removed_right_before_the_stop();
-        daemon.drive_every_task();
-        daemon.look_at_the_copy_terms();
+        daemon.go_on_after_the_earlier_daemon()?;
         Ok(daemon)
+    }
+
+    fn go_on_after_the_earlier_daemon(&mut self) -> Result<(), DaemonError> {
+        self.cancel_the_readiness_checks_nobody_leads()?;
+        self.record_the_copies_replaced_before_the_stop();
+        self.record_the_copies_removed_right_before_the_stop();
+        self.drive_every_task();
+        self.look_at_the_copy_terms();
+        Ok(())
     }
 
     pub fn operator_socket(&self) -> PathBuf {

@@ -11,8 +11,10 @@ use jiff::Timestamp;
 use crate::condition_record::ConditionRecord;
 use crate::earlier_session::EarlierSession;
 use crate::finished_step::FinishedStep;
+use crate::recorded_closing::RecordedClosing;
 use crate::removal_by_term::RemovalByTerm;
 use crate::teardown_end::TeardownEnd;
+use crate::unfinished_sync::UnfinishedSync;
 
 const TEARDOWN_HAS_NOT_RUN: &str = "the teardown of the working copy has not run";
 
@@ -28,11 +30,11 @@ pub struct TaskHistory {
     has_had_a_copy: bool,
     teardown: Option<TeardownEnd>,
     reason_the_copy_is_kept: Option<String>,
-    closed_at: Option<Timestamp>,
+    closing: Option<RecordedClosing>,
     remarks_to_work_on: Vec<Remark>,
     branch: Option<String>,
     last_branch_check: Option<CheckedBranch>,
-    unfinished_sync: Option<u64>,
+    unfinished_sync: Option<UnfinishedSync>,
     agents_of_roles: BTreeMap<String, String>,
     last_session: Option<EarlierSession>,
     finished_steps: Vec<FinishedStep>,
@@ -69,7 +71,7 @@ impl TaskHistory {
             has_had_a_copy: false,
             teardown: None,
             reason_the_copy_is_kept: None,
-            closed_at: None,
+            closing: None,
             remarks_to_work_on: Vec::new(),
             branch: None,
             last_branch_check: None,
@@ -129,8 +131,8 @@ impl TaskHistory {
         self.reason_the_copy_is_kept.as_ref()
     }
 
-    pub fn closed_at(&self) -> Option<Timestamp> {
-        self.closed_at
+    pub fn closing(&self) -> Option<RecordedClosing> {
+        self.closing
     }
 
     pub fn remarks_to_work_on(&self) -> &[Remark] {
@@ -145,7 +147,7 @@ impl TaskHistory {
         self.last_branch_check.as_ref()
     }
 
-    pub fn unfinished_sync(&self) -> Option<u64> {
+    pub fn unfinished_sync(&self) -> Option<UnfinishedSync> {
         self.unfinished_sync
     }
 
@@ -259,7 +261,10 @@ impl TaskHistory {
                 }
             }
             (EventKind::BranchSyncStarted { after_event, .. }, _) => {
-                self.unfinished_sync = Some(*after_event);
+                self.unfinished_sync = Some(UnfinishedSync {
+                    started_by_event: event.sequence_number,
+                    after_event: *after_event,
+                });
             }
             (EventKind::BranchSyncFinished(_), _) => self.unfinished_sync = None,
             (
@@ -294,7 +299,10 @@ impl TaskHistory {
                     });
             }
             (EventKind::TaskClosed { .. }, _) => {
-                self.closed_at = Some(occurrence.time);
+                self.closing = Some(RecordedClosing {
+                    by_event: event.sequence_number,
+                    closed_at: occurrence.time,
+                });
                 self.forget_the_checks_cut_short();
             }
             (EventKind::SessionOpened { session }, _) => {

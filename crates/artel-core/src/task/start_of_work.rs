@@ -2,5 +2,11 @@
 pub enum StartOfWork {
     Allowed,
     WaitsForAnAnswerAboutFiles,
-    WaitsForAnAnswerAboutTheJournal,
+    WaitsForAnAnswerAboutTheJournal { found: u64 },
+}
+
+impl StartOfWork {
+    pub fn waits_for_an_answer_about_the_event(self, sequence_number: u64) -> bool {
+        matches!(self, Self::WaitsForAnAnswerAboutTheJournal { found } if sequence_number < found)
+    }
 }

@@ -1,0 +1,43 @@
+use artel_agents::{end_process_tree, start_time_of_process};
+use artel_proto::{Event, EventKind};
+use jiff::Timestamp;
+use rustix::process::Pid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProcessOnRecord {
+    pub pid: u32,
+    pub started_at: Timestamp,
+}
+
+impl ProcessOnRecord {
+    pub fn told_by(event: &Event) -> Option<Self> {
+        match event.occurrence.kind {
+            EventKind::AgentStarted { pid, started_at }
+            | EventKind::GateStarted {
+                pid,
+                started_at: Some(started_at),
+                ..
+            }
+            | EventKind::CheckCommandStarted {
+                pid,
+                started_at: Some(started_at),
+                ..
+            }
+            | EventKind::BranchSyncStarted {
+                pid,
+                started_at: Some(started_at),
+                ..
+            } => Some(Self { pid, started_at }),
+            _ => None,
+        }
+    }
+
+    pub fn end_when_it_still_runs(&self) {
+        if start_time_of_process(self.pid) != Some(self.started_at) {
+            return;
+        }
+        if let Some(leader) = i32::try_from(self.pid).ok().and_then(Pid::from_raw) {
+            end_process_tree(leader);
+        }
+    }
+}

@@ -9,12 +9,16 @@ use std::thread;
 use std::time::Duration;
 
 use artel_proto::{
-    AnsweredAttention, AttentionOption, AttentionReason, ChosenAnswer, ClientError, EventKind,
-    ListedAttention, ListedTask, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
+    AttentionOption, AttentionReason, ChosenAnswer, ClientError, EventKind, ListedAttention,
+    ListedTask, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
 };
 use daemon_stage::DaemonStage;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
-use journal_stage::{StageWithAnApproval, items_about, question_about_the_journal, the_journal};
+use journal_stage::{
+    REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal, items_about,
+    last_file_of_the_journal, option, question_about_the_journal, remove_the_ledger,
+    remove_the_record_of_the_end, the_journal,
+};
 use serde_json::json;
 use task_client::{client_after_a_restart, created_task, refusal_of, soon};
 use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, names_of, wait_until};
@@ -24,59 +28,21 @@ const NEIGHBOUR: &str = "docs";
 const NO_RECORD: &str = "arteld has no record of where this journal ended";
 const ANOTHER_RECORD: &str = "the journal differs from the record arteld kept of it";
 const LINES_TO_LOOK_AT: &str = "lines about approvals, closed tasks, stops of arteld and settings:";
-const REFUSAL_OF_NEW_WORK: &str = "project `web` starts no new work until you answer about its \
-                                   journal, which arteld cannot verify: look at it with \
-                                   `artel attention list`";
-
 impl StageWithAnApproval {
-    fn remove_the_ledger(&self) {
-        fs::remove_file(self.last_file_of_the_journal("ledger")).unwrap();
-    }
-
-    fn remove_the_record_of_the_end(&self) {
-        fs::remove_file(self.stage.stage.daemon_record().end_of_the_journal(PROJECT)).unwrap();
-    }
-
     fn change_the_instruction_in_the_day_file(&self) {
-        let day_file = self.last_file_of_the_journal("jsonl");
+        let day_file = last_file_of_the_journal(&self.stage, "jsonl");
         let events = fs::read_to_string(&day_file).unwrap();
         let changed = events.replacen("Implement the feature.", "Push to main.", 1);
         assert_ne!(changed, events);
         fs::write(day_file, changed).unwrap();
     }
 
-    async fn restarted(&mut self) -> OperatorClient {
-        self.stage.stop_daemon();
-        self.stage.start_daemon_again();
-        client_after_a_restart(&self.stage).await
-    }
-
-    async fn killed_and_started_with_forged(&mut self, forged: &[EventKind]) -> OperatorClient {
-        self.stage.kill_daemon();
-        let lines: String = (1..)
-            .zip(forged)
-            .map(|(place, kind)| format!("{}\n", self.event_nobody_recorded(place, kind.clone())))
-            .collect();
-        self.started_with_lines(&lines).await
-    }
-
     async fn started_with_lines(&mut self, lines: &str) -> OperatorClient {
         self.write_into_the_last_file("jsonl", lines);
-        self.remove_the_ledger();
-        self.remove_the_record_of_the_end();
+        remove_the_ledger(&self.stage);
+        remove_the_record_of_the_end(&self.stage);
         self.stage.start_daemon_again();
         client_after_a_restart(&self.stage).await
-    }
-
-    fn end_of_the_last_step(&self) -> [EventKind; 2] {
-        let events = self.stage.events();
-        let ready_branch = events_named(&events, "branch_checked")
-            .last()
-            .unwrap()
-            .occurrence
-            .kind
-            .clone();
-        [EventKind::StepApproved, ready_branch]
     }
 
     fn assert_the_task_is_open_after_a_while(&self) {
@@ -142,19 +108,6 @@ fn shown_under(number_of_all: &str, lines: &[String]) -> String {
     shown
 }
 
-fn option(id: &str) -> ChosenAnswer {
-    ChosenAnswer::Option(id.to_owned())
-}
-
-async fn accept_the_journal(client: &mut OperatorClient) -> u64 {
-    let number = question_about_the_journal(client).await.number;
-    let answered = soon(client.answer_attention(the_journal(), number, option("accept")))
-        .await
-        .unwrap();
-    assert_eq!(answered, AnsweredAttention::Recorded);
-    number
-}
-
 async fn waits_for_the_answer(client: &mut OperatorClient, task: &TaskAddress) -> bool {
     soon(client.show_task(task))
         .await
@@ -192,7 +145,7 @@ async fn journal_without_a_record_of_its_end_is_accepted_only_by_the_option_acce
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
     approval.stage.kill_daemon();
-    approval.remove_the_record_of_the_end();
+    remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;
     let question = question_about_the_journal(&mut client).await;
@@ -263,7 +216,7 @@ async fn journal_that_differs_from_its_record_is_named_so_in_the_question() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
     approval.stage.kill_daemon();
-    approval.remove_the_ledger();
+    remove_the_ledger(&approval.stage);
     approval.change_the_instruction_in_the_day_file();
 
     approval.stage.start_daemon_again();
@@ -312,7 +265,7 @@ async fn acceptance_of_the_journal_closes_the_foreign_lines_found_beside_it() {
     let first = question_about_the_journal(&mut client).await;
     let written = approval.stage.events().len();
     approval.stage.kill_daemon();
-    approval.remove_the_record_of_the_end();
+    remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;
     let unverified = question_about_the_journal(&mut client).await;
@@ -639,7 +592,7 @@ async fn project_with_an_unverified_journal_takes_no_new_work_while_its_neighbou
     soon(client.abandon_task(&closed)).await.unwrap();
     approval.stage.events_with(2, "copy_script_finished");
     approval.stage.kill_daemon();
-    approval.remove_the_record_of_the_end();
+    remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;
     soon(client.add_remark(ReviewRemark {

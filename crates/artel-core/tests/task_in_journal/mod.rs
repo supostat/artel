@@ -10,7 +10,7 @@ use artel_core::task::{
 };
 use artel_proto::{
     BodyReference, CheckedBranch, ContinuedTask, CopyScript, Event, EventKind, FinishedSync,
-    MessageDelivery, Occurrence, ProviderFailure,
+    MessageDelivery, Occurrence, ProviderFailure, UnverifiedJournalReason,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -135,13 +135,27 @@ impl TaskInJournal {
     }
 
     pub fn ask_the_human_about_the_journal_of_the_project(&mut self) {
-        self.start_of_work = StartOfWork::WaitsForAnAnswerAboutTheJournal;
+        let found_at = self.next_moment();
+        let found = self.record(
+            vec![Occurrence::new(
+                found_at,
+                EventKind::UnverifiedJournalFound {
+                    reason: UnverifiedJournalReason::RecordMissing,
+                    lines: 1,
+                },
+            )],
+            None,
+        )[0]
+        .sequence_number;
+        self.start_of_work = StartOfWork::WaitsForAnAnswerAboutTheJournal { found };
     }
 
     pub fn accept_the_journal_of_the_project(&mut self) -> Vec<Event> {
+        let StartOfWork::WaitsForAnAnswerAboutTheJournal { found } = self.start_of_work else {
+            panic!("nobody asked about the journal: {:?}", self.start_of_work);
+        };
         self.start_of_work = StartOfWork::Allowed;
         let accepted_at = self.next_moment();
-        let found = self.events().last().unwrap().sequence_number;
         self.record(
             vec![Occurrence::new(
                 accepted_at,

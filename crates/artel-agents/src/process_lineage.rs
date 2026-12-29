@@ -1,7 +1,9 @@
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use jiff::Timestamp;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 use super::left_descendants::keeper_of_one_left_behind;
+use super::process_start_time::start_time_of;
 use super::running_processes::{
     is_running, leader_has_ended, process_id, running_processes, session_of,
 };
@@ -63,6 +65,15 @@ impl ProcessLineage {
 
     pub(crate) fn contains(&self, pid: u32) -> bool {
         self.process_and_its_ancestors.contains(&Pid::from_u32(pid))
+    }
+
+    pub(crate) fn saw_a_leader_started_at(&self, pid: u32, started_at: Timestamp) -> bool {
+        let Some(process) = self.system.process(Pid::from_u32(pid)) else {
+            return false;
+        };
+        process.status() != ProcessStatus::Zombie
+            && start_time_of(process) == Some(started_at)
+            && session_of(process.pid()) == Some(pid)
     }
 }
 

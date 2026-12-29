@@ -1,9 +1,8 @@
 mod daemon_stage;
+mod held_sync;
 mod task_client;
 mod task_stage;
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,26 +10,19 @@ use artel_proto::{
     AttentionReason, BranchLag, ChosenAnswer, Event, EventKind, FinishedSync, OperatorClient,
     SyncMethod, TaskAddress, TaskOutcome,
 };
-use daemon_stage::{git, write};
+use daemon_stage::git;
+use held_sync::{
+    STEP_WITH_A_GATE, let_the_sync_pass, stage_with_a_held_sync, wait_until_the_sync_is_held,
+};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
 };
-use task_stage::{
-    SCRIPTED_AGENT, TaskStage, events_named, name_of, names_of, process_is_alive, wait_until,
-};
+use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, names_of, process_is_alive};
 use tokio::time::sleep;
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 const BRANCH_OF_THE_TASK: &str = "task/1-add-the-cursor";
 const REFERENCE_OF_THE_BRANCH: &str = "refs/heads/task/1-add-the-cursor";
-
-const STEP_WITH_A_GATE: &str = r#"
-[[step]]
-id = "implement"
-instruction = "Implement the feature."
-gate = ["test -f feature.txt"]
-base_gate = false
-"#;
 
 const APPROVED_STEP_THEN_ANOTHER_ONE: &str = r#"
 [[step]]
@@ -41,19 +33,6 @@ approve = true
 [[step]]
 id = "polish"
 instruction = "Polish the feature."
-"#;
-
-const SIGNING_PROGRAM_THAT_HOLDS_A_REBASE: &str = r#"#!/bin/sh
-cat > /dev/null
-stage=$(dirname "$0")
-if test -d "$(git rev-parse --git-path rebase-merge)" && ! test -f "$stage/sync-may-pass"; then
-  touch "$stage/sync-is-held"
-  sleep 600
-fi
-echo '[GNUPG:] SIG_CREATED ' >&2
-echo '-----BEGIN PGP SIGNATURE-----'
-echo 'signed by the demo program'
-echo '-----END PGP SIGNATURE-----'
 "#;
 
 const EVENTS_AROUND_A_SYNC: [&str; 8] = [
@@ -80,41 +59,6 @@ fn stage_where_main_gets(file: &str, scenario: &str, steps: &str, sync: &str) ->
         "{sync}\n[worktree]\nsetup = [{commit_to_main:?}]\n"
     ));
     stage
-}
-
-fn stage_with_a_held_sync(settings_of_the_copy: &str) -> TaskStage {
-    let stage = stage_with("work-committed-at-once", STEP_WITH_A_GATE);
-    let commit_to_main = stage.shell_command_committing_into_repository("main.txt", "from main");
-    stage.write_project_config(&format!(
-        "[worktree]\nsetup = [{commit_to_main:?}]\n{settings_of_the_copy}"
-    ));
-    let signing_program = stage.root().join("signing-program");
-    write(&signing_program, SIGNING_PROGRAM_THAT_HOLDS_A_REBASE);
-    fs::set_permissions(&signing_program, fs::Permissions::from_mode(0o755)).unwrap();
-    for (setting, value) in [
-        ("commit.gpgSign", "true"),
-        ("gpg.program", signing_program.to_str().unwrap()),
-    ] {
-        git(&stage.repository(), &["config", setting, value]);
-    }
-    stage
-}
-
-fn wait_until_the_sync_is_held(stage: &TaskStage) -> u32 {
-    let sync_is_held = stage.root().join("sync-is-held");
-    wait_until("the hold of the sync", || sync_is_held.exists());
-    let events = stage.events_with(1, "branch_sync_started");
-    let EventKind::BranchSyncStarted { pid, .. } = events_named(&events, "branch_sync_started")[0]
-        .occurrence
-        .kind
-    else {
-        panic!("{events:#?}");
-    };
-    pid
-}
-
-fn let_the_sync_pass(stage: &TaskStage) {
-    fs::write(stage.root().join("sync-may-pass"), "").unwrap();
 }
 
 fn order_around_the_syncs(events: &[Event]) -> Vec<String> {

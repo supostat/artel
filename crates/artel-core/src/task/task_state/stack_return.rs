@@ -73,6 +73,12 @@ impl TaskState {
         self.stack_return.is_some() || self.unreturned_stack.is_some()
     }
 
+    pub(super) fn number_of_the_restore(&self) -> Option<u64> {
+        self.stack_return
+            .as_ref()
+            .map(|stack_return| stack_return.number)
+    }
+
     pub(super) fn effects_of_the_restore(&self) -> Vec<Effect> {
         let Some(stack_return) = &self.stack_return else {
             return Vec::new();

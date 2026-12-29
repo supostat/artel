@@ -26,6 +26,8 @@ pub enum JournalError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("event {last} of project `{project}` leaves no number for the next event")]
+    NoNumberIsLeft { project: String, last: u64 },
     #[error("body reference {reference:?} points outside the body store")]
     BodyReferenceOutsideStore { reference: String },
     #[error("the text {reference} is not known to the journal")]

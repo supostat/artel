@@ -26,6 +26,7 @@ impl Daemon {
         let point = task_restore.to;
         let run = self.run(&task)?;
         run.state.refuse_a_restore().map_err(DaemonError::from)?;
+        self.refuse_a_task_with_unfinished_work_of_an_unverified_line(&task)?;
         if run.has_a_turn_or_work_in_progress() {
             return Err(DaemonError::TaskIsBusy { task }.into());
         }
@@ -58,7 +59,7 @@ impl Daemon {
         point: RestorePoint,
         moment: StackMoment,
     ) -> Result<Restoration, DaemonError> {
-        let restoring_event = self.journal(&task.project)?.last_sequence_number() + 1;
+        let restoring_event = self.journal(&task.project)?.number_of_the_next_event()?;
         self.handle(task, TaskCommand::RequestRestore { to: point }, None)?;
         self.let_the_task_move_again(task);
         Ok(restoration_of(
@@ -77,7 +78,7 @@ impl Daemon {
         point: RestorePoint,
         reason: ReasonToLeaveTheStack,
     ) -> Result<Restoration, DaemonError> {
-        let saving_event = self.journal(&task.project)?.last_sequence_number() + 1;
+        let saving_event = self.journal(&task.project)?.number_of_the_next_event()?;
         let commit_before_the_restore = copy.restore(checkpoint_at(point), saving_event, branch)?;
         let restoration =
             restoration_of(task, point, saving_event, StackFate::LeftAsItWas { reason });

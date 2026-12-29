@@ -970,6 +970,66 @@ fn restore_asked_for_on_a_pause_goes_to_its_end() {
 }
 
 #[test]
+fn every_part_of_a_restore_asked_for_by_an_unverified_line_waits_for_the_answer() {
+    let mut saving_the_stack = task_after_two_turns();
+    request_the_restore(&mut saving_the_stack, BEFORE_THE_SECOND_TURN);
+
+    for mut task in [
+        saving_the_stack,
+        task_that_returns_its_files(),
+        task_that_returns_its_stack(),
+    ] {
+        let awaited = task.only_effect();
+        task.ask_the_human_about_the_journal_of_the_project();
+        task.restart_the_daemon();
+
+        assert_eq!(task.only_effect(), awaited);
+        assert!(task.holds_back_its_only_effect(), "{awaited:?}");
+        task.accept_the_journal_of_the_project();
+        assert_eq!(task.only_effect(), awaited);
+        assert!(!task.holds_back_its_only_effect(), "{awaited:?}");
+    }
+}
+
+#[test]
+fn restore_asked_for_after_the_question_about_the_journal_goes_to_its_end() {
+    let mut task = task_after_two_turns();
+    task.ask_the_human_about_the_journal_of_the_project();
+
+    request_the_restore(&mut task, BEFORE_THE_SECOND_TURN);
+    for finish_the_part in [
+        save_the_stack_before_the_restore,
+        |task: &mut TaskInJournal| {
+            return_the_files(task);
+        },
+        |task: &mut TaskInJournal| {
+            return_the_stack(task);
+        },
+    ] {
+        assert!(!task.holds_back_its_only_effect());
+        finish_the_part(&mut task);
+    }
+
+    assert!(!task.state().holds_the_step_for_a_restore());
+}
+
+#[test]
+fn stack_the_human_returns_again_waits_when_its_restore_was_asked_for_by_an_unverified_line() {
+    let mut task = task_with_an_unreturned_stack();
+    task.ask_the_human_about_the_journal_of_the_project();
+
+    answer_the_only_item(&mut task, DecisionOption::RETRY);
+
+    assert!(matches!(
+        task.only_effect(),
+        Effect::ReturnStackState { .. }
+    ));
+    assert!(task.holds_back_its_only_effect());
+    task.accept_the_journal_of_the_project();
+    assert!(!task.holds_back_its_only_effect());
+}
+
+#[test]
 fn finished_step_does_not_close_the_task_while_the_restore_is_not_over() {
     let mut task = task_created_with(STACK_WITH_A_STATE, ONLY_STEP);
     save_the_stack_of_the_step(&mut task);

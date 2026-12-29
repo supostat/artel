@@ -16,5 +16,6 @@ pub(super) enum Activity {
     },
     Closed {
         outcome: TaskOutcome,
+        by_event: u64,
     },
 }

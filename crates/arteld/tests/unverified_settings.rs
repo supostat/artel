@@ -4,19 +4,20 @@ mod living_agent;
 mod task_client;
 mod task_stage;
 
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::PathBuf;
+use std::fs;
 
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::SharedConfig;
 use artel_proto::{
-    AttentionSubject, ChosenAnswer, Event, EventKind, ListedAttention, Occurrence, OperatorClient,
+    AttentionSubject, ChosenAnswer, EventKind, ListedAttention, Occurrence, OperatorClient,
     UnverifiedJournalReason,
 };
 use daemon_stage::{DaemonStage, write};
 use jiff::Timestamp;
-use journal_stage::{items_about, question_about_the_journal, the_journal};
+use journal_stage::{
+    directory_of_the_journal, forge, items_about, question_about_the_journal,
+    remove_the_record_of_the_end, the_journal,
+};
 use living_agent::{
     AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, StageWithALivingAgent, asked, options_of,
 };
@@ -37,47 +38,6 @@ const PLANTED_BORDER: EventKind = EventKind::UnverifiedJournalFound {
 };
 
 impl StageWithALivingAgent {
-    fn journal_directory_of(&self, project: &str) -> PathBuf {
-        self.stage
-            .stage
-            .data_directory()
-            .join("projects")
-            .join(project)
-            .join("journal")
-    }
-
-    fn forget_the_end_of_the_journal(&self) {
-        fs::remove_file(self.stage.stage.daemon_record().end_of_the_journal(PROJECT)).unwrap();
-    }
-
-    fn last_file_of_the_journal(&self, extension: &str) -> PathBuf {
-        fs::read_dir(self.journal_directory_of(PROJECT))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|file| file.extension().is_some_and(|found| found == extension))
-            .max()
-            .unwrap()
-    }
-
-    fn forge(&self, forged: impl IntoIterator<Item = Occurrence>) {
-        let last_number = self.stage.events().last().unwrap().sequence_number;
-        let lines: String = (last_number + 1..)
-            .zip(forged)
-            .map(|(number, occurrence)| {
-                let event = Event::new(number, PROJECT, occurrence, None);
-                format!("{}\n", serde_json::to_string(&event).unwrap())
-            })
-            .collect();
-        fs::remove_file(self.last_file_of_the_journal("ledger")).unwrap();
-        File::options()
-            .append(true)
-            .open(self.last_file_of_the_journal("jsonl"))
-            .unwrap()
-            .write_all(lines.as_bytes())
-            .unwrap();
-        self.forget_the_end_of_the_journal();
-    }
-
     fn occurrence_of(&self, kind: EventKind) -> Occurrence {
         Occurrence {
             config_revision: Some(self.stage.stage.data_revision()),
@@ -105,7 +65,7 @@ impl StageWithALivingAgent {
             .into_iter()
             .map(|kind| self.occurrence_of(kind))
             .collect();
-        self.forge(forged);
+        forge(&self.stage, forged);
         let mut client = self.started_again().await;
         asked(&mut client).await
     }
@@ -263,10 +223,13 @@ async fn forged_name_of_an_agent_is_shown_with_its_control_characters() {
         .occurrence
         .clone();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    living.forge([Occurrence {
-        agent: Some("x\u{1b}[2J\nsettings".to_owned()),
-        ..started_agent
-    }]);
+    forge(
+        &living.stage,
+        [Occurrence {
+            agent: Some("x\u{1b}[2J\nsettings".to_owned()),
+            ..started_agent
+        }],
+    );
 
     let mut client = living.started_again().await;
     let question = asked(&mut client).await.question;
@@ -282,7 +245,7 @@ async fn kill_right_after_the_start_does_not_take_the_question_away() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
     let mut journal = living.stage.stage.open_journal_of(PROJECT);
     journal
         .append(living.occurrence_of(EventKind::DaemonStarted { keeps_ledger: true }))
@@ -301,7 +264,7 @@ async fn clean_stop_in_the_verified_journal_of_a_neighbour_is_enough() {
     let mut living = stage_with_a_neighbour().await;
     living.stage.stop_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
 
     let mut client = living.started_again().await;
 
@@ -319,7 +282,7 @@ async fn settings_nobody_changed_are_recorded_anew_without_a_question() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     let revision = living.stage.stage.data_revision();
     living.stage.kill_daemon();
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
 
     let mut client = living.started_again().await;
 
@@ -371,10 +334,13 @@ async fn verified_journal_of_a_neighbour_is_stronger_than_a_line_from_the_future
         living.acceptance_of_the_files_on_the_disk(),
         living.occurrence_of(EventKind::DaemonStopped),
     ];
-    living.forge(forged.map(|occurrence| Occurrence {
-        time: in_the_future,
-        ..occurrence
-    }));
+    forge(
+        &living.stage,
+        forged.map(|occurrence| Occurrence {
+            time: in_the_future,
+            ..occurrence
+        }),
+    );
 
     let mut client = living.started_again().await;
 
@@ -414,7 +380,7 @@ async fn removed_journal_of_the_only_project_leaves_the_files_to_be_accepted() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    fs::remove_dir_all(living.journal_directory_of(PROJECT)).unwrap();
+    fs::remove_dir_all(directory_of_the_journal(&living.stage, PROJECT)).unwrap();
 
     let mut client = living.started_again().await;
     let question = asked(&mut client).await;
@@ -438,7 +404,7 @@ async fn removed_journal_is_noticed_beside_the_verified_one_of_a_neighbour() {
     let mut living = stage_with_a_neighbour().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    fs::remove_dir_all(living.journal_directory_of(PROJECT)).unwrap();
+    fs::remove_dir_all(directory_of_the_journal(&living.stage, PROJECT)).unwrap();
 
     let mut client = living.started_again().await;
 
@@ -451,13 +417,13 @@ async fn files_accepted_after_a_loss_are_recorded_whole() {
     living.stage.kill_daemon();
     fs::remove_dir_all(living.stage.stage.data_directory().join(".git")).unwrap();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
     let mut client = living.started_again().await;
     let question = asked(&mut client).await;
     accept_the_changed_files(&mut client).await;
 
     living.stage.kill_daemon();
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
     let mut client = living.started_again().await;
 
     assert_eq!(options_of(&question), ["accept"]);
@@ -468,7 +434,7 @@ async fn files_accepted_after_a_loss_are_recorded_whole() {
 async fn edit_made_after_the_journal_was_accepted_can_be_reverted() {
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
-    living.forget_the_end_of_the_journal();
+    remove_the_record_of_the_end(&living.stage);
     let mut client = living.started_again().await;
     accept_the_journal(&mut client).await;
     created_task(&mut client, "feature").await;

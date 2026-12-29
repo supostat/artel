@@ -11,7 +11,10 @@ use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, ChosenAnswer, Event, EventFeed, EventKind,
     ListedAttention, MessageDelivery, Occurrence, TaskOutcome, UnverifiedJournalReason,
 };
-use journal_stage::{StageWithAnApproval, items_about, question_about_the_journal, the_journal};
+use journal_stage::{
+    StageWithAnApproval, items_about, last_file_of_the_journal, question_about_the_journal,
+    the_journal,
+};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
     soon,
@@ -32,7 +35,7 @@ impl StageWithAnApproval {
             worktrees.join("foreign-line-is-written").exists()
         });
         assert!(
-            fs::read_to_string(self.last_file_of_the_journal("jsonl"))
+            fs::read_to_string(last_file_of_the_journal(&self.stage, "jsonl"))
                 .unwrap()
                 .ends_with(&format!("{line}\n"))
         );
@@ -70,7 +73,7 @@ impl StageWithAnApproval {
         );
         assert_eq!(self.stage.body_text(found), format!("{line}\n"));
         assert_eq!(
-            fs::read_to_string(self.last_file_of_the_journal("foreign")).unwrap(),
+            fs::read_to_string(last_file_of_the_journal(&self.stage, "foreign")).unwrap(),
             format!("{line}\n")
         );
         events
@@ -366,7 +369,7 @@ async fn approval_beside_a_ledger_removed_before_a_kill_changes_nothing() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
     let line = approval.approval_nobody_gave();
-    let ledger = approval.last_file_of_the_journal("ledger");
+    let ledger = last_file_of_the_journal(&approval.stage, "ledger");
     fs::remove_file(&ledger).unwrap();
     approval.let_the_agent_write_in_the_background(&line);
 
@@ -381,7 +384,7 @@ async fn approval_beside_a_ledger_removed_before_a_kill_changes_nothing() {
     assert!(events_named(&events, "step_approved").is_empty());
     assert!(events_named(&events, "unverified_journal_found").is_empty());
     assert_eq!(
-        fs::read_to_string(approval.last_file_of_the_journal("foreign")).unwrap(),
+        fs::read_to_string(last_file_of_the_journal(&approval.stage, "foreign")).unwrap(),
         format!("{line}\n")
     );
     let question = question_about_the_journal(&mut client).await;

@@ -1,6 +1,7 @@
 use artel_proto::{EventKind, Occurrence};
 use jiff::Timestamp;
 
+use super::super::activity::Activity;
 use super::super::pending_leave::PendingLeave;
 use super::super::step_phase::StepPhase;
 use super::super::{Effect, StartOfWork, TaskCommandRefusal};
@@ -12,13 +13,34 @@ impl TaskState {
     }
 
     pub fn holds_back(&self, effect: &Effect, start_of_work: StartOfWork) -> bool {
+        if let Some(ordering_event) = self.event_that_ordered(effect) {
+            return start_of_work.waits_for_an_answer_about_the_event(ordering_event);
+        }
         let begins_no_work = matches!(
             effect,
-            Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. } | Effect::FoldCopy
+            Effect::CancelTurn { .. } | Effect::WaitForTheProvider { .. }
         );
-        self.new_work_waits(start_of_work)
-            && !begins_no_work
-            && !self.holds_the_step_for_a_restore()
+        self.new_work_waits(start_of_work) && !begins_no_work
+    }
+
+    pub fn holds_back_what_an_unverified_line_began(&self, start_of_work: StartOfWork) -> bool {
+        self.pending_effects()
+            .iter()
+            .filter_map(|effect| self.event_that_ordered(effect))
+            .any(|event| start_of_work.waits_for_an_answer_about_the_event(event))
+    }
+
+    fn event_that_ordered(&self, unfinished: &Effect) -> Option<u64> {
+        match (unfinished, &self.activity) {
+            (Effect::FoldCopy, Activity::Closed { by_event, .. }) => Some(*by_event),
+            (
+                Effect::SaveStackState { .. }
+                | Effect::ReturnFiles { .. }
+                | Effect::ReturnStackState { .. },
+                _,
+            ) => self.number_of_the_restore(),
+            _ => None,
+        }
     }
 
     pub(super) fn new_work_waits(&self, start_of_work: StartOfWork) -> bool {
@@ -26,7 +48,11 @@ impl TaskState {
     }
 
     pub(super) fn closing_waits(&self, start_of_work: StartOfWork) -> bool {
-        self.paused || start_of_work == StartOfWork::WaitsForAnAnswerAboutTheJournal
+        self.paused
+            || matches!(
+                start_of_work,
+                StartOfWork::WaitsForAnAnswerAboutTheJournal { .. }
+            )
     }
 
     pub fn skips_its_last_step_after_the_pause(&self) -> bool {

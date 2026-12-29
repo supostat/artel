@@ -44,6 +44,12 @@ impl OpenJournalQuestion {
             .find_map(JournalFinding::unverified_journal)
     }
 
+    pub fn end_the_survivors(&self) {
+        if let Some(lines) = &self.lines_taken_without_a_check {
+            lines.processes.end_the_survivors();
+        }
+    }
+
     fn findings_from_the_last(&self) -> impl Iterator<Item = &JournalFinding> {
         self.findings.iter().rev()
     }

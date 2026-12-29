@@ -151,6 +151,10 @@ impl Journal {
         self.last_sequence_number
     }
 
+    pub fn number_of_the_next_event(&self) -> Result<u64, JournalError> {
+        self.number_after(self.last_sequence_number)
+    }
+
     pub fn read_body(&self, reference: &BodyReference) -> Result<Vec<u8>, JournalError> {
         self.body_store.read(reference)
     }
@@ -188,7 +192,7 @@ impl Journal {
         let time = occurrence.time;
         let day = self.day_of_an_event_at(time);
         self.put_in_order(BTreeSet::from([day]), time)?;
-        let sequence_number = self.last_sequence_number + 1;
+        let sequence_number = self.number_of_the_next_event()?;
         let (written, finding) =
             self.event_with_its_text(day, sequence_number, occurrence, body)?;
         let known_event = written.known();
@@ -435,7 +439,7 @@ impl Journal {
         let mut sequence_number = self.last_sequence_number;
         let mut events = Vec::new();
         while let Some(Finding { kind, text }) = findings.pop_front() {
-            sequence_number += 1;
+            sequence_number = self.number_after(sequence_number)?;
             let (written, finding_about_its_text) = self.event_with_its_text(
                 day,
                 sequence_number,
@@ -466,6 +470,14 @@ impl Journal {
         self.waiting_findings.clear();
         self.events_about_the_findings.extend(events);
         Ok(())
+    }
+
+    fn number_after(&self, last: u64) -> Result<u64, JournalError> {
+        last.checked_add(1)
+            .ok_or_else(|| JournalError::NoNumberIsLeft {
+                project: self.project.clone(),
+                last,
+            })
     }
 
     fn day_of_an_event_at(&self, time: Timestamp) -> Date {

@@ -311,7 +311,7 @@ impl TaskState {
 
     pub fn outcome(&self) -> Option<TaskOutcome> {
         match self.activity {
-            Activity::Closed { outcome } => Some(outcome),
+            Activity::Closed { outcome, .. } => Some(outcome),
             _ => None,
         }
     }
@@ -464,7 +464,9 @@ impl TaskState {
             EventKind::StepsChanged { steps } => self.change_steps(steps, sequence_number),
             EventKind::TaskPaused => self.pause(),
             EventKind::TaskResumed => self.resume(),
-            EventKind::TaskClosed { outcome, .. } => self.close(*outcome, occurrence.time),
+            EventKind::TaskClosed { outcome, .. } => {
+                self.close(*outcome, occurrence.time, sequence_number);
+            }
             EventKind::CopyCreated {
                 branch,
                 base_branch,
@@ -953,7 +955,7 @@ impl TaskState {
         };
     }
 
-    fn close(&mut self, outcome: TaskOutcome, closed_at: Timestamp) {
+    fn close(&mut self, outcome: TaskOutcome, closed_at: Timestamp, by_event: u64) {
         let closes_the_task = match self.activity {
             Activity::Closing { outcome: awaited } => {
                 awaited == outcome || outcome == TaskOutcome::Abandoned
@@ -965,7 +967,7 @@ impl TaskState {
             return;
         }
         self.agent_milliseconds = self.agent_milliseconds_until(closed_at);
-        self.activity = Activity::Closed { outcome };
+        self.activity = Activity::Closed { outcome, by_event };
         self.paused = false;
         self.forget_the_restore();
         self.stack_state = None;

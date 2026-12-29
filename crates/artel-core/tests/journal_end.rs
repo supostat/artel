@@ -477,6 +477,44 @@ fn journal_without_its_end_is_accepted_as_unverified_and_said_once() {
 }
 
 #[test]
+fn numbers_of_an_unverified_journal_never_start_over() {
+    let journal_with_a_line_numbered = |number: u64| {
+        let written = WrittenProject::with_two_events_in_each_of_two_days();
+        written.project.remove_the_ledgers();
+        fs::remove_file(written.project.journal_end()).unwrap();
+        let line = APPROVAL_NOBODY_GAVE.replace("\"seq\":5", &format!("\"seq\":{number}"));
+        add_to(&written.project.day_file(NEXT_DAY), &format!("{line}\n"));
+        written.project
+    };
+
+    let without_a_number_for_the_finding = journal_with_a_line_numbered(u64::MAX);
+    let refusal = without_a_number_for_the_finding
+        .try_to_open_journal_at(REOPENED_AT)
+        .err()
+        .unwrap()
+        .to_string();
+    let with_the_last_number_left = journal_with_a_line_numbered(u64::MAX - 1);
+    let mut journal = with_the_last_number_left.open_journal_at(REOPENED_AT);
+    let found = journal.read_after(u64::MAX - 1).unwrap();
+    let refusal_of_the_next_event = journal
+        .append(agent_message_at(REOPENED_AT))
+        .unwrap_err()
+        .to_string();
+
+    let no_number_is_left = format!(
+        "event {} of project `demo` leaves no number for the next event",
+        u64::MAX
+    );
+    assert_eq!(refusal, no_number_is_left);
+    assert_eq!(
+        kinds(&found),
+        [unverified(UnverifiedJournalReason::RecordMissing, 5)]
+    );
+    assert_eq!(found[0].sequence_number, u64::MAX);
+    assert_eq!(refusal_of_the_next_event, no_number_is_left);
+}
+
+#[test]
 fn line_changed_in_the_middle_of_both_files_makes_the_journal_unverified() {
     let written = WrittenProject::with_two_events_in_each_of_two_days();
     for file in [written.project.ledger(DAY), written.project.day_file(DAY)] {

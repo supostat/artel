@@ -276,6 +276,7 @@ impl Daemon {
         &self,
         task_with_the_copy: &TaskAddress,
     ) -> Option<Timestamp> {
+        let start_of_work = self.start_of_work_in(&task_with_the_copy.project);
         let closings: Option<Vec<Timestamp>> = self
             .tasks
             .iter()
@@ -288,7 +289,7 @@ impl Daemon {
                             .map(ContinuedTask::task_with_the_copy)
                             == Some(task_with_the_copy.task))
             })
-            .map(|(_, run)| run.closing_with_nothing_left_to_do())
+            .map(|(_, run)| run.closing_with_nothing_left_to_do(start_of_work))
             .collect();
         closings?.into_iter().max()
     }

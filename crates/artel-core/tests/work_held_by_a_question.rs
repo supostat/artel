@@ -214,6 +214,20 @@ fn human_abandons_a_task_whose_closing_waits_for_the_answer_about_the_journal() 
 }
 
 #[test]
+fn copy_of_a_task_closed_by_an_unverified_line_is_folded_only_after_the_journal_is_accepted() {
+    let mut task = task_on_its_last_step();
+    task.handle(TaskCommand::Abandon);
+    task.ask_the_human_about_the_journal_of_the_project();
+    task.restart_the_daemon();
+
+    assert_eq!(task.only_effect(), Effect::FoldCopy);
+    assert!(task.holds_back_its_only_effect());
+    task.accept_the_journal_of_the_project();
+    assert_eq!(task.only_effect(), Effect::FoldCopy);
+    assert!(!task.holds_back_its_only_effect());
+}
+
+#[test]
 fn human_returns_to_an_earlier_step_before_the_journal_is_accepted() {
     let mut task = task_whose_closing_waits_for_the_answer_about_the_journal();
 

@@ -1,11 +1,13 @@
 use artel_proto::{Event, EventKind};
 
+use crate::processes_named_without_a_check::ProcessesNamedWithoutACheck;
 use crate::unverified_journal::UnverifiedJournal;
 
 const LONGEST_SHOWN_PART: usize = 10;
 
 pub struct LinesTakenWithoutACheck {
     pub found_by_event: u64,
+    pub processes: ProcessesNamedWithoutACheck,
     number_of_all: usize,
     last: Vec<Event>,
 }
@@ -15,13 +17,15 @@ impl LinesTakenWithoutACheck {
         let place_of_the_border = events
             .iter()
             .rposition(|event| UnverifiedJournal::told_by(event).is_some())?;
-        let telling: Vec<&Event> = events[..place_of_the_border]
+        let taken_without_a_check = &events[..place_of_the_border];
+        let telling: Vec<&Event> = taken_without_a_check
             .iter()
             .filter(|event| tells_of_a_decision_or_a_stop(event))
             .collect();
         let first_shown = telling.len().saturating_sub(LONGEST_SHOWN_PART);
         Some(Self {
             found_by_event: events[place_of_the_border].sequence_number,
+            processes: ProcessesNamedWithoutACheck::among(taken_without_a_check),
             number_of_all: telling.len(),
             last: telling[first_shown..].iter().copied().cloned().collect(),
         })

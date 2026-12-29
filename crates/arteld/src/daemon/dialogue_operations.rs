@@ -184,6 +184,7 @@ impl Daemon {
             return Err(DaemonError::CopyOfOpenTask { task }.into());
         }
         self.refuse_a_copy_that_is_being_removed(&task)?;
+        self.refuse_a_task_with_unfinished_work_of_an_unverified_line(&task)?;
         if run.teardown_is_not_over() {
             return Err(DaemonError::TaskIsBusy { task }.into());
         }

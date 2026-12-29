@@ -212,8 +212,13 @@ impl Daemon {
         if run.work.is_some() || run.stalled.is_some() {
             return Ok(None);
         }
-        if let Some(after_event) = run.history.unfinished_sync() {
-            return Ok(Some(NewWork::UndoingOfTheSync { after_event }));
+        if run.holds_back_the_undoing_of_its_sync(start_of_work) {
+            return Ok(None);
+        }
+        if let Some(sync) = run.history.unfinished_sync() {
+            return Ok(Some(NewWork::UndoingOfTheSync {
+                after_event: sync.after_event,
+            }));
         }
         Ok(awaited_effect
             .filter(|effect| !run.state.holds_back(effect, start_of_work))
