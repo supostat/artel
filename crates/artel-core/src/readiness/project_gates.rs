@@ -1,6 +1,6 @@
 use artel_proto::UnreadableSource;
 
-use crate::data_directory::ProjectDirectory;
+use crate::data_directory::{AcceptedFiles, ProjectDirectory};
 use crate::settings::{Roles, SettingsError};
 use crate::workflow::WorkflowTemplate;
 
@@ -13,11 +13,13 @@ pub struct ProjectGates {
 impl ProjectGates {
     pub fn read(
         project_directory: &ProjectDirectory,
+        accepted_files: &AcceptedFiles,
         roles: &Roles,
     ) -> Result<Self, SettingsError> {
         let mut gates = Self::default();
-        for name in WorkflowTemplate::names_in_the_project(project_directory)? {
-            match WorkflowTemplate::of_the_project(&name, project_directory, roles) {
+        for name in WorkflowTemplate::names_in_the_project(project_directory, accepted_files)? {
+            match WorkflowTemplate::of_the_project(&name, project_directory, accepted_files, roles)
+            {
                 Ok(template) => {
                     for command in template.base_gate() {
                         if !gates.commands.contains(&command) {

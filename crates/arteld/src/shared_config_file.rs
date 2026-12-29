@@ -1,9 +1,7 @@
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
 
-use artel_core::settings::SharedSettings;
-use sha2::{Digest, Sha256};
+use artel_core::settings::SharedConfig;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::daemon_error::DaemonError;
@@ -12,34 +10,28 @@ const PROJECTS_SECTION: &str = "projects";
 const PATH_FIELD: &str = "path";
 const SUFFIX_OF_THE_UNFINISHED_COPY: &str = "writing";
 
-pub struct SharedConfigFile {
-    path: PathBuf,
+pub struct SharedConfigFile<'accepted> {
+    accepted: &'accepted SharedConfig,
 }
 
-impl SharedConfigFile {
-    pub fn in_directory(config_directory: &Path) -> Self {
-        Self {
-            path: SharedSettings::config_file_in(config_directory),
-        }
+impl<'accepted> SharedConfigFile<'accepted> {
+    pub fn holding(accepted: &'accepted SharedConfig) -> Self {
+        Self { accepted }
     }
 
-    pub fn sha256(&self) -> Result<Option<String>, DaemonError> {
-        let Some(text) = self.text()? else {
-            return Ok(None);
-        };
-        let digest = Sha256::digest(text.as_bytes());
-        Ok(Some(
-            digest.iter().map(|byte| format!("{byte:02x}")).collect(),
-        ))
-    }
-
-    pub fn register_project(&self, name: &str, repository: &str) -> Result<(), DaemonError> {
+    pub fn register_project(
+        &self,
+        name: &str,
+        repository: &str,
+    ) -> Result<SharedConfig, DaemonError> {
+        let file = self.accepted.file();
         let mut document = self
+            .accepted
             .text()?
             .unwrap_or_default()
             .parse::<DocumentMut>()
             .map_err(|source| DaemonError::SharedConfigSyntax {
-                file: self.path.clone(),
+                file: file.to_owned(),
                 source,
             })?;
         let projects = document
@@ -47,33 +39,28 @@ impl SharedConfigFile {
             .or_insert_with(section_named_only_by_its_subsections)
             .as_table_like_mut()
             .ok_or_else(|| DaemonError::ProjectsAreNotATable {
-                file: self.path.clone(),
+                file: file.to_owned(),
             })?;
         let mut project = Table::new();
         project.insert(PATH_FIELD, value(repository));
         projects.insert(name, Item::Table(project));
-        self.replace_with(&document.to_string())
-    }
-
-    fn text(&self) -> Result<Option<String>, DaemonError> {
-        match fs::read_to_string(&self.path) {
-            Ok(text) => Ok(Some(text)),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(DaemonError::io(&self.path)(source)),
-        }
+        let text = document.to_string();
+        self.replace_with(&text)?;
+        Ok(self.accepted.rewritten_as(text))
     }
 
     fn replace_with(&self, text: &str) -> Result<(), DaemonError> {
-        let file_behind_the_links = match fs::canonicalize(&self.path) {
+        let file = self.accepted.file();
+        let file_behind_the_links = match fs::canonicalize(file) {
             Ok(file_behind_the_links) => file_behind_the_links,
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                if let Some(config_directory) = self.path.parent() {
+                if let Some(config_directory) = file.parent() {
                     fs::create_dir_all(config_directory)
                         .map_err(DaemonError::io(config_directory))?;
                 }
-                self.path.clone()
+                file.to_owned()
             }
-            Err(source) => return Err(DaemonError::io(&self.path)(source)),
+            Err(source) => return Err(DaemonError::io(file)(source)),
         };
         let unfinished_copy =
             file_behind_the_links.with_added_extension(SUFFIX_OF_THE_UNFINISHED_COPY);

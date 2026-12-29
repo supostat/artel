@@ -1,3 +1,4 @@
+mod instruction_source;
 mod step;
 mod step_plan;
 mod step_source;

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Component, Path};
 
 use artel_proto::{Approval, StepMode, TaskStep};
@@ -52,7 +51,7 @@ impl Step {
             _ => instruction_text(
                 declared_instruction,
                 section.location_of("instruction"),
-                source.directory,
+                source,
             )?,
         };
         let mode = match section.take_text("mode")?.as_deref() {
@@ -212,7 +211,7 @@ fn commands_of_the_condition(section: &mut TableReader<'_>) -> Result<Vec<String
 fn instruction_text(
     declared: String,
     location: FieldLocation,
-    directory: &Path,
+    source: &StepSource<'_>,
 ) -> Result<String, SettingsError> {
     if !names_markdown_file(&declared) {
         return Ok(declared);
@@ -224,12 +223,15 @@ fn instruction_text(
             expected: "text or a path to a Markdown file next to this one",
         });
     }
-    let instruction_file = directory.join(path_from_the_directory);
-    fs::read_to_string(&instruction_file).map_err(|source| SettingsError::UnreadableInstruction {
-        location,
-        path: instruction_file,
-        source,
-    })
+    let instruction_file = source.directory.join(path_from_the_directory);
+    source
+        .instructions
+        .text_of(&instruction_file)
+        .map_err(|source| SettingsError::UnreadableInstruction {
+            location,
+            path: instruction_file,
+            source,
+        })
 }
 
 fn names_markdown_file(declared: &str) -> bool {

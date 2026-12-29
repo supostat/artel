@@ -66,19 +66,15 @@ export PATH
 exec git "$@"
 "#;
 
-const GIT_AFTER_WHOSE_SECOND_LOOK_THE_KEY_IS_WRITTEN: &str = r#"stage=$(dirname "$(dirname "$0")")
+const GIT_DURING_WHOSE_ANSWER_THE_KEY_IS_WRITTEN: &str = r#"stage=$(dirname "$(dirname "$0")")
 PATH=${PATH#*:}
 export PATH
 case "$*" in
-  *"rev-parse HEAD")
-    git "$@"
-    echo look >> "$stage/looks-at-the-settings"
-    if [ "$(wc -l < "$stage/looks-at-the-settings")" -eq 2 ]; then
-      printf '[worktree]\nkeep_days = 1\n' > "$stage/data/projects/web/config.toml"
-    fi
+  *"cat-file --batch")
+    printf '[worktree]\nkeep_days = 1\n' > "$stage/data/projects/web/config.toml"
     ;;
-  *) exec git "$@" ;;
 esac
+exec git "$@"
 "#;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -675,7 +671,7 @@ async fn key_written_while_the_daemon_looks_at_the_settings_leaves_its_hour_too(
     closed_task(&stage, &mut client).await;
     stage
         .stage
-        .write_program("git", GIT_AFTER_WHOSE_SECOND_LOOK_THE_KEY_IS_WRITTEN);
+        .write_program("git", GIT_DURING_WHOSE_ANSWER_THE_KEY_IS_WRITTEN);
 
     let mut client = client_after_seconds_without_the_daemon(&mut stage, 3 * DAY).await;
     let key_was_written_at_the_start = fs::read_to_string(

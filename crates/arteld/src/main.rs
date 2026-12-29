@@ -33,6 +33,7 @@ mod finished_step;
 mod hidden_command;
 mod led_readiness_check;
 mod measured_run;
+mod new_work;
 mod operator_server;
 mod operator_socket;
 mod place_of_the_refusal;

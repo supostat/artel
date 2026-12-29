@@ -172,6 +172,14 @@ fn refusals_among(events: &[Event]) -> Vec<Value> {
         .collect()
 }
 
+fn events_until_the_last_refusal(events: &[Event]) -> &[Event] {
+    let last_refusal = events
+        .iter()
+        .rposition(|event| operation_of(event).is_some())
+        .unwrap();
+    &events[..=last_refusal]
+}
+
 fn refusal_of_the_agent(operation: &str) -> Value {
     json!([operation, 1, "implement", "implement", SCRIPTED_AGENT])
 }
@@ -267,7 +275,7 @@ fn agent_without_its_name_is_refused_every_operation_and_its_step_waits_for_the_
     );
     assert!(events_named(&events, "step_approved").is_empty());
     assert_eq!(
-        events_named(&events, "settings_changed").len(),
+        events_named(events_until_the_last_refusal(&events), "settings_changed").len(),
         settings_changed_before,
         "a refused operation read the settings"
     );

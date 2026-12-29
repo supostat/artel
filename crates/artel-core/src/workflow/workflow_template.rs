@@ -1,11 +1,10 @@
 use std::ffi::OsStr;
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::Step;
+use super::instruction_source::InstructionSource;
 use super::step_source::StepSource;
-use crate::data_directory::{DataDirectory, ProjectDirectory};
+use crate::data_directory::{AcceptedFiles, ProjectDirectory};
 use crate::settings::{Roles, SettingsError, TableReader};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +18,7 @@ impl WorkflowTemplate {
     pub fn find(
         name: &str,
         project_directory: &ProjectDirectory,
-        data_directory: &DataDirectory,
+        accepted_files: &AcceptedFiles,
         roles: &Roles,
     ) -> Result<Self, SettingsError> {
         if !is_single_file_name(name) {
@@ -27,49 +26,32 @@ impl WorkflowTemplate {
                 name: name.to_owned(),
             });
         }
-        let file_name = format!("{name}.toml");
         let directories_in_search_order = [
             project_directory.workflows_directory(),
-            data_directory.workflows_directory(),
+            accepted_files.data_directory().workflows_directory(),
         ];
         for template_directory in &directories_in_search_order {
-            let template_file = template_directory.join(&file_name);
-            if template_file
-                .try_exists()
-                .map_err(SettingsError::io(&template_file))?
+            if let Some(template) =
+                Self::in_directory(template_directory, name, accepted_files, roles)?
             {
-                return Self::read(name, &template_file, template_directory, roles);
+                return Ok(template);
             }
         }
-        Err(SettingsError::TemplateNotFound {
-            name: name.to_owned(),
-            searched: directories_in_search_order
-                .iter()
-                .map(|template_directory| template_directory.join(&file_name))
-                .collect(),
-        })
+        Err(Self::not_found(name, &directories_in_search_order))
     }
 
     pub fn names_in_the_project(
         project_directory: &ProjectDirectory,
+        accepted_files: &AcceptedFiles,
     ) -> Result<Vec<String>, SettingsError> {
         let template_directory = project_directory.workflows_directory();
-        let entries = match fs::read_dir(&template_directory) {
-            Ok(entries) => entries,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => return Err(SettingsError::io(&template_directory)(source)),
-        };
-        let mut names = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(SettingsError::io(&template_directory))?;
-            if let Some(name) = entry
-                .file_name()
-                .to_str()
-                .and_then(|file_name| file_name.strip_suffix(".toml"))
-            {
-                names.push(name.to_owned());
-            }
-        }
+        let mut names: Vec<String> = accepted_files
+            .names_in(&template_directory)
+            .map_err(SettingsError::io(&template_directory))?
+            .into_iter()
+            .filter_map(|file_name| file_name.strip_suffix(".toml"))
+            .map(str::to_owned)
+            .collect();
         names.sort();
         Ok(names)
     }
@@ -77,34 +59,53 @@ impl WorkflowTemplate {
     pub fn of_the_project(
         name: &str,
         project_directory: &ProjectDirectory,
+        accepted_files: &AcceptedFiles,
         roles: &Roles,
     ) -> Result<Self, SettingsError> {
         let template_directory = project_directory.workflows_directory();
-        let template_file = template_directory.join(format!("{name}.toml"));
-        Self::read(name, &template_file, &template_directory, roles)
+        Self::in_directory(&template_directory, name, accepted_files, roles)?
+            .ok_or_else(|| Self::not_found(name, &[template_directory]))
     }
 
-    fn read(
-        name: &str,
-        template_file: &Path,
+    fn in_directory(
         template_directory: &Path,
+        name: &str,
+        accepted_files: &AcceptedFiles,
         roles: &Roles,
-    ) -> Result<Self, SettingsError> {
-        let mut document = TableReader::of_file(template_file, None)?;
+    ) -> Result<Option<Self>, SettingsError> {
+        let template_file = file_of_the_template(name, template_directory);
+        let Some(text) = accepted_files
+            .text_of(&template_file)
+            .map_err(SettingsError::io(&template_file))?
+        else {
+            return Ok(None);
+        };
+        let mut document = TableReader::of_text(&template_file, text, None)?;
         if document.take_required("name")?.into_text()? != name {
             return Err(document.invalid("name", "the file name without `.toml`"));
         }
         let description = document.take_text("description")?;
         let source = StepSource {
             directory: template_directory,
+            instructions: InstructionSource::AcceptedFiles(accepted_files),
             roles,
             steps_of_the_task: None,
         };
-        Ok(Self {
+        Ok(Some(Self {
             name: name.to_owned(),
             description,
             steps: source.steps_in(document)?,
-        })
+        }))
+    }
+
+    fn not_found(name: &str, template_directories: &[PathBuf]) -> SettingsError {
+        SettingsError::TemplateNotFound {
+            name: name.to_owned(),
+            searched: template_directories
+                .iter()
+                .map(|template_directory| file_of_the_template(name, template_directory))
+                .collect(),
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -134,6 +135,10 @@ impl WorkflowTemplate {
         }
         commands
     }
+}
+
+fn file_of_the_template(name: &str, template_directory: &Path) -> PathBuf {
+    template_directory.join(format!("{name}.toml"))
 }
 
 fn is_single_file_name(name: &str) -> bool {

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use artel_core::data_directory::DataDirectory;
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::Journal;
 use artel_core::settings::{ProjectSettings, SharedSettings};
 use artel_core::workflow::WorkflowTemplate;
@@ -57,11 +57,13 @@ impl DemoProject {
         let data_directory =
             DataDirectory::initialize(temporary_directory.path().join("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        let project_settings = ProjectSettings::load(&project_directory, &shared_settings).unwrap();
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        let project_settings =
+            ProjectSettings::load(&project_directory, &shared_settings, &accepted_files).unwrap();
         let feature_template = WorkflowTemplate::find(
             "feature",
             &project_directory,
-            &data_directory,
+            &accepted_files,
             project_settings.roles(),
         )
         .unwrap();

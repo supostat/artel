@@ -3,11 +3,13 @@ use std::path::Path;
 use artel_proto::TaskStep;
 
 use super::Step;
+use super::instruction_source::InstructionSource;
 use crate::settings::{FieldPlace, Roles, SettingsError, TableReader};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StepSource<'source> {
     pub(super) directory: &'source Path,
+    pub(super) instructions: InstructionSource<'source>,
     pub(super) roles: &'source Roles,
     pub(super) steps_of_the_task: Option<&'source [TaskStep]>,
 }

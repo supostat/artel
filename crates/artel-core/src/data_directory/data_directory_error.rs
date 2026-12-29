@@ -22,6 +22,13 @@ pub enum DataDirectoryError {
         directory: PathBuf,
         output: String,
     },
+    #[error("the answer of git {arguments} in {directory} is not understood")]
+    GitAnswerNotUnderstood {
+        arguments: String,
+        directory: PathBuf,
+    },
+    #[error("{path} changed while it was being recorded: try again")]
+    ChangedWhileRecorded { path: PathBuf },
     #[error("project name {name:?} is not a single directory name")]
     InvalidProjectName { name: String },
 }

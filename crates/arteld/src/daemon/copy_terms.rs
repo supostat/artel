@@ -267,7 +267,7 @@ impl Daemon {
     fn end_of_the_grace_in(&self, project: &str) -> Option<Timestamp> {
         self.settings_histories
             .get(project)?
-            .first_sight_of(&self.config_revision)?
+            .first_sight_of(self.accepted_files.revision())?
             .checked_add(GRACE_AFTER_A_CHANGE_OF_THE_SETTINGS)
             .ok()
     }

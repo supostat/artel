@@ -1,6 +1,4 @@
 use std::env;
-use std::fs;
-use std::io;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -233,11 +231,11 @@ impl Daemon {
         let project_directory = self.data_directory.project_directory(project)?;
         let project_settings = self.project_settings(project)?;
         let config_file = project_directory.config_file();
-        let config_of_the_human = match fs::read_to_string(&config_file) {
-            Ok(config) => Some(config),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-            Err(source) => return Err(DaemonError::io(&config_file)(source)),
-        };
+        let config_of_the_human = self
+            .accepted_files
+            .text_of(&config_file)
+            .map_err(DaemonError::io(&config_file))?
+            .map(str::to_owned);
         Ok(ReadinessCheck {
             repository: registered.path().to_owned(),
             copies: self.copies_of(project)?,
@@ -245,6 +243,7 @@ impl Daemon {
             quick_check_of_the_config: project_settings.quick_check().to_vec(),
             gates_of_the_templates: ProjectGates::read(
                 &project_directory,
+                &self.accepted_files,
                 project_settings.roles(),
             )?,
             environment: self.environment_of_commands(project)?,

@@ -2,7 +2,7 @@ mod demo_repository;
 
 use std::fs;
 
-use artel_core::data_directory::DataDirectory;
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::{ProjectSettings, SharedSettings};
 use artel_worktree::{
     CopyError, CopySettings, CopySettingsError, ProjectCopies, UncommittedChanges,
@@ -45,7 +45,9 @@ fn section_of_a_real_project_config_gives_the_scripts_and_a_copy_in_the_data_dir
         &repository.root().join("home"),
     )
     .unwrap();
-    let project_settings = ProjectSettings::load(&project_directory, &shared_settings).unwrap();
+    let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+    let project_settings =
+        ProjectSettings::load(&project_directory, &shared_settings, &accepted_files).unwrap();
 
     let settings = CopySettings::from_section(project_settings.worktree_section()).unwrap();
     let copies = ProjectCopies::new(

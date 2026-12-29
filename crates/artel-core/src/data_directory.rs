@@ -1,13 +1,22 @@
+mod accepted_files;
+mod committed_file;
+mod composed_path;
 mod config_revision;
 mod data_directory_error;
+mod data_repository;
+mod found_file;
+mod found_files;
 mod project_directory;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
 
+pub use accepted_files::AcceptedFiles;
 pub use config_revision::ConfigRevision;
 pub use data_directory_error::DataDirectoryError;
+use data_repository::DataRepository;
+pub use found_file::FoundFile;
+pub use found_files::FoundFiles;
 pub use project_directory::ProjectDirectory;
 
 const IGNORED_BY_GIT: &str = "\
@@ -17,16 +26,9 @@ const IGNORED_BY_GIT: &str = "\
 /projects/*/worktrees/
 ";
 
-const GIT_SETTINGS_INDEPENDENT_OF_THE_USER: [&str; 8] = [
-    "-c",
-    "user.name=Artel",
-    "-c",
-    "user.email=artel@localhost",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-];
+const GIT_DIRECTORY: &str = ".git";
+const PROJECTS_DIRECTORY: &str = "projects";
+const RUN_DIRECTORY: &str = "run";
 
 #[derive(Debug, Clone)]
 pub struct DataDirectory {
@@ -42,8 +44,10 @@ impl DataDirectory {
         let data_directory = Self::at(root);
         fs::create_dir_all(&data_directory.root)
             .map_err(DataDirectoryError::io(&data_directory.root))?;
-        if !exists(&data_directory.root.join(".git"))? {
-            data_directory.git(&["init", "--quiet", "--initial-branch=main"])?;
+        if !exists(&data_directory.root.join(GIT_DIRECTORY))? {
+            data_directory
+                .repository()
+                .answer(&["init", "--quiet", "--initial-branch=main"])?;
         }
         let gitignore = data_directory.root.join(".gitignore");
         if !exists(&gitignore)? {
@@ -61,11 +65,11 @@ impl DataDirectory {
     }
 
     pub fn project_directory(&self, project: &str) -> Result<ProjectDirectory, DataDirectoryError> {
-        ProjectDirectory::new(&self.root.join("projects"), project)
+        ProjectDirectory::new(&self.root.join(PROJECTS_DIRECTORY), project)
     }
 
     pub fn run_directory(&self) -> PathBuf {
-        self.root.join("run")
+        self.root.join(RUN_DIRECTORY)
     }
 
     pub fn operator_socket(&self) -> PathBuf {
@@ -80,22 +84,24 @@ impl DataDirectory {
         self.run_directory().join("tools")
     }
 
-    fn git(&self, arguments: &[&str]) -> Result<String, DataDirectoryError> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(GIT_SETTINGS_INDEPENDENT_OF_THE_USER)
-            .args(arguments)
-            .output()
-            .map_err(|source| DataDirectoryError::GitNotStarted { source })?;
-        if !output.status.success() {
-            return Err(DataDirectoryError::GitFailed {
-                arguments: arguments.join(" "),
-                directory: self.root.clone(),
-                output: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            });
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    fn repository(&self) -> DataRepository<'_> {
+        DataRepository::at(&self.root)
+    }
+}
+
+fn never_holds_accepted_files(path_in_the_data_directory: &Path) -> bool {
+    let names: Vec<&str> = path_in_the_data_directory
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    match names.as_slice() {
+        [.., name] if name.eq_ignore_ascii_case(GIT_DIRECTORY) => true,
+        [name] => *name == RUN_DIRECTORY,
+        [PROJECTS_DIRECTORY, _, name] => ProjectDirectory::keeps_the_work_of_arteld_in(name),
+        _ => false,
     }
 }
 

@@ -10,7 +10,7 @@ use super::{
     CopyTerm, DecisionMode, FieldPlace, Roles, SettingsError, SharedSettings, StackStateCommands,
     TableReader,
 };
-use crate::data_directory::ProjectDirectory;
+use crate::data_directory::{AcceptedFiles, ProjectDirectory};
 
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -36,9 +36,14 @@ impl ProjectSettings {
     pub fn load(
         project_directory: &ProjectDirectory,
         shared_settings: &SharedSettings,
+        accepted_files: &AcceptedFiles,
     ) -> Result<Self, SettingsError> {
         let config_file = project_directory.config_file();
-        let mut document = TableReader::of_optional_file(&config_file, Some(FieldPlace::TopLevel))?;
+        let config = accepted_files
+            .text_of(&config_file)
+            .map_err(SettingsError::io(&config_file))?;
+        let mut document =
+            TableReader::of_optional_text(&config_file, config, Some(FieldPlace::TopLevel))?;
         let turn_timeout = document
             .take_time_limit("turn_timeout")?
             .unwrap_or(DEFAULT_TURN_TIMEOUT);

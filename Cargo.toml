@@ -31,6 +31,7 @@ tokio = "1"
 tokio-util = { version = "0.7", features = ["compat"] }
 toml = "1"
 toml_edit = "0.25"
+unicode-normalization = "0.1"
 
 [profile.dev]
 debug = "line-tables-only"

@@ -3,6 +3,9 @@ use std::path::{Component, Path, PathBuf};
 
 use super::DataDirectoryError;
 
+const JOURNAL_DIRECTORY: &str = "journal";
+const BODIES_DIRECTORY: &str = "bodies";
+const WORKTREES_DIRECTORY: &str = "worktrees";
 const STACK_STATES_BESIDE_THE_COPIES: &str = ".stack";
 
 #[derive(Debug, Clone)]
@@ -24,6 +27,10 @@ impl ProjectDirectory {
         })
     }
 
+    pub(super) fn keeps_the_work_of_arteld_in(directory: &str) -> bool {
+        [JOURNAL_DIRECTORY, BODIES_DIRECTORY, WORKTREES_DIRECTORY].contains(&directory)
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -37,15 +44,15 @@ impl ProjectDirectory {
     }
 
     pub fn journal_directory(&self) -> PathBuf {
-        self.root.join("journal")
+        self.root.join(JOURNAL_DIRECTORY)
     }
 
     pub fn bodies_directory(&self) -> PathBuf {
-        self.root.join("bodies")
+        self.root.join(BODIES_DIRECTORY)
     }
 
     pub fn worktrees_directory(&self) -> PathBuf {
-        self.root.join("worktrees")
+        self.root.join(WORKTREES_DIRECTORY)
     }
 
     pub fn stack_states_of_task(&self, task: u64) -> PathBuf {

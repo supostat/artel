@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use artel_core::data_directory::DataDirectory;
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::{
     FieldForm, FieldPlace, LATER_STAGE_FIELDS, LaterStageField, ProjectSettings, SettingsError,
     SharedSettings, Stage,
@@ -56,17 +56,20 @@ impl SettingsOnDisk {
     fn load_project(&self) -> Result<ProjectSettings, SettingsError> {
         let data_directory = DataDirectory::initialize(self.path("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        ProjectSettings::load(&project_directory, &self.load_shared()?)
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        ProjectSettings::load(&project_directory, &self.load_shared()?, &accepted_files)
     }
 
     fn find_feature_template(&self) -> Result<WorkflowTemplate, SettingsError> {
         let data_directory = DataDirectory::initialize(self.path("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        let project_settings = ProjectSettings::load(&project_directory, &self.load_shared()?)?;
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        let project_settings =
+            ProjectSettings::load(&project_directory, &self.load_shared()?, &accepted_files)?;
         WorkflowTemplate::find(
             "feature",
             &project_directory,
-            &data_directory,
+            &accepted_files,
             project_settings.roles(),
         )
     }

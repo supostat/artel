@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_agents::{KeeperCommand, LaunchedProcesses, ProcessOrigin, ToolServer};
-use artel_core::data_directory::{ConfigRevision, DataDirectory};
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::Journal;
-use artel_core::settings::{AgentDescription, SharedSettings};
+use artel_core::settings::{AgentDescription, SharedConfig, SharedSettings};
 use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
     AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
@@ -59,11 +59,10 @@ const NAME_OF_THE_TOOL_SERVER: &str = "artel";
 pub struct Daemon {
     config_directory: PathBuf,
     home_directory: PathBuf,
-    shared_config_file: SharedConfigFile,
-    shared_config_sha256: Option<String>,
+    shared_config: SharedConfig,
     settings: SharedSettings,
     data_directory: DataDirectory,
-    config_revision: ConfigRevision,
+    accepted_files: AcceptedFiles,
     journals: BTreeMap<String, Journal>,
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
@@ -79,6 +78,12 @@ pub struct Daemon {
     last_session_serial: u64,
     last_command_list_serial: u64,
     _lock: DaemonLock,
+}
+
+struct OpenedSettings {
+    shared_config: SharedConfig,
+    settings: SharedSettings,
+    journals_of_new_projects: Vec<OpenedJournal>,
 }
 
 struct OpenedJournal {
@@ -109,7 +114,8 @@ impl Daemon {
         reports: UnboundedSender<WorkReport>,
         readiness_progress: UnboundedSender<ReadinessProgress>,
     ) -> Result<Self, DaemonError> {
-        let settings = SharedSettings::load(config_directory, home_directory)?;
+        let shared_config = SharedConfig::on_the_disk(config_directory);
+        let settings = SharedSettings::of(&shared_config, home_directory)?;
         let data_directory_to_serve = DataDirectory::at(settings.data_directory());
         OperatorSocket::refuse_a_path_that_does_not_fit(
             &data_directory_to_serve.operator_socket(),
@@ -123,13 +129,11 @@ impl Daemon {
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
-        let shared_config_file = SharedConfigFile::in_directory(config_directory);
         let mut daemon = Self {
             config_directory: config_directory.to_owned(),
             home_directory: home_directory.to_owned(),
-            shared_config_sha256: shared_config_file.sha256()?,
-            shared_config_file,
-            config_revision: ConfigRevision::record(&data_directory)?,
+            shared_config,
+            accepted_files: AcceptedFiles::taken_from_the_disk(&data_directory)?,
             data_directory,
             journals: BTreeMap::new(),
             capabilities_of_agents: CapabilitiesOfAgents::default(),
@@ -148,7 +152,8 @@ impl Daemon {
             settings,
             _lock: lock,
         };
-        let journals_of_the_earlier_daemon = daemon.journals_of_new_projects()?;
+        let journals_of_the_earlier_daemon =
+            daemon.journals_of_the_projects_new_in(&daemon.settings)?;
         for opened_journal in &journals_of_the_earlier_daemon {
             ProcessesOfTheEarlierDaemon::recorded_in(&opened_journal.events_written_earlier)
                 .end_those_that_still_run();
@@ -343,18 +348,19 @@ impl Daemon {
                 registered.name()
             )));
         }
-        self.shared_config_file
+        let written_config = SharedConfigFile::holding(&self.shared_config)
             .register_project(&name, repository.root_as_text())?;
-        let settings_changed = self.read_the_settings_as_they_are_now()?;
+        let opened_settings = self.open_the_settings_of(written_config)?;
+        self.serve(opened_settings);
         self.record_kind(
             &name,
             EventKind::ProjectRegistered {
                 path: repository.root_as_text().to_owned(),
             },
         )?;
-        if let Some(settings_changed) = settings_changed {
-            self.record_in_every_journal(&settings_changed)?;
-        }
+        self.record_in_every_journal(&EventKind::SettingsChanged {
+            shared_config_sha256: self.shared_config.sha256(),
+        })?;
         self.cancel_the_readiness_checks_nobody_leads()?;
         self.drive_every_task();
         Answer::of(ListedProject {
@@ -462,54 +468,79 @@ impl Daemon {
         })
     }
 
-    fn read_the_settings_as_they_are_now(&mut self) -> Result<Option<EventKind>, DaemonError> {
-        let config_revision = ConfigRevision::record(&self.data_directory)?;
-        let shared_config_sha256 = self.shared_config_file.sha256()?;
-        let shared_config_changed = shared_config_sha256 != self.shared_config_sha256;
-        if shared_config_changed {
-            let settings = SharedSettings::load(&self.config_directory, &self.home_directory)?;
-            if settings.data_directory() != self.data_directory.root() {
-                return Err(DaemonError::DataDirectoryMoved {
-                    configured: settings.data_directory().to_owned(),
-                    served: self.data_directory.root().to_owned(),
-                });
-            }
-            let previous_settings = std::mem::replace(&mut self.settings, settings);
-            match self.journals_of_new_projects() {
-                Ok(journals_of_new_projects) => self.take_over(journals_of_new_projects),
-                Err(error) => {
-                    self.settings = previous_settings;
-                    return Err(error);
-                }
-            }
-            let settings = &self.settings;
-            self.journals
-                .retain(|project, _| settings.project(project).is_some());
-            self.tasks
-                .retain(|task, _| settings.project(&task.project).is_some());
-            self.settings_histories
-                .retain(|project, _| settings.project(project).is_some());
-            self.readiness
-                .retain(|project, _| settings.project(project).is_some());
-            for (project, check) in &self.running_readiness_checks {
-                if settings.project(project).is_none() {
-                    check.cancel(ReadinessCancellation::LeftByTheDaemon);
-                }
-            }
+    fn accept_what_is_on_the_disk(&mut self) -> Result<Option<EventKind>, DaemonError> {
+        let found_config = SharedConfig::on_the_disk(&self.config_directory);
+        let shared_config_changed = found_config != self.shared_config;
+        let opened_settings = if shared_config_changed {
+            Some(self.open_the_settings_of(found_config)?)
+        } else {
+            None
+        };
+        let found_files = self.accepted_files.found_on_the_disk()?;
+        let files_changed = !self
+            .accepted_files
+            .paths_changed_in(&found_files)
+            .is_empty();
+        if files_changed {
+            self.accepted_files.accept(found_files)?;
         }
-        let anything_changed = shared_config_changed || config_revision != self.config_revision;
-        self.config_revision = config_revision;
-        self.shared_config_sha256 = shared_config_sha256;
+        if let Some(opened_settings) = opened_settings {
+            self.serve(opened_settings);
+        }
+        let anything_changed = shared_config_changed || files_changed;
         Ok(anything_changed.then(|| EventKind::SettingsChanged {
             shared_config_sha256: self
-                .shared_config_sha256
-                .clone()
+                .shared_config
+                .sha256()
                 .filter(|_| shared_config_changed),
         }))
     }
 
+    fn open_the_settings_of(
+        &self,
+        shared_config: SharedConfig,
+    ) -> Result<OpenedSettings, DaemonError> {
+        let settings = SharedSettings::of(&shared_config, &self.home_directory)?;
+        if settings.data_directory() != self.data_directory.root() {
+            return Err(DaemonError::DataDirectoryMoved {
+                configured: settings.data_directory().to_owned(),
+                served: self.data_directory.root().to_owned(),
+            });
+        }
+        Ok(OpenedSettings {
+            journals_of_new_projects: self.journals_of_the_projects_new_in(&settings)?,
+            shared_config,
+            settings,
+        })
+    }
+
+    fn serve(&mut self, opened_settings: OpenedSettings) {
+        let OpenedSettings {
+            shared_config,
+            settings,
+            journals_of_new_projects,
+        } = opened_settings;
+        self.shared_config = shared_config;
+        self.settings = settings;
+        self.take_over(journals_of_new_projects);
+        let settings = &self.settings;
+        self.journals
+            .retain(|project, _| settings.project(project).is_some());
+        self.tasks
+            .retain(|task, _| settings.project(&task.project).is_some());
+        self.settings_histories
+            .retain(|project, _| settings.project(project).is_some());
+        self.readiness
+            .retain(|project, _| settings.project(project).is_some());
+        for (project, check) in &self.running_readiness_checks {
+            if settings.project(project).is_none() {
+                check.cancel(ReadinessCancellation::LeftByTheDaemon);
+            }
+        }
+    }
+
     fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
-        let Some(settings_changed) = self.read_the_settings_as_they_are_now()? else {
+        let Some(settings_changed) = self.accept_what_is_on_the_disk()? else {
             return Ok(false);
         };
         self.record_in_every_journal(&settings_changed)?;
@@ -517,9 +548,12 @@ impl Daemon {
         Ok(true)
     }
 
-    fn journals_of_new_projects(&self) -> Result<Vec<OpenedJournal>, DaemonError> {
+    fn journals_of_the_projects_new_in(
+        &self,
+        settings: &SharedSettings,
+    ) -> Result<Vec<OpenedJournal>, DaemonError> {
         let mut opened_journals = Vec::new();
-        for registered in self.settings.projects() {
+        for registered in settings.projects() {
             let project = registered.name();
             if self.journals.contains_key(project) {
                 continue;
@@ -586,7 +620,7 @@ impl Daemon {
         body: Option<&[u8]>,
     ) -> Result<Event, DaemonError> {
         let occurrence = Occurrence {
-            config_revision: Some(self.config_revision.commit().to_owned()),
+            config_revision: Some(self.accepted_files.revision().commit().to_owned()),
             ..occurrence
         };
         let Some(journal) = self.journals.get_mut(project) else {

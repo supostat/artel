@@ -158,11 +158,14 @@ dependencies = [
  "artel-proto",
  "artel-worktree",
  "jiff 1.1.1",
+ "rustix",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "toml",
  "toml_edit",
+ "unicode-normalization",
 ]
 
 [[package]]

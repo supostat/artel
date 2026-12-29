@@ -58,7 +58,7 @@ impl Daemon {
         Ok(WorkflowTemplate::find(
             workflow,
             &self.data_directory.project_directory(project)?,
-            &self.data_directory,
+            &self.accepted_files,
             project_settings.roles(),
         )?)
     }

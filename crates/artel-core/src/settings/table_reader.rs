@@ -1,5 +1,3 @@
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,24 +28,14 @@ impl<'file> TableReader<'file> {
         }
     }
 
-    pub(crate) fn of_file(
+    pub(crate) fn of_optional_text(
         file: &'file Path,
+        text: Option<&str>,
         place: Option<FieldPlace>,
     ) -> Result<Self, SettingsError> {
-        let text = fs::read_to_string(file).map_err(SettingsError::io(file))?;
-        Self::of_text(file, &text, place)
-    }
-
-    pub(crate) fn of_optional_file(
-        file: &'file Path,
-        place: Option<FieldPlace>,
-    ) -> Result<Self, SettingsError> {
-        match fs::read_to_string(file) {
-            Ok(text) => Self::of_text(file, &text, place),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                Ok(Self::new(file, String::new(), place, Table::new()))
-            }
-            Err(source) => Err(SettingsError::io(file)(source)),
+        match text {
+            Some(text) => Self::of_text(file, text, place),
+            None => Ok(Self::new(file, String::new(), place, Table::new())),
         }
     }
 

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use artel_core::data_directory::DataDirectory;
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::{ProjectSettings, SettingsError, SharedSettings};
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{Event, EventKind, TaskStep};
@@ -52,17 +52,19 @@ impl SettingsOnDisk {
             SharedSettings::load(&self.path("config"), &self.path("home")).unwrap();
         let data_directory = DataDirectory::initialize(self.path("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        ProjectSettings::load(&project_directory, &shared_settings)
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        ProjectSettings::load(&project_directory, &shared_settings, &accepted_files)
     }
 
     fn find_feature_template(&self) -> Result<WorkflowTemplate, SettingsError> {
         let data_directory = DataDirectory::initialize(self.path("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
         let project_settings = self.load_project().unwrap();
         WorkflowTemplate::find(
             "feature",
             &project_directory,
-            &data_directory,
+            &accepted_files,
             project_settings.roles(),
         )
     }

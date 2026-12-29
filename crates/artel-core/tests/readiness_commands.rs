@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use artel_core::data_directory::{DataDirectory, ProjectDirectory};
+use artel_core::data_directory::{AcceptedFiles, DataDirectory, ProjectDirectory};
 use artel_core::readiness::{CommittedFiles, FoundCommands, ProjectGates};
 use artel_core::settings::{ProjectSettings, SharedSettings};
 use artel_proto::{CommandKind, CommandSource, FoundCommand};
@@ -25,6 +25,7 @@ implement = ["claude"]
 
 struct ProjectWithTemplates {
     _temporary_directory: TempDir,
+    data_directory: DataDirectory,
     project_directory: ProjectDirectory,
     settings: ProjectSettings,
 }
@@ -37,23 +38,32 @@ impl ProjectWithTemplates {
         fs::write(config_directory.join("config.toml"), SHARED_CONFIG).unwrap();
         let shared_settings =
             SharedSettings::load(&config_directory, temporary_directory.path()).unwrap();
-        let project_directory = DataDirectory::at(temporary_directory.path().join("data"))
-            .project_directory("demo")
-            .unwrap();
-        let settings = ProjectSettings::load(&project_directory, &shared_settings).unwrap();
+        let data_directory =
+            DataDirectory::initialize(temporary_directory.path().join("data")).unwrap();
+        let project_directory = data_directory.project_directory("demo").unwrap();
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        let settings =
+            ProjectSettings::load(&project_directory, &shared_settings, &accepted_files).unwrap();
         fs::create_dir_all(project_directory.workflows_directory()).unwrap();
         for (file, template) in templates {
             fs::write(project_directory.workflows_directory().join(file), template).unwrap();
         }
         Self {
             _temporary_directory: temporary_directory,
+            data_directory,
             project_directory,
             settings,
         }
     }
 
     fn gates(&self) -> ProjectGates {
-        ProjectGates::read(&self.project_directory, self.settings.roles()).unwrap()
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&self.data_directory).unwrap();
+        ProjectGates::read(
+            &self.project_directory,
+            &accepted_files,
+            self.settings.roles(),
+        )
+        .unwrap()
     }
 }
 

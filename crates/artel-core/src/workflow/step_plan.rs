@@ -3,6 +3,7 @@ use std::path::Path;
 use artel_proto::{Approval, StepMode, StepProgress, TaskAddress, TaskStep};
 use toml_edit::Value;
 
+use super::instruction_source::InstructionSource;
 use super::step_source::StepSource;
 use crate::settings::{ProjectSettings, SettingsError, TableReader, time_limit_text};
 
@@ -27,6 +28,7 @@ impl StepPlan {
         .ok_or_else(|| document.invalid("revision", "the number printed with the plan"))?;
         let source = StepSource {
             directory: file.parent().unwrap_or(Path::new("")),
+            instructions: InstructionSource::FilesOfTheHuman,
             roles: project_settings.roles(),
             steps_of_the_task: Some(steps_of_the_task),
         };

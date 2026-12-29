@@ -1,4 +1,6 @@
 mod daemon_stage;
+mod task_client;
+mod task_stage;
 
 use std::fs;
 use std::future::Future;
@@ -6,9 +8,32 @@ use std::future::Future;
 use artel_proto::{ClientError, EventKind, ListedProject, OperatorClient};
 use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
 use sha2::{Digest, Sha256};
+use task_client::{client_with_the_project, created_task, soon};
+use task_stage::{PROJECT, TaskStage, events_named, names_of};
+
+const PLAN_WITH_A_GATE: &str = r#"
+[[step]]
+id = "plan"
+instruction = "Write the plan."
+gate = ["echo checked"]
+base_gate = false
+"#;
 
 fn stage() -> DaemonStage {
     DaemonStage::new(env!("CARGO_BIN_EXE_arteld"))
+}
+
+async fn stage_with_a_turn_that_lasts_until_a_file() -> (TaskStage, OperatorClient) {
+    let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "turn-until-a-file");
+    stage.write_workflow("feature", PLAN_WITH_A_GATE);
+    let mut client = client_with_the_project(&stage).await;
+    created_task(&mut client, "feature").await;
+    stage.events_with(1, "tool_call");
+    (stage, client)
+}
+
+fn let_the_turn_end(stage: &TaskStage) {
+    fs::write(stage.copy_directory().join("turn-may-end"), "").unwrap();
 }
 
 async fn within_the_longest_wait<Awaited>(awaited: impl Future<Output = Awaited>) -> Awaited {
@@ -250,4 +275,77 @@ async fn a_shared_config_that_moves_the_data_directory_is_refused_until_a_restar
     assert_eq!(listed.len(), 1);
     assert_eq!(stage.events_of("demo"), events);
     assert!(!stage.root().join("other-data").exists());
+}
+
+#[tokio::test]
+async fn an_edit_made_during_a_turn_is_accepted_before_the_work_that_follows_the_turn() {
+    let (stage, _client) = stage_with_a_turn_that_lasts_until_a_file().await;
+    let revision_before_the_edit = stage.stage.data_revision();
+
+    stage.write_project_config("[gate]\ntimeout = \"5m\"\n");
+    let_the_turn_end(&stage);
+    stage.events_with(1, "gate_finished");
+
+    let events = stage.events();
+    let names = names_of(&events);
+    let position_of = |name: &str| names.iter().rposition(|named| named == name).unwrap();
+    let revision_after_the_edit = stage.stage.data_revision();
+    assert_ne!(revision_after_the_edit, revision_before_the_edit);
+    assert!(
+        position_of("settings_changed") < position_of("gate_started"),
+        "{names:#?}"
+    );
+    assert_eq!(
+        events_named(&events, "gate_started")[0]
+            .occurrence
+            .config_revision,
+        Some(revision_after_the_edit)
+    );
+}
+
+#[tokio::test]
+async fn a_broken_shared_config_does_not_stop_the_work_that_follows_the_turn() {
+    let (mut stage, _client) = stage_with_a_turn_that_lasts_until_a_file().await;
+    let working_config = stage.stage.shared_config();
+
+    fs::write(stage.stage.shared_config_file(), "data_dir = [broken").unwrap();
+    let_the_turn_end(&stage);
+    let events = stage.events_with(1, "task_closed");
+    fs::write(stage.stage.shared_config_file(), working_config).unwrap();
+    let printed_errors = stage.stop_daemon();
+
+    assert_eq!(events_named(&events, "gate_finished").len(), 1);
+    assert!(
+        printed_errors.contains("new work begins with the accepted ones"),
+        "{printed_errors}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_added_during_a_turn_is_written_over_the_accepted_text_and_accepted_at_once() {
+    let (stage, mut client) = stage_with_a_turn_that_lasts_until_a_file().await;
+    let config_before = stage.stage.shared_config();
+    let repository = stage.stage.repository("docs-repository");
+
+    soon(client.add_project("docs", &repository)).await.unwrap();
+    let names_after_the_addition = names_of(&stage.events_of("docs"));
+    let sha256_after_the_addition = sha256_of_the_shared_config(&stage.stage);
+    let listed = soon(client.list_projects()).await.unwrap();
+
+    let listed_names: Vec<&str> = listed.iter().map(|project| project.name.as_str()).collect();
+    assert_eq!(listed_names, ["docs", PROJECT]);
+    assert_eq!(
+        names_after_the_addition,
+        ["project_registered", "settings_changed"]
+    );
+    assert_eq!(
+        stage.events_of("docs").last().unwrap().occurrence.kind,
+        EventKind::SettingsChanged {
+            shared_config_sha256: Some(sha256_after_the_addition)
+        }
+    );
+    assert_eq!(names_of(&stage.events_of("docs")), names_after_the_addition);
+    assert!(stage.stage.shared_config().starts_with(&config_before));
+    let_the_turn_end(&stage);
+    stage.events_with(1, "task_closed");
 }

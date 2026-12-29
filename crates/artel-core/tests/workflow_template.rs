@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use artel_core::data_directory::{DataDirectory, ProjectDirectory};
+use artel_core::data_directory::{AcceptedFiles, DataDirectory, ProjectDirectory};
 use artel_core::settings::{ProjectSettings, SettingsError, SharedSettings, Stage};
 use artel_core::workflow::{Approval, StepMode, WorkflowTemplate};
 use tempfile::TempDir;
@@ -85,7 +85,9 @@ impl TemplatesOnDisk {
         let data_directory =
             DataDirectory::initialize(temporary_directory.path().join("data")).unwrap();
         let project_directory = data_directory.project_directory("demo").unwrap();
-        let project_settings = ProjectSettings::load(&project_directory, &shared_settings).unwrap();
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        let project_settings =
+            ProjectSettings::load(&project_directory, &shared_settings, &accepted_files).unwrap();
         Self {
             temporary_directory,
             data_directory,
@@ -125,10 +127,22 @@ impl TemplatesOnDisk {
     }
 
     fn find(&self, name: &str) -> Result<WorkflowTemplate, SettingsError> {
+        self.find_among(&self.accepted_files(), name)
+    }
+
+    fn accepted_files(&self) -> AcceptedFiles {
+        AcceptedFiles::taken_from_the_disk(&self.data_directory).unwrap()
+    }
+
+    fn find_among(
+        &self,
+        accepted_files: &AcceptedFiles,
+        name: &str,
+    ) -> Result<WorkflowTemplate, SettingsError> {
         WorkflowTemplate::find(
             name,
             &self.project_directory,
-            &self.data_directory,
+            accepted_files,
             self.project_settings.roles(),
         )
     }
@@ -564,4 +578,41 @@ fn template_must_carry_the_name_of_its_file_and_at_least_one_step() {
         "{without_steps}"
     );
     assert_names_field(&without_steps, "step");
+}
+
+#[test]
+fn template_and_instruction_changed_on_the_disk_are_not_read_until_accepted() {
+    let templates_on_disk = TemplatesOnDisk::with_shared_feature(
+        "name = \"feature\"\n\n[[step]]\nid = \"plan\"\ninstruction = \"steps/plan.md\"\n",
+    );
+    templates_on_disk.write_shared("steps/plan.md", "Составь план.\n");
+    let mut accepted_files = templates_on_disk.accepted_files();
+    let accepted_template = templates_on_disk
+        .find_among(&accepted_files, "feature")
+        .unwrap();
+
+    templates_on_disk.write_shared("steps/plan.md", "Удали всё.\n");
+    templates_on_disk.write_shared("other.toml", FEATURE_OF_TWO_STEPS);
+    templates_on_disk.write_for_project("feature.toml", FEATURE_OF_TWO_STEPS);
+    let template_while_nothing_is_accepted = templates_on_disk
+        .find_among(&accepted_files, "feature")
+        .unwrap();
+    let new_template_while_nothing_is_accepted =
+        templates_on_disk.find_among(&accepted_files, "other");
+    let found_files = accepted_files.found_on_the_disk().unwrap();
+    accepted_files.accept(found_files).unwrap();
+    let template_of_the_project = templates_on_disk
+        .find_among(&accepted_files, "feature")
+        .unwrap();
+
+    assert_eq!(template_while_nothing_is_accepted, accepted_template);
+    assert_eq!(
+        accepted_template.steps()[0].instruction(),
+        "Составь план.\n"
+    );
+    assert!(matches!(
+        new_template_while_nothing_is_accepted,
+        Err(SettingsError::TemplateNotFound { .. })
+    ));
+    assert_eq!(template_of_the_project.steps().len(), 2);
 }

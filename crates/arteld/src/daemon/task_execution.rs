@@ -28,6 +28,7 @@ use crate::copy_script_run::CopyScriptRun;
 use crate::daemon_error::DaemonError;
 use crate::empty_private_folder::remove_the_folder_if_it_is_there;
 use crate::finished_copy_script::FinishedCopyScript;
+use crate::new_work::NewWork;
 use crate::provider_pause::ProviderPause;
 use crate::reasons_by_agent::reasons_by_agent;
 use crate::saved_checkpoint::SavedCheckpoint;
@@ -50,10 +51,28 @@ impl Daemon {
             if let Err(failure) = self.take_news(&task, news) {
                 self.stall(&task, failure.to_string());
             }
-            self.drive(&task);
+            let begins_new_work = matches!(self.new_work_of(&task), Ok(Some(_)));
+            if begins_new_work && self.settings_changed_before_new_work() {
+                self.drive_every_task();
+            } else {
+                self.drive(&task);
+            }
         }
         if another_copy_may_be_removed {
             self.remove_the_next_copy_whose_term_is_over();
+        }
+    }
+
+    fn settings_changed_before_new_work(&mut self) -> bool {
+        match self.take_in_the_changes_of_the_settings() {
+            Ok(settings_changed) => settings_changed,
+            Err(failure) => {
+                eprintln!(
+                    "arteld: the changed settings are not accepted, new work begins with the \
+                     accepted ones: {failure}"
+                );
+                false
+            }
         }
     }
 
@@ -117,7 +136,11 @@ impl Daemon {
 
     pub(super) fn project_settings(&self, project: &str) -> Result<ProjectSettings, DaemonError> {
         let project_directory = self.data_directory.project_directory(project)?;
-        Ok(ProjectSettings::load(&project_directory, &self.settings)?)
+        Ok(ProjectSettings::load(
+            &project_directory,
+            &self.settings,
+            &self.accepted_files,
+        )?)
     }
 
     pub(super) fn environment_of_commands(
@@ -190,63 +213,67 @@ impl Daemon {
         }
     }
 
-    fn start_the_work_the_task_waits_for(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
+    fn new_work_of(&mut self, task: &TaskAddress) -> Result<Option<NewWork>, DaemonError> {
         let run = self.run_mut(task)?;
         let awaited_effect = run.state.pending_effects().into_iter().next();
         run.drop_what_is_no_longer_awaited(awaited_effect.as_ref());
         if run.work.is_some() || run.stalled.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(after_event) = run.history.unfinished_sync() {
-            return self.undo_the_unfinished_sync(task, after_event);
+            return Ok(Some(NewWork::UndoingOfTheSync { after_event }));
         }
-        if awaited_effect
-            .as_ref()
-            .is_some_and(|effect| run.state.holds_back(effect))
-        {
-            return Ok(());
-        }
-        match awaited_effect {
-            None => Ok(()),
-            Some(Effect::WaitForTheProvider { until }) => self.wait_for_the_provider(task, until),
-            Some(Effect::PrepareCopy) => self.prepare_copy(task),
-            Some(Effect::RunBaseGate { commands }) => self.run_base_gate(task, commands),
-            Some(Effect::CountTests { command }) => self.count_tests(task, command),
-            Some(Effect::CheckCondition { step, commands }) => {
-                self.check_condition(task, step, commands)
+        Ok(awaited_effect
+            .filter(|effect| !run.state.holds_back(effect))
+            .map(NewWork::Effect))
+    }
+
+    fn start_the_work_the_task_waits_for(&mut self, task: &TaskAddress) -> Result<(), DaemonError> {
+        let effect = match self.new_work_of(task)? {
+            None => return Ok(()),
+            Some(NewWork::UndoingOfTheSync { after_event }) => {
+                return self.undo_the_unfinished_sync(task, after_event);
             }
-            Some(Effect::SaveStackState { number }) => self.save_stack_state(task, number),
-            Some(Effect::ReturnFiles { number, to }) => self.return_files(task, number, to),
-            Some(Effect::ReturnStackState { number, state }) => {
+            Some(NewWork::Effect(effect)) => effect,
+        };
+        match effect {
+            Effect::WaitForTheProvider { until } => self.wait_for_the_provider(task, until),
+            Effect::PrepareCopy => self.prepare_copy(task),
+            Effect::RunBaseGate { commands } => self.run_base_gate(task, commands),
+            Effect::CountTests { command } => self.count_tests(task, command),
+            Effect::CheckCondition { step, commands } => self.check_condition(task, step, commands),
+            Effect::SaveStackState { number } => self.save_stack_state(task, number),
+            Effect::ReturnFiles { number, to } => self.return_files(task, number, to),
+            Effect::ReturnStackState { number, state } => {
                 self.return_stack_state(task, number, state)
             }
-            Some(Effect::OpenSession(opening)) => self.open_session(task, opening),
-            Some(Effect::StartTurn { turn, .. }) => self.save_checkpoint_before_turn(task, turn),
-            Some(Effect::CancelTurn { turn }) => self.cancel_turn(task, turn),
-            Some(Effect::RunQuickCheck { turn, commands, .. }) => {
+            Effect::OpenSession(opening) => self.open_session(task, opening),
+            Effect::StartTurn { turn, .. } => self.save_checkpoint_before_turn(task, turn),
+            Effect::CancelTurn { turn } => self.cancel_turn(task, turn),
+            Effect::RunQuickCheck { turn, commands, .. } => {
                 self.run_quick_check(task, turn, commands)
             }
-            Some(Effect::RunGate {
+            Effect::RunGate {
                 attempt, commands, ..
-            }) => self.run_gate(task, attempt, commands),
-            Some(Effect::CheckBranch { .. }) => self.check_branch(task),
-            Some(Effect::SynchronizeBranch {
+            } => self.run_gate(task, attempt, commands),
+            Effect::CheckBranch { .. } => self.check_branch(task),
+            Effect::SynchronizeBranch {
                 method,
                 main_commit,
                 ..
-            }) => self.synchronize_branch(task, method, main_commit),
-            Some(Effect::CheckStep {
+            } => self.synchronize_branch(task, method, main_commit),
+            Effect::CheckStep {
                 comparison_point,
                 protected_paths,
                 looks_for_uncommitted_files,
                 ..
-            }) => self.check_step(
+            } => self.check_step(
                 task,
                 comparison_point,
                 protected_paths,
                 looks_for_uncommitted_files,
             ),
-            Some(Effect::FoldCopy) => self.fold_copy(task),
+            Effect::FoldCopy => self.fold_copy(task),
         }
     }
 
