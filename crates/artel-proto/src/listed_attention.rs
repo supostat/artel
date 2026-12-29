@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AttentionOption, AttentionReason};
+use crate::{AttentionOption, AttentionReason, AttentionSubject};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedAttention {
-    pub project: String,
-    pub task: u64,
+    #[serde(flatten)]
+    pub subject: AttentionSubject,
     pub number: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,

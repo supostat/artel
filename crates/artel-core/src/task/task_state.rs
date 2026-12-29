@@ -746,6 +746,7 @@ impl TaskState {
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
             | EventKind::ForeignLinesFound { .. }
+            | EventKind::ForeignLinesSeen { .. }
             | EventKind::OperatorChannelRefused { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::CopyRemoved { .. }

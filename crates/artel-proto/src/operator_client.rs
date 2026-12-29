@@ -8,13 +8,13 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::{
-    AttentionAnswer, CheckedProject, ChosenAnswer, ClientError, DaemonFrame, DaemonGreeting,
-    EventFeed, EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy, ListedGateTally,
-    ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation, PROTOCOL_VERSION,
-    ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response, Restoration,
-    RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode, ShownTask,
-    StatsGates, StepMode, Subscription, TaskAddress, TaskChangeSteps, TaskCreate, TaskList,
-    TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
+    AttentionAnswer, AttentionSubject, CheckedProject, ChosenAnswer, ClientError, DaemonFrame,
+    DaemonGreeting, EventFeed, EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy,
+    ListedGateTally, ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation,
+    PROTOCOL_VERSION, ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response,
+    Restoration, RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode,
+    ShownTask, StatsGates, StepMode, Subscription, TaskAddress, TaskChangeSteps, TaskCreate,
+    TaskList, TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -310,13 +310,12 @@ impl OperatorClient {
 
     pub async fn answer_attention(
         &mut self,
-        task: &TaskAddress,
+        subject: impl Into<AttentionSubject>,
         attention: u64,
         answer: ChosenAnswer,
-    ) -> Result<ListedTask, ClientError> {
+    ) -> Result<Option<ListedTask>, ClientError> {
         self.call(Operation::AttentionAnswer(AttentionAnswer {
-            project: task.project.clone(),
-            task: task.task,
+            subject: subject.into(),
             attention,
             answer,
         }))

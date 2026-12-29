@@ -30,7 +30,9 @@ mod feed_scope;
 mod finished_command;
 mod finished_copy_script;
 mod finished_step;
+mod foreign_finding;
 mod hidden_command;
+mod journal_answer_refusal;
 mod led_readiness_check;
 mod measured_run;
 mod new_work;
@@ -71,6 +73,8 @@ mod task_run;
 mod teardown_end;
 mod time_left;
 mod unfinished_readiness_check;
+mod unseen_foreign_lines;
+mod visible_line;
 mod work_report;
 
 use std::path::PathBuf;

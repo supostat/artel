@@ -1,4 +1,4 @@
-use artel_proto::TaskAddress;
+use artel_proto::AttentionSubject;
 use clap::{Args, Subcommand};
 
 #[derive(Debug, Subcommand)]
@@ -7,11 +7,14 @@ pub enum AttentionCommand {
     List,
     #[command(about = "Answer an item of the attention queue")]
     Answer {
-        #[arg(value_name = "PROJECT/NUMBER", help = "Address of the task")]
-        task: TaskAddress,
+        #[arg(
+            value_name = "PROJECT/NUMBER|PROJECT/journal",
+            help = "What the item is about: a task or the journal of a project"
+        )]
+        subject: AttentionSubject,
         #[arg(
             value_name = "ITEM",
-            help = "Number of the item: the event that raised it"
+            help = "Number of the item, as `artel attention list` shows it"
         )]
         attention: u64,
         #[command(flatten)]

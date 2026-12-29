@@ -132,7 +132,10 @@ async fn abandon_closes_the_task_and_ends_its_agent() {
         .await
         .unwrap();
 
-    assert_eq!(abandoned.outcome, Some(TaskOutcome::Abandoned));
+    assert_eq!(
+        abandoned.and_then(|task| task.outcome),
+        Some(TaskOutcome::Abandoned)
+    );
     assert_eq!(soon(client.list_attention()).await.unwrap(), []);
     wait_until("the agent of the abandoned task to end", || {
         !process_is_alive(pid)

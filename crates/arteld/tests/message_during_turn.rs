@@ -38,10 +38,7 @@ async fn let_the_first_turn_end(client: &mut OperatorClient, stage: &TaskStage) 
     stage.events_with_attention(1, "permission");
     let request = only_attention_item(client).await;
     soon(client.answer_attention(
-        &artel_proto::TaskAddress {
-            project: request.project,
-            task: request.task,
-        },
+        request.subject,
         request.number,
         ChosenAnswer::Option("allow".to_owned()),
     ))

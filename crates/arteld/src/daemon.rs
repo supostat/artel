@@ -3,6 +3,7 @@ mod branch_sync;
 mod command_lists;
 mod copy_terms;
 mod dialogue_operations;
+mod journal_question;
 mod operator_refusals;
 mod readiness_operations;
 mod step_check;
@@ -51,6 +52,7 @@ use crate::refused_client::RefusedClient;
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
+use crate::unseen_foreign_lines::UnseenForeignLines;
 use crate::work_report::WorkReport;
 
 const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
@@ -70,6 +72,7 @@ pub struct Daemon {
     tasks: BTreeMap<TaskAddress, TaskRun>,
     copy_term_watch: CopyTermWatch,
     settings_histories: BTreeMap<String, SettingsHistory>,
+    unseen_foreign_lines: BTreeMap<String, UnseenForeignLines>,
     readiness: BTreeMap<String, ReadinessHistory>,
     running_readiness_checks: BTreeMap<String, LedReadinessCheck>,
     reports: UnboundedSender<WorkReport>,
@@ -142,6 +145,7 @@ impl Daemon {
             tasks: BTreeMap::new(),
             copy_term_watch: CopyTermWatch::default(),
             settings_histories: BTreeMap::new(),
+            unseen_foreign_lines: BTreeMap::new(),
             readiness: BTreeMap::new(),
             running_readiness_checks: BTreeMap::new(),
             reports,
@@ -530,6 +534,8 @@ impl Daemon {
             .retain(|task, _| settings.project(&task.project).is_some());
         self.settings_histories
             .retain(|project, _| settings.project(project).is_some());
+        self.unseen_foreign_lines
+            .retain(|project, _| settings.project(project).is_some());
         self.readiness
             .retain(|project, _| settings.project(project).is_some());
         for (project, check) in &self.running_readiness_checks {
@@ -592,6 +598,10 @@ impl Daemon {
             self.settings_histories.insert(
                 project.clone(),
                 SettingsHistory::of(&events_written_earlier),
+            );
+            self.unseen_foreign_lines.insert(
+                project.clone(),
+                UnseenForeignLines::of(&events_written_earlier),
             );
             self.readiness.insert(
                 project.clone(),
@@ -678,6 +688,9 @@ impl Daemon {
         }
         if let Some(settings_history) = self.settings_histories.get_mut(&event.project) {
             settings_history.apply(event);
+        }
+        if let Some(unseen_foreign_lines) = self.unseen_foreign_lines.get_mut(&event.project) {
+            unseen_foreign_lines.apply(event);
         }
         if let Some(readiness) = self.readiness.get_mut(&event.project) {
             readiness.apply(event);

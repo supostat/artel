@@ -8,9 +8,8 @@ pub fn attention_lines(attention: &ListedAttention) -> Result<Vec<String>, serde
         .as_ref()
         .map_or_else(String::new, |step| format!("\tstep {step}"));
     let mut lines = vec![format!(
-        "{}/{}\titem {}\t{}{step}\t{}",
-        attention.project,
-        attention.task,
+        "{}\titem {}\t{}{step}\t{}",
+        attention.subject,
         attention.number,
         wire_name(&attention.reason)?,
         attention.question

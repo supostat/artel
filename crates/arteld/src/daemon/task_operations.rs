@@ -7,9 +7,9 @@ use artel_core::task::{
 };
 use artel_core::workflow::WorkflowTemplate;
 use artel_proto::{
-    AttentionOption, BodyReference, ChosenAnswer, ListedAttention, ListedTask, ResponseError,
-    ReviewRemark, ShownGate, ShownStep, ShownTask, StepLeave, TaskAddress, TaskCreate, TaskList,
-    TaskOutcome, TaskReturnToStep, WrittenRemark,
+    AttentionOption, AttentionSubject, BodyReference, ChosenAnswer, ListedAttention, ListedTask,
+    ResponseError, ReviewRemark, ShownGate, ShownStep, ShownTask, StepLeave, TaskAddress,
+    TaskCreate, TaskList, TaskOutcome, TaskReturnToStep, WrittenRemark,
 };
 use jiff::Timestamp;
 
@@ -259,13 +259,21 @@ impl Daemon {
         attention_answer: artel_proto::AttentionAnswer,
     ) -> Result<Answer, ResponseError> {
         let artel_proto::AttentionAnswer {
-            project,
-            task,
+            subject,
             attention,
             answer,
         } = attention_answer;
+        let task = match subject {
+            AttentionSubject::Task(task) => task,
+            AttentionSubject::Journal { project } => {
+                return self.answer_about_the_journal(&project, attention, answer);
+            }
+            AttentionSubject::Settings => {
+                return Err(DaemonError::NothingIsAskedAboutTheSettings.into());
+            }
+        };
         self.command_of_the_human(
-            &TaskAddress { project, task },
+            &task,
             TaskCommand::AnswerAttention {
                 attention,
                 answer: match answer {
@@ -298,7 +306,7 @@ impl Daemon {
     }
 
     pub(super) fn list_attention(&self) -> Result<Answer, ResponseError> {
-        let mut listed_attention = Vec::new();
+        let mut listed_attention = self.questions_about_the_journals()?;
         for (task, run) in &self.tasks {
             for attention_item in run.state.attention_items() {
                 listed_attention.push(self.listed_attention_item(task, attention_item)?);
@@ -323,8 +331,7 @@ impl Daemon {
             ..
         } = attention_item;
         let mut listed = ListedAttention {
-            project: task.project.clone(),
-            task: task.task,
+            subject: AttentionSubject::from(task),
             number,
             step,
             reason: matter.reason(),

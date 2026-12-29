@@ -5,14 +5,15 @@ mod task_stage;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use artel_proto::{
-    ChosenAnswer, Event, EventFeed, EventKind, MessageDelivery, Occurrence, OperatorClient,
-    TaskAddress, TaskOutcome,
+    AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, Event, EventFeed, EventKind,
+    ListedAttention, MessageDelivery, Occurrence, OperatorClient, TaskAddress, TaskOutcome,
 };
 use task_client::{
-    client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
+    client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
+    soon,
 };
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, names_of, wait_until};
 
@@ -95,11 +96,39 @@ impl StageWithAnApproval {
     async fn assert_the_step_still_waits_for_the_human(&self, client: &mut OperatorClient) {
         let shown = soon(client.show_task(&self.task)).await.unwrap();
         assert_eq!(shown.outcome, None);
-        let waiting = only_attention_item(client).await;
+        let waiting = items_about(client, &AttentionSubject::from(&self.task)).await;
         assert_eq!(
-            (waiting.task, waiting.step.as_deref()),
-            (self.task.task, Some("implement"))
+            waiting
+                .iter()
+                .map(|item| (item.reason, item.step.as_deref()))
+                .collect::<Vec<_>>(),
+            [(AttentionReason::Approval, Some("implement"))]
         );
+    }
+
+    fn write_into_the_last_file(&self, extension: &str, written: &str) {
+        write!(
+            File::options()
+                .append(true)
+                .open(self.last_file_of_the_journal(extension))
+                .unwrap(),
+            "{written}"
+        )
+        .unwrap();
+    }
+
+    fn write_as_arteld_does(&self, kind: EventKind) -> u64 {
+        let last_event = self.stage.events().pop().unwrap();
+        let number = last_event.sequence_number + 1;
+        let occurrence = Occurrence::new(last_event.occurrence.time, kind);
+        let line = serde_json::to_string(&Event::new(number, PROJECT, occurrence, None)).unwrap();
+        self.write_into_the_last_file("ledger", &format!("- {line}\n"));
+        self.write_into_the_last_file("jsonl", &format!("{line}\n"));
+        number
+    }
+
+    fn name_of_the_day_file(&self) -> String {
+        name_of_the_file(&self.last_file_of_the_journal("jsonl"))
     }
 
     fn assert_the_foreign_line_is_out_of_the_journal(&self, line: &str) -> Vec<Event> {
@@ -109,14 +138,13 @@ impl StageWithAnApproval {
             (1..=events.len() as u64).collect::<Vec<_>>()
         );
         assert!(events_named(&events, "step_approved").is_empty());
-        let day_file = self.last_file_of_the_journal("jsonl");
         let [found] = events_named(&events, "foreign_lines_found")[..] else {
             panic!("the foreign line is found once: {:#?}", names_of(&events));
         };
         assert_eq!(
             found.occurrence.kind,
             EventKind::ForeignLinesFound {
-                file: day_file.file_name().unwrap().to_str().unwrap().to_owned(),
+                file: self.name_of_the_day_file(),
                 foreign: 1,
                 returned: 0,
                 lost: Vec::new(),
@@ -144,6 +172,42 @@ async fn feed_of(stage: &TaskStage) -> EventFeed {
 
 fn numbers_of(events: &[Event]) -> Vec<u64> {
     events.iter().map(|event| event.sequence_number).collect()
+}
+
+fn number_of_the_last_finding(stage: &TaskStage) -> u64 {
+    events_named(&stage.events(), "foreign_lines_found")
+        .last()
+        .unwrap()
+        .sequence_number
+}
+
+fn name_of_the_file(file: &Path) -> String {
+    file.file_name().unwrap().to_str().unwrap().to_owned()
+}
+
+fn the_journal() -> AttentionSubject {
+    AttentionSubject::Journal {
+        project: PROJECT.to_owned(),
+    }
+}
+
+fn seen() -> ChosenAnswer {
+    ChosenAnswer::Option("seen".to_owned())
+}
+
+async fn items_about(
+    client: &mut OperatorClient,
+    subject: &AttentionSubject,
+) -> Vec<ListedAttention> {
+    let mut items = soon(client.list_attention()).await.unwrap();
+    items.retain(|item| &item.subject == subject);
+    items
+}
+
+async fn question_about_the_journal(client: &mut OperatorClient) -> ListedAttention {
+    let mut questions = items_about(client, &the_journal()).await;
+    assert_eq!(questions.len(), 1, "questions: {questions:#?}");
+    questions.remove(0)
 }
 
 #[tokio::test]
@@ -207,16 +271,8 @@ async fn approval_written_right_before_arteld_is_killed_is_found_on_the_next_sta
 async fn approval_written_into_the_ledger_too_is_found_when_arteld_is_stopped() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let line = approval.approval_nobody_gave();
-    for (extension, written) in [("ledger", format!("- {line}")), ("jsonl", line.clone())] {
-        writeln!(
-            File::options()
-                .append(true)
-                .open(approval.last_file_of_the_journal(extension))
-                .unwrap(),
-            "{written}"
-        )
-        .unwrap();
-    }
+    approval.write_into_the_last_file("ledger", &format!("- {line}\n"));
+    approval.write_into_the_last_file("jsonl", &format!("{line}\n"));
 
     approval.stage.stop_daemon();
     approval.stage.start_daemon_again();
@@ -232,6 +288,225 @@ async fn approval_written_into_the_ledger_too_is_found_when_arteld_is_stopped() 
     );
     assert!(events_named(&events, "step_approved").is_empty());
     assert_eq!(events_named(&events, "foreign_lines_found").len(), 2);
+}
+
+#[tokio::test]
+async fn human_is_asked_about_the_foreign_line_while_the_work_goes_on() {
+    let (mut approval, mut client) = StageWithAnApproval::reached().await;
+    let line = approval.approval_nobody_gave();
+    assert_eq!(items_about(&mut client, &the_journal()).await, []);
+
+    approval.let_the_agent_write_in_the_background(&line);
+    soon(client.pause_task(&approval.task)).await.unwrap();
+    let question = question_about_the_journal(&mut client).await;
+    soon(client.resume_task(&approval.task)).await.unwrap();
+    soon(client.approve_step(&approval.task)).await.unwrap();
+    approval.stage.events_with(1, "task_closed");
+    approval.stage.stop_daemon();
+    approval.stage.start_daemon_again();
+    let mut client = client_after_a_restart(&approval.stage).await;
+    let question_after_the_restart = question_about_the_journal(&mut client).await;
+
+    let number = number_of_the_last_finding(&approval.stage);
+    assert_eq!(
+        question,
+        ListedAttention {
+            subject: the_journal(),
+            number,
+            step: None,
+            reason: AttentionReason::ForeignLines,
+            question: "Something other than arteld changed the journal of project `web`. \
+                       Have you looked at what was found?"
+                .to_owned(),
+            options: vec![AttentionOption {
+                id: "seen".to_owned(),
+                label: "I have looked at it".to_owned(),
+            }],
+            recommended: None,
+            rationale: None,
+            output: Some(format!(
+                "event {number}, {}: 1 foreign taken out\n  {line}",
+                approval.name_of_the_day_file()
+            )),
+        }
+    );
+    assert_eq!(question_after_the_restart, question);
+}
+
+#[tokio::test]
+async fn question_about_the_journal_is_closed_only_by_the_option_seen() {
+    let (mut approval, mut client) = StageWithAnApproval::reached().await;
+    approval.write_into_the_last_file("jsonl", "not an event\n");
+    soon(client.pause_task(&approval.task)).await.unwrap();
+    let number = question_about_the_journal(&mut client).await.number;
+    let events_before_the_answers = approval.stage.events();
+
+    let wrong_answers = [
+        (
+            number,
+            ChosenAnswer::Text("I have seen it".to_owned()),
+            format!("item {number} takes one of its options, not an answer in words"),
+        ),
+        (
+            number,
+            ChosenAnswer::Option("approve".to_owned()),
+            format!("item {number} has no option `approve`"),
+        ),
+        (
+            number + 1,
+            seen(),
+            format!(
+                "item {} is not open, item {number} is: \
+                 look at what was found with `artel attention list`",
+                number + 1
+            ),
+        ),
+    ];
+    for (attention, answer, refusal) in wrong_answers {
+        assert_eq!(
+            refusal_of(soon(client.answer_attention(the_journal(), attention, answer)).await),
+            format!("the journal of project `web`: {refusal}")
+        );
+    }
+    assert_eq!(approval.stage.events(), events_before_the_answers);
+    assert_eq!(question_about_the_journal(&mut client).await.number, number);
+
+    let answered = soon(client.answer_attention(the_journal(), number, seen()))
+        .await
+        .unwrap();
+    assert_eq!(answered, None);
+    assert_eq!(
+        approval.stage.events().last().unwrap().occurrence.kind,
+        EventKind::ForeignLinesSeen { found: number }
+    );
+    assert_eq!(items_about(&mut client, &the_journal()).await, []);
+    approval
+        .assert_the_step_still_waits_for_the_human(&mut client)
+        .await;
+
+    approval.stage.stop_daemon();
+    approval.stage.start_daemon_again();
+    let mut client = client_after_a_restart(&approval.stage).await;
+    assert_eq!(items_about(&mut client, &the_journal()).await, []);
+    assert_eq!(
+        refusal_of(soon(client.answer_attention(the_journal(), number, seen())).await),
+        "the journal of project `web`: it has no open item in the attention queue"
+    );
+}
+
+#[tokio::test]
+async fn line_written_after_the_question_was_shown_makes_its_number_an_old_one() {
+    let (approval, mut client) = StageWithAnApproval::reached().await;
+    approval.write_into_the_last_file("jsonl", "the first line\n");
+    soon(client.pause_task(&approval.task)).await.unwrap();
+    let shown = question_about_the_journal(&mut client).await;
+
+    approval.write_into_the_last_file("jsonl", "\u{1b}[2Jthe second line\n");
+    let refusal =
+        refusal_of(soon(client.answer_attention(the_journal(), shown.number, seen())).await);
+    let shown_again = question_about_the_journal(&mut client).await;
+
+    let number = number_of_the_last_finding(&approval.stage);
+    assert!(number > shown.number);
+    assert_eq!(
+        refusal,
+        format!(
+            "the journal of project `web`: item {} is not open, item {number} is: \
+             look at what was found with `artel attention list`",
+            shown.number
+        )
+    );
+    assert_eq!(shown_again.number, number);
+    assert_eq!(
+        shown_again.output,
+        Some(format!(
+            "event {number}, {day_file}: 1 foreign taken out\n  \\u{{1b}}[2Jthe second line\n\
+             event {}, {day_file}: 1 foreign taken out\n  the first line",
+            shown.number,
+            day_file = approval.name_of_the_day_file()
+        ))
+    );
+
+    soon(client.answer_attention(the_journal(), number, seen()))
+        .await
+        .unwrap();
+    assert_eq!(items_about(&mut client, &the_journal()).await, []);
+}
+
+#[tokio::test]
+async fn finding_recorded_right_before_the_answer_stays_in_the_queue() {
+    let (mut approval, mut client) = StageWithAnApproval::reached().await;
+    approval.write_into_the_last_file("jsonl", "the first line\n");
+    soon(client.pause_task(&approval.task)).await.unwrap();
+    let shown = question_about_the_journal(&mut client).await;
+    approval.stage.stop_daemon();
+    let file = approval.name_of_the_day_file();
+    let not_shown = approval.write_as_arteld_does(EventKind::ForeignLinesFound {
+        file: file.clone(),
+        foreign: 0,
+        returned: 2,
+        lost: vec![3, 4],
+        unverified: None,
+    });
+    approval.write_as_arteld_does(EventKind::ForeignLinesSeen {
+        found: shown.number,
+    });
+
+    approval.stage.start_daemon_again();
+    let mut client = client_after_a_restart(&approval.stage).await;
+    let question = question_about_the_journal(&mut client).await;
+
+    assert_eq!(question.number, not_shown);
+    assert_eq!(
+        question.output,
+        Some(format!(
+            "event {not_shown}, {file}: 2 returned from the ledger; lost for good: event 3, 4"
+        ))
+    );
+}
+
+#[tokio::test]
+async fn human_is_told_that_the_lines_of_a_lost_ledger_are_accepted_without_a_check() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    approval.stage.stop_daemon();
+    approval.stage.start_daemon_again();
+    approval.stage.stop_daemon();
+    let accepted = approval.stage.events().len();
+    let ledger = approval.last_file_of_the_journal("ledger");
+    fs::remove_file(&ledger).unwrap();
+
+    approval.stage.start_daemon_again();
+    let mut client = client_after_a_restart(&approval.stage).await;
+    let question = question_about_the_journal(&mut client).await;
+
+    assert_eq!(
+        question.output,
+        Some(format!(
+            "event {}, {}: the ledger is gone, lines accepted without a check: {accepted}",
+            question.number,
+            name_of_the_file(&ledger)
+        ))
+    );
+}
+
+#[tokio::test]
+async fn long_list_of_foreign_lines_is_cut_and_the_rest_is_named() {
+    let (approval, mut client) = StageWithAnApproval::reached().await;
+    approval.write_into_the_last_file("jsonl", &"not an event\n".repeat(200));
+    soon(client.pause_task(&approval.task)).await.unwrap();
+
+    let output = question_about_the_journal(&mut client)
+        .await
+        .output
+        .unwrap();
+
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 201);
+    assert_eq!(lines[199], "  not an event");
+    assert_eq!(
+        lines[200],
+        "more was found: look for `foreign_lines_found` in `artel feed --project web`"
+    );
 }
 
 #[tokio::test]
@@ -288,6 +563,15 @@ async fn message_changed_on_the_disk_reaches_neither_the_agent_nor_the_human() {
             lost: vec![queued.number],
             unverified: None,
         }
+    );
+
+    let question = question_about_the_journal(&mut client).await;
+    assert_eq!(
+        question.output,
+        Some(format!(
+            "event {}, {reference}: 1 foreign taken out; lost for good: event {}",
+            question.number, queued.number
+        ))
     );
 
     soon(client.remove_message(&task, queued.number))

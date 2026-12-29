@@ -99,6 +99,16 @@ fn foreign_lines_found_names_the_unverified_lines_only_when_the_ledger_is_gone()
 }
 
 #[test]
+fn foreign_lines_seen_names_the_last_finding_the_human_has_looked_at() {
+    let json = written_and_read_back(EventKind::ForeignLinesSeen { found: 43 });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({"type": "foreign_lines_seen", "found": 43})
+    );
+}
+
+#[test]
 fn project_registered_carries_the_path_of_the_repository() {
     let json = written_and_read_back(EventKind::ProjectRegistered {
         path: "/work/demo".to_owned(),

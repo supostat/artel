@@ -183,7 +183,10 @@ async fn copy_that_cannot_be_created_is_shown_with_the_reason_and_can_be_abandon
     .unwrap();
     let events = stage.events_with(2, "copy_script_finished");
 
-    assert_eq!(abandoned.outcome, Some(TaskOutcome::Abandoned));
+    assert_eq!(
+        abandoned.and_then(|task| task.outcome),
+        Some(TaskOutcome::Abandoned)
+    );
     let teardown = events.last().unwrap();
     assert_eq!(
         teardown.occurrence.kind,

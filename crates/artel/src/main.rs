@@ -220,7 +220,7 @@ async fn run_attention_command(
             Ok(())
         }
         AttentionCommand::Answer {
-            task,
+            subject,
             attention,
             answer,
         } => {
@@ -231,10 +231,13 @@ async fn run_attention_command(
             else {
                 return Err(ConsoleError::NoAnswer);
             };
-            let answered_task = client
-                .answer_attention(&task, attention, chosen_answer)
-                .await?;
-            print_line(&listed_task_line(&answered_task)?)
+            match client
+                .answer_attention(subject.clone(), attention, chosen_answer)
+                .await?
+            {
+                Some(answered_task) => print_line(&listed_task_line(&answered_task)?),
+                None => print_line(&format!("{subject}\titem {attention}\tanswered")),
+            }
         }
     }
 }

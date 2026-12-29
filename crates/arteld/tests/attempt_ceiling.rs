@@ -91,7 +91,10 @@ async fn third_red_gate_stops_the_step_and_the_answer_abandon_closes_the_task() 
     .unwrap();
     let events = stage.events_with(2, "copy_script_finished");
 
-    assert_eq!(abandoned.outcome, Some(TaskOutcome::Abandoned));
+    assert_eq!(
+        abandoned.and_then(|task| task.outcome),
+        Some(TaskOutcome::Abandoned)
+    );
     let [task_closed] = events_named(&events, "task_closed")[..] else {
         panic!("the task closed once: {:#?}", names_of(&events));
     };

@@ -1,0 +1,230 @@
+#[path = "../../arteld/tests/daemon_stage/mod.rs"]
+mod daemon_stage;
+mod operator_calls;
+mod task_console;
+#[path = "../../arteld/tests/task_stage/mod.rs"]
+mod task_stage;
+
+use std::fs::{self, File};
+use std::io::Write;
+
+use artel_proto::EventKind;
+use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
+use task_console::{TASK, artel, arteld, number_of_the_last_attention, printed_by};
+use task_stage::{PROJECT, TaskStage, events_named};
+
+const JOURNAL: &str = "web/journal";
+const FOREIGN_LINE: &str = "{\"type\":\"step_approved\"}";
+
+const STEP_THE_HUMAN_APPROVES: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+approve = true
+"#;
+
+const QUESTION: &str = "Something other than arteld changed the journal of project `web`. \
+                        Have you looked at what was found?";
+
+fn stage_with_the_project() -> TaskStage {
+    let stage = TaskStage::with_one_agent(arteld(), "operator-channel");
+    write_the_programs_of_the_caller(&stage.stage, &stage.stage);
+    stage.write_workflow("feature", STEP_THE_HUMAN_APPROVES);
+    printed_by(
+        &stage,
+        &["project", "add", PROJECT, "web-repository", "--no-check"],
+    );
+    stage
+}
+
+fn let_the_agent_run(stage: &TaskStage, commands: &str) {
+    stage.stage.write_program("commands-of-the-agent", commands);
+    printed_by(
+        stage,
+        &["task", "create", PROJECT, "feature", "Add the cursor"],
+    );
+    stage.events_with_attention(1, "approval");
+}
+
+fn write_a_foreign_line(stage: &TaskStage) {
+    let journal = stage
+        .stage
+        .data_directory()
+        .join("projects")
+        .join(PROJECT)
+        .join("journal");
+    let day_file = fs::read_dir(journal)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|file| file.extension().is_some_and(|found| found == "jsonl"))
+        .max()
+        .unwrap();
+    writeln!(
+        File::options().append(true).open(day_file).unwrap(),
+        "{FOREIGN_LINE}"
+    )
+    .unwrap();
+}
+
+fn let_arteld_find_the_line(stage: &TaskStage) -> (u64, String) {
+    stage.write_project_config("[gate]\nquick = []\n");
+    printed_by(stage, &["attention", "list"]);
+    let events = stage.events();
+    let [found] = events_named(&events, "foreign_lines_found")[..] else {
+        panic!("the foreign line is found once");
+    };
+    let EventKind::ForeignLinesFound { file, .. } = &found.occurrence.kind else {
+        panic!("not a finding");
+    };
+    (found.sequence_number, file.clone())
+}
+
+fn answer_about(subject: &str, number: u64, answer: [&str; 2]) -> Vec<String> {
+    ["attention", "answer", subject, &number.to_string()]
+        .into_iter()
+        .chain(answer)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn refusal_printed_for(stage: &TaskStage, arguments: &[String]) -> (Option<i32>, String) {
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let printed = artel(stage, &arguments);
+    assert_eq!(printed.output, "");
+    (printed.exit_code, printed.errors)
+}
+
+#[test]
+fn question_about_the_journal_is_shown_beside_the_task_and_answered_by_its_address() {
+    let stage = stage_with_the_project();
+    let_the_agent_run(&stage, "");
+    let approval = number_of_the_last_attention(&stage.events(), "approval");
+    write_a_foreign_line(&stage);
+    let (number, file) = let_arteld_find_the_line(&stage);
+    let item = number.to_string();
+
+    let listed = printed_by(&stage, &["attention", "list"]);
+    let answered = printed_by(
+        &stage,
+        &["attention", "answer", JOURNAL, &item, "--option", "seen"],
+    );
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+    let answered_about_the_task = printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            TASK,
+            &approval.to_string(),
+            "--option",
+            "approve",
+        ],
+    );
+
+    let item_of_the_task = format!(
+        "web/1\titem {approval}\tapproval\tstep implement\tApprove step `implement`?\n\
+         \trationale\tThe step has no gate: it got here by the ready signal.\n\
+         \toption approve\tApprove the step\n\
+         \toption reject\tReject it and return to step `implement`\n"
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "{JOURNAL}\titem {number}\tforeign_lines\t{QUESTION}\n\
+             \toption seen\tI have looked at it\n\
+             \toutput\tevent {number}, {file}: 1 foreign taken out\n\
+             \toutput\t  {FOREIGN_LINE}\n\
+             {item_of_the_task}"
+        )
+    );
+    assert_eq!(answered, format!("{JOURNAL}\titem {number}\tanswered\n"));
+    assert_eq!(listed_after_the_answer, item_of_the_task);
+    assert!(answered_about_the_task.starts_with("web/1\t"));
+    assert_eq!(
+        events_named(&stage.events(), "foreign_lines_seen")[0]
+            .occurrence
+            .kind,
+        EventKind::ForeignLinesSeen { found: number }
+    );
+}
+
+#[test]
+fn answer_that_the_queue_does_not_take_is_refused_with_the_reason() {
+    let stage = stage_with_the_project();
+    write_a_foreign_line(&stage);
+    let (number, _) = let_arteld_find_the_line(&stage);
+
+    let in_words = refusal_printed_for(
+        &stage,
+        &answer_about(JOURNAL, number, ["--text", "I have seen it"]),
+    );
+    let about_the_settings = refusal_printed_for(
+        &stage,
+        &answer_about("settings", number, ["--option", "accept"]),
+    );
+    let about_another_project = refusal_printed_for(
+        &stage,
+        &answer_about("api/journal", number, ["--option", "seen"]),
+    );
+    let (exit_code_of_a_wrong_address, about_a_wrong_address) = refusal_printed_for(
+        &stage,
+        &answer_about("journal", number, ["--option", "seen"]),
+    );
+
+    assert_eq!(
+        in_words,
+        (
+            Some(1),
+            format!(
+                "artel: arteld refused: the journal of project `web`: \
+                 item {number} takes one of its options, not an answer in words\n"
+            )
+        )
+    );
+    assert_eq!(
+        about_the_settings,
+        (
+            Some(1),
+            "artel: arteld refused: the settings have no open item in the attention queue\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        about_another_project,
+        (
+            Some(1),
+            "artel: arteld refused: project `api` is not registered\n".to_owned()
+        )
+    );
+    assert_eq!(exit_code_of_a_wrong_address, Some(2));
+    assert!(
+        about_a_wrong_address.contains(
+            "`journal` is not an address of the attention queue: \
+             expected <project>/<number>, <project>/journal or settings"
+        ),
+        "{about_a_wrong_address}"
+    );
+    assert!(events_named(&stage.events(), "foreign_lines_seen").is_empty());
+}
+
+#[test]
+fn agent_cannot_say_for_the_human_that_the_foreign_lines_are_seen() {
+    let stage = stage_with_the_project();
+    write_a_foreign_line(&stage);
+    let (number, _) = let_arteld_find_the_line(&stage);
+
+    let_the_agent_run(
+        &stage,
+        &format!("call-artel by-the-agent attention answer {JOURNAL} {number} --option seen"),
+    );
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "by-the-agent"),
+        OperatorCall::refused_because("agent `scripted` of task web/1 started this command")
+    );
+    assert!(events_named(&stage.events(), "foreign_lines_seen").is_empty());
+    assert!(
+        printed_by(&stage, &["attention", "list"])
+            .starts_with(&format!("{JOURNAL}\titem {number}\t"))
+    );
+}

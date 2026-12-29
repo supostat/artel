@@ -1,11 +1,11 @@
 use artel_proto::{
-    AttentionAnswer, AttentionOption, AttentionReason, BranchLag, CheckedBranch, ChosenAnswer,
-    ConditionState, GateState, ListedAttention, ListedTask, Operation, ReasonToLeaveTheStack,
-    RemovedCopy, Request, Restoration, RestorePoint, ReviewRemark, SavedWork, ShownBranch,
-    ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStack, ShownStep, ShownTask,
-    StackFate, StackMoment, StepMode, StepProgress, TaskAddress, TaskChangeSteps, TaskCreate,
-    TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep, UncommittedWork,
-    WrittenRemark,
+    AttentionAnswer, AttentionOption, AttentionReason, AttentionSubject, BranchLag, CheckedBranch,
+    ChosenAnswer, ConditionState, GateState, ListedAttention, ListedTask, Operation,
+    ReasonToLeaveTheStack, RemovedCopy, Request, Restoration, RestorePoint, ReviewRemark,
+    SavedWork, ShownBranch, ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStack,
+    ShownStep, ShownTask, StackFate, StackMoment, StepMode, StepProgress, TaskAddress,
+    TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep,
+    UncommittedWork, WrittenRemark,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -16,6 +16,12 @@ fn task_one_of_demo() -> TaskAddress {
     TaskAddress {
         project: "demo".to_owned(),
         task: 1,
+    }
+}
+
+fn journal_of_demo() -> AttentionSubject {
+    AttentionSubject::Journal {
+        project: "demo".to_owned(),
     }
 }
 
@@ -179,8 +185,7 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
         ),
         (
             Operation::AttentionAnswer(AttentionAnswer {
-                project: "demo".to_owned(),
-                task: 1,
+                subject: AttentionSubject::Task(task_one_of_demo()),
                 attention: 17,
                 answer: ChosenAnswer::Option("approve".to_owned()),
             }),
@@ -189,8 +194,7 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
         ),
         (
             Operation::AttentionAnswer(AttentionAnswer {
-                project: "demo".to_owned(),
-                task: 1,
+                subject: AttentionSubject::Task(task_one_of_demo()),
                 attention: 17,
                 answer: ChosenAnswer::Text("Use the cursor".to_owned()),
             }),
@@ -201,6 +205,29 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
                 "attention": 17,
                 "answer": {"text": "Use the cursor"},
             }),
+        ),
+        (
+            Operation::AttentionAnswer(AttentionAnswer {
+                subject: journal_of_demo(),
+                attention: 43,
+                answer: ChosenAnswer::Option("seen".to_owned()),
+            }),
+            "attention.answer",
+            json!({
+                "project": "demo",
+                "subject": "journal",
+                "attention": 43,
+                "answer": {"option": "seen"},
+            }),
+        ),
+        (
+            Operation::AttentionAnswer(AttentionAnswer {
+                subject: AttentionSubject::Settings,
+                attention: 9,
+                answer: ChosenAnswer::Option("accept".to_owned()),
+            }),
+            "attention.answer",
+            json!({"subject": "settings", "attention": 9, "answer": {"option": "accept"}}),
         ),
         (
             Operation::ReviewRemark(ReviewRemark {
@@ -308,6 +335,16 @@ fn params_with_an_unknown_field_or_two_restore_points_are_refused() {
             "attention.answer",
             &json!({"project": "demo", "task": 1, "attention": 17, "answer": {}}),
         ),
+        request_line(
+            "attention.answer",
+            &json!({
+                "project": "demo",
+                "task": 1,
+                "attention": 17,
+                "answer": {"option": "approve"},
+                "step": "implement",
+            }),
+        ),
     ];
 
     for line in refused_lines {
@@ -338,6 +375,63 @@ fn a_task_address_is_written_as_the_project_a_slash_and_the_number() {
         assert_eq!(
             not_an_address.parse::<TaskAddress>().unwrap_err(),
             format!("`{not_an_address}` is not a task address: expected <project>/<number>")
+        );
+    }
+}
+
+#[test]
+fn an_answer_about_no_subject_or_about_two_is_refused() {
+    let answer_about = |subject: &Value| {
+        let mut params = subject.as_object().unwrap().clone();
+        params.insert("attention".to_owned(), json!(17));
+        params.insert("answer".to_owned(), json!({"option": "seen"}));
+        request_line("attention.answer", &Value::Object(params))
+    };
+
+    for subject in [
+        json!({}),
+        json!({"project": "demo"}),
+        json!({"task": 1}),
+        json!({"subject": "journal"}),
+        json!({"project": "demo", "task": 1, "subject": "journal"}),
+        json!({"project": "demo", "subject": "settings"}),
+        json!({"project": "demo", "subject": "branch"}),
+    ] {
+        let refusal = Request::from_line(&answer_about(&subject)).unwrap_err();
+
+        assert_eq!(
+            refusal.outcome.unwrap_err().code,
+            INVALID_PARAMS,
+            "subject: {subject}"
+        );
+    }
+}
+
+#[test]
+fn the_subject_of_an_item_is_written_as_an_address() {
+    let subjects = [
+        ("demo/1", AttentionSubject::Task(task_one_of_demo())),
+        ("demo/journal", journal_of_demo()),
+        ("settings", AttentionSubject::Settings),
+    ];
+
+    for (address, subject) in subjects {
+        assert_eq!(address.parse::<AttentionSubject>().unwrap(), subject);
+        assert_eq!(subject.to_string(), address);
+    }
+    for not_an_address in [
+        "demo",
+        "/journal",
+        "journal",
+        "demo/settings",
+        "demo/twelve",
+    ] {
+        assert_eq!(
+            not_an_address.parse::<AttentionSubject>().unwrap_err(),
+            format!(
+                "`{not_an_address}` is not an address of the attention queue: \
+                 expected <project>/<number>, <project>/journal or settings"
+            )
         );
     }
 }
@@ -833,8 +927,7 @@ fn a_branch_that_nobody_kept_from_a_sync_says_nothing_about_a_refusal() {
 #[test]
 fn a_listed_attention_item_carries_its_question_options_and_output() {
     let item = ListedAttention {
-        project: "demo".to_owned(),
-        task: 1,
+        subject: AttentionSubject::Task(task_one_of_demo()),
         number: 17,
         step: None,
         reason: AttentionReason::CopySetupFailed,
@@ -866,6 +959,49 @@ fn a_listed_attention_item_carries_its_question_options_and_output() {
         serde_json::from_value::<ListedAttention>(json).unwrap(),
         item
     );
+}
+
+#[test]
+fn a_listed_item_without_a_task_names_the_journal_of_a_project_or_the_settings() {
+    let subjects_and_their_fields = [
+        (
+            journal_of_demo(),
+            json!({"project": "demo", "subject": "journal"}),
+        ),
+        (AttentionSubject::Settings, json!({"subject": "settings"})),
+    ];
+
+    for (subject, fields_of_the_subject) in subjects_and_their_fields {
+        let item = ListedAttention {
+            subject,
+            number: 43,
+            step: None,
+            reason: AttentionReason::ForeignLines,
+            question: "Have you looked at what was found?".to_owned(),
+            options: Vec::new(),
+            recommended: None,
+            rationale: None,
+            output: None,
+        };
+        let mut expected = json!({
+            "number": 43,
+            "reason": "foreign_lines",
+            "question": "Have you looked at what was found?",
+            "options": [],
+        });
+        expected
+            .as_object_mut()
+            .unwrap()
+            .extend(fields_of_the_subject.as_object().unwrap().clone());
+
+        let json = serde_json::to_value(&item).unwrap();
+
+        assert_eq!(json, expected);
+        assert_eq!(
+            serde_json::from_value::<ListedAttention>(json).unwrap(),
+            item
+        );
+    }
 }
 
 fn restoration_with(stack: Option<StackFate>) -> Restoration {

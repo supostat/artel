@@ -10,6 +10,8 @@ use artel_proto::{ResponseError, TaskAddress};
 use artel_worktree::{CopyError, CopySettingsError};
 use thiserror::Error;
 
+use crate::journal_answer_refusal::JournalAnswerRefusal;
+
 #[derive(Debug, Error)]
 pub enum DaemonError {
     #[error("HOME is not set: the default places of the config and of the data are unknown")]
@@ -77,6 +79,14 @@ pub enum DaemonError {
     EmptyTitle,
     #[error(transparent)]
     TaskCommand(#[from] TaskCommandRefusal),
+    #[error("the journal of project `{project}`: {refusal}")]
+    JournalAnswer {
+        project: String,
+        #[source]
+        refusal: JournalAnswerRefusal,
+    },
+    #[error("the settings have no open item in the attention queue")]
+    NothingIsAskedAboutTheSettings,
     #[error("config of the project: {0}")]
     CopySettings(#[from] CopySettingsError),
     #[error(transparent)]
@@ -204,6 +214,8 @@ impl DaemonError {
                 | Self::NoSuchTask { .. }
                 | Self::EmptyTitle
                 | Self::TaskCommand(_)
+                | Self::JournalAnswer { .. }
+                | Self::NothingIsAskedAboutTheSettings
                 | Self::CopySettings(_)
                 | Self::Copy(
                     CopyError::CheckpointNotFound { .. }

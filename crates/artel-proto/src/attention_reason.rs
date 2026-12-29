@@ -24,4 +24,5 @@ pub enum AttentionReason {
     StackRestoreFailed,
     BranchNotReady,
     BranchBehind,
+    ForeignLines,
 }

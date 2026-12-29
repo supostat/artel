@@ -37,6 +37,9 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unverified: Option<u64>,
     },
+    ForeignLinesSeen {
+        found: u64,
+    },
     OperatorChannelRefused {
         operation: String,
     },
