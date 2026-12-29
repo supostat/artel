@@ -7,6 +7,7 @@ use std::fs;
 use artel_proto::{AttentionOption, AttentionReason, ChosenAnswer, EventKind, TaskOutcome};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
+    task_of,
 };
 use task_stage::{ScriptedAgent, TaskStage, events_named, names_of};
 
@@ -234,8 +235,5 @@ async fn step_without_an_agent_survives_a_restart_and_can_be_abandoned() {
 
     assert_eq!(after_the_restart, before_the_restart);
     assert_eq!(names_while_waiting, ["daemon_started"]);
-    assert_eq!(
-        abandoned.and_then(|task| task.outcome),
-        Some(TaskOutcome::Abandoned)
-    );
+    assert_eq!(task_of(abandoned).outcome, Some(TaskOutcome::Abandoned));
 }

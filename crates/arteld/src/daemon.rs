@@ -3,6 +3,7 @@ mod branch_sync;
 mod command_lists;
 mod copy_terms;
 mod dialogue_operations;
+mod files_question;
 mod journal_question;
 mod operator_refusals;
 mod readiness_operations;
@@ -14,13 +15,13 @@ mod task_reopening;
 mod task_restore;
 mod unfinished_work;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
-use artel_agents::{KeeperCommand, LaunchedProcesses, ProcessOrigin, ToolServer};
+use artel_agents::{KeeperCommand, LaunchOwner, LaunchedProcesses, ProcessOrigin, ToolServer};
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::{Journal, JournalError};
 use artel_core::settings::{AgentDescription, SharedConfig, SharedSettings};
@@ -34,6 +35,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::time::Instant;
 
 use crate::capabilities_of_agents::CapabilitiesOfAgents;
 use crate::connection::Connection;
@@ -43,6 +45,7 @@ use crate::daemon_lock::DaemonLock;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
 use crate::led_readiness_check::LedReadinessCheck;
+use crate::open_files_question::OpenFilesQuestion;
 use crate::operator_socket::OperatorSocket;
 use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
@@ -59,12 +62,14 @@ const RUN_DIRECTORY_OPEN_TO_THE_OWNER_ONLY: u32 = 0o700;
 const NAME_OF_THE_TOOL_SERVER: &str = "artel";
 
 pub struct Daemon {
-    config_directory: PathBuf,
     home_directory: PathBuf,
     shared_config: SharedConfig,
     settings: SharedSettings,
     data_directory: DataDirectory,
     accepted_files: AcceptedFiles,
+    files_question: Option<OpenFilesQuestion>,
+    owners_at_work_since_the_last_look: BTreeSet<LaunchOwner>,
+    next_look_at_the_files: Instant,
     journals: BTreeMap<String, Journal>,
     capabilities_of_agents: CapabilitiesOfAgents,
     connections: BTreeMap<u64, Connection>,
@@ -133,10 +138,12 @@ impl Daemon {
         let lock = lock_of_the_only_daemon(&data_directory)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
         let mut daemon = Self {
-            config_directory: config_directory.to_owned(),
             home_directory: home_directory.to_owned(),
             shared_config,
             accepted_files: AcceptedFiles::taken_from_the_disk(&data_directory)?,
+            files_question: None,
+            owners_at_work_since_the_last_look: BTreeSet::new(),
+            next_look_at_the_files: Instant::now(),
             data_directory,
             journals: BTreeMap::new(),
             capabilities_of_agents: CapabilitiesOfAgents::default(),
@@ -163,7 +170,7 @@ impl Daemon {
                 .end_those_that_still_run();
         }
         daemon.take_over(journals_of_the_earlier_daemon);
-        daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true })?;
+        daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true }, None)?;
         daemon.cancel_the_readiness_checks_nobody_leads()?;
         daemon.record_the_copies_replaced_before_the_stop();
         daemon.record_the_copies_removed_right_before_the_stop();
@@ -352,6 +359,7 @@ impl Daemon {
                 registered.name()
             )));
         }
+        self.refuse_to_write_over_a_change_of_the_shared_config()?;
         let written_config = SharedConfigFile::holding(&self.shared_config)
             .register_project(&name, repository.root_as_text())?;
         let opened_settings = self.open_the_settings_of(written_config)?;
@@ -362,9 +370,12 @@ impl Daemon {
                 path: repository.root_as_text().to_owned(),
             },
         )?;
-        self.record_in_every_journal(&EventKind::SettingsChanged {
-            shared_config_sha256: self.shared_config.sha256(),
-        })?;
+        self.record_in_every_journal(
+            &EventKind::SettingsChanged {
+                shared_config_sha256: self.shared_config.sha256(),
+            },
+            None,
+        )?;
         self.cancel_the_readiness_checks_nobody_leads()?;
         self.drive_every_task();
         Answer::of(ListedProject {
@@ -472,34 +483,6 @@ impl Daemon {
         })
     }
 
-    fn accept_what_is_on_the_disk(&mut self) -> Result<Option<EventKind>, DaemonError> {
-        let found_config = SharedConfig::on_the_disk(&self.config_directory);
-        let shared_config_changed = found_config != self.shared_config;
-        let opened_settings = if shared_config_changed {
-            Some(self.open_the_settings_of(found_config)?)
-        } else {
-            None
-        };
-        let found_files = self.accepted_files.found_on_the_disk()?;
-        let files_changed = !self
-            .accepted_files
-            .paths_changed_in(&found_files)
-            .is_empty();
-        if files_changed {
-            self.accepted_files.accept(found_files)?;
-        }
-        if let Some(opened_settings) = opened_settings {
-            self.serve(opened_settings);
-        }
-        let anything_changed = shared_config_changed || files_changed;
-        Ok(anything_changed.then(|| EventKind::SettingsChanged {
-            shared_config_sha256: self
-                .shared_config
-                .sha256()
-                .filter(|_| shared_config_changed),
-        }))
-    }
-
     fn open_the_settings_of(
         &self,
         shared_config: SharedConfig,
@@ -543,15 +526,6 @@ impl Daemon {
                 check.cancel(ReadinessCancellation::LeftByTheDaemon);
             }
         }
-    }
-
-    fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
-        let Some(settings_changed) = self.accept_what_is_on_the_disk()? else {
-            return Ok(false);
-        };
-        self.record_in_every_journal(&settings_changed)?;
-        self.cancel_the_readiness_checks_nobody_leads()?;
-        Ok(true)
     }
 
     fn journals_of_the_projects_new_in(
@@ -611,10 +585,15 @@ impl Daemon {
         }
     }
 
-    fn record_in_every_journal(&mut self, kind: &EventKind) -> Result<(), DaemonError> {
+    fn record_in_every_journal(
+        &mut self,
+        kind: &EventKind,
+        body: Option<&[u8]>,
+    ) -> Result<(), DaemonError> {
         let projects: Vec<String> = self.journals.keys().cloned().collect();
         for project in projects {
-            self.record_kind(&project, kind.clone())?;
+            let occurrence = Occurrence::new(Timestamp::now(), kind.clone());
+            self.record(&project, occurrence, body)?;
         }
         Ok(())
     }

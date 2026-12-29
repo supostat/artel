@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::committed_file::CommittedFile;
-use super::{DataDirectory, DataDirectoryError, FoundFile, FoundFiles};
+use super::{DataDirectory, DataDirectoryError, FoundFiles};
 
 const COMMIT_MESSAGE: &str = "Record configuration changes";
 
@@ -41,20 +40,13 @@ impl ConfigRevision {
         };
         let mut files_to_commit = BTreeMap::new();
         for (path, file) in files {
-            let file_to_commit = match file {
-                FoundFile::Read {
-                    content,
-                    executable,
-                } => CommittedFile::file(object_with(path, content)?, *executable),
-                FoundFile::TooLarge { sha256, executable } => {
-                    CommittedFile::file(repository.object_with_the_file(path, sha256)?, *executable)
-                }
-                FoundFile::Link { target } => {
-                    CommittedFile::link(object_with(path, target.as_os_str().as_encoded_bytes())?)
-                }
-                FoundFile::NotOpened { .. } => continue,
-            };
-            files_to_commit.insert(path.clone(), file_to_commit);
+            let file_to_commit = file.to_commit(
+                |content| object_with(path, content),
+                |sha256| repository.object_with_the_file(path, sha256),
+            )?;
+            if let Some(file_to_commit) = file_to_commit {
+                files_to_commit.insert(path.clone(), file_to_commit);
+            }
         }
         let commit = match last_commit {
             Some(last_commit) if files_to_commit == committed_files => last_commit,

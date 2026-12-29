@@ -15,7 +15,7 @@ use daemon_stage::{DaemonStage, write};
 use operator_calls::{OperatorCall, let_go, pid_written_by, write_the_programs_of_the_caller};
 use rustix::process::{Pid, Signal, getpgid, getsid};
 use serde_json::{Value, json};
-use task_console::{TASK, artel, artel_beside, arteld, printed_by};
+use task_console::{TASK, accept_the_changed_files, artel, artel_beside, arteld, printed_by};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, process_is_alive, wait_until};
 
 const PARSE_ERROR: i64 = -32700;
@@ -282,6 +282,7 @@ fn agent_without_its_name_is_refused_every_operation_and_its_step_waits_for_the_
 
     let shown = printed_by(&stage, &["task", "show", TASK]);
     let feed = printed_by(&stage, &["feed"]);
+    accept_the_changed_files(&stage);
     printed_by(&stage, &["review", "approve", TASK]);
     stage.events_with(1, "task_closed");
 
@@ -460,6 +461,7 @@ fn refusal_that_no_journal_takes_stays_a_refusal_and_arteld_prints_the_failure()
         &stage.stage.shared_config_file(),
         &config_without_the_project,
     );
+    accept_the_changed_files(&stage);
     assert_eq!(printed_by(&stage, &["project", "list"]), "");
     let refusals_before = refusals_among(&stage.events()).len();
 

@@ -14,7 +14,9 @@ use daemon_stage::write;
 use recorded_environments::{
     recorded_environments, write_the_program_that_records_its_environment,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, soon};
+use task_client::{
+    accept_the_changed_files, client_with_the_project, created_task, only_attention_item, soon,
+};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
 const LISTED_VARIABLE: &str = "DATABASE_URL";
@@ -312,6 +314,7 @@ async fn variable_listed_after_a_red_gate_reaches_the_next_one() {
     soon(client.signal_ready(&task)).await.unwrap();
     stage.events_with_attention(2, "no_ready_signal");
     stage.write_project_config("[safety]\nenv = [\"DATABASE_URL\"]\n");
+    accept_the_changed_files(&mut client).await;
     soon(client.signal_ready(&task)).await.unwrap();
     let events = stage.events_with(1, "step_passed");
 
@@ -488,6 +491,7 @@ async fn variable_listed_between_two_tasks_reaches_the_agent_of_the_second_one()
     stage.events_with_attention(1, "no_ready_signal");
     let agents_before = environments_of_agents(&stage);
     stage.write_project_config("[safety]\nenv = [\"DATABASE_URL\"]\n");
+    accept_the_changed_files(&mut client).await;
     created_task(&mut client, "feature").await;
     stage.events_with_attention(2, "no_ready_signal");
     let agents_after = environments_of_agents(&stage);

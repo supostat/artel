@@ -1,6 +1,7 @@
 mod agent_stage;
 mod kept_agent;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -197,6 +198,18 @@ impl ProcessesOfTheTest {
 
     fn origin_of(&self, pid: u32) -> ProcessOrigin {
         self.launched_processes.origin_of(pid)
+    }
+
+    fn owners_at_work(&self) -> Vec<LaunchOwner> {
+        self.launched_processes
+            .owners_at_work_since_the_last_question()
+            .into_iter()
+            .collect()
+    }
+
+    fn nobody_worked(&self) -> bool {
+        self.launched_processes
+            .nobody_worked_since_the_last_question()
     }
 }
 
@@ -582,6 +595,92 @@ fn ended_process_is_unidentified_before_and_after_it_is_reaped() {
 
     command.child.wait().unwrap();
     assert_eq!(processes.origin_of(pid), ProcessOrigin::Unidentified);
+}
+
+#[test]
+fn owner_is_at_work_while_its_command_runs_and_once_more_after_its_end() {
+    let processes = ProcessesOfTheTest::new();
+    let owner = gate_of_a_task(1);
+    let mut command = processes.launch(&owner, "sh", "exec sleep 600");
+
+    let while_it_runs = [processes.owners_at_work(), processes.owners_at_work()];
+    command.child.kill().unwrap();
+    command.child.wait().unwrap();
+    let after_its_end = [processes.owners_at_work(), processes.owners_at_work()];
+
+    assert_eq!(while_it_runs, [vec![owner.clone()], vec![owner.clone()]]);
+    assert_eq!(after_its_end, [vec![owner], Vec::new()]);
+}
+
+#[test]
+fn everyone_who_came_and_went_between_two_questions_was_at_work() {
+    let processes = ProcessesOfTheTest::new();
+    let owners = [agent_of_a_task(1), gate_of_a_task(1), gate_of_a_task(2)];
+    for owner in &owners {
+        processes.launch_to_the_end(owner, "sh", "true");
+    }
+    processes.launch_to_the_end(&owners[1], "sh", "true");
+
+    let named = processes.owners_at_work();
+
+    assert_eq!(
+        named.into_iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from(owners)
+    );
+    assert!(processes.owners_at_work().is_empty());
+}
+
+#[test]
+fn owner_is_at_work_while_a_process_left_by_its_command_runs() {
+    let processes = ProcessesOfTheTest::new();
+    let owner = gate_of_a_task(1);
+    processes.launch_to_the_end(&owner, "sh", ORPHAN_IN_THE_GROUP_OF_ITS_PARENT);
+    let orphan = processes.pid_in("orphan.pid");
+
+    let while_the_orphan_runs = [processes.owners_at_work(), processes.owners_at_work()];
+    kill_process(process_id(orphan), Signal::KILL).unwrap();
+    wait_until("the orphan to end", || !is_alive(process_id(orphan)));
+    let after_its_end = [processes.owners_at_work(), processes.owners_at_work()];
+
+    assert_eq!(
+        while_the_orphan_runs,
+        [vec![owner.clone()], vec![owner.clone()]]
+    );
+    assert_eq!(after_its_end, [vec![owner], Vec::new()]);
+}
+
+#[test]
+fn nobody_worked_only_when_the_last_question_has_named_everyone() {
+    let processes = ProcessesOfTheTest::new();
+    let before_the_first_launch = processes.nobody_worked();
+    processes.launch_to_the_end(&gate_of_a_task(1), "sh", "true");
+
+    let after_a_command_nobody_has_asked_about = processes.nobody_worked();
+    processes.owners_at_work();
+    let after_the_question = processes.nobody_worked();
+
+    assert!(before_the_first_launch);
+    assert!(!after_a_command_nobody_has_asked_about);
+    assert!(after_the_question);
+}
+
+#[test]
+fn owners_are_named_in_words() {
+    assert_eq!(
+        [
+            agent_of_a_task(1),
+            gate_of_a_task(2),
+            LaunchOwner::ReadinessCheckOfTheProject {
+                project: "web".to_owned()
+            },
+        ]
+        .map(|owner| owner.to_string()),
+        [
+            format!("agent `{SCRIPTED_AGENT}` of task demo/1"),
+            "a command of the project in task demo/2".to_owned(),
+            "the readiness check of project `web`".to_owned(),
+        ]
+    );
 }
 
 #[test]

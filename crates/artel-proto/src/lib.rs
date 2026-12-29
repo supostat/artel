@@ -1,6 +1,7 @@
 mod accepted_work;
 mod agent_reach;
 mod agent_variable;
+mod answered_attention;
 mod approval;
 mod attention_answer;
 mod attention_option;
@@ -14,6 +15,7 @@ mod check_stage;
 mod checked_branch;
 mod checked_copy;
 mod checked_project;
+mod choice_about_files;
 mod chosen_answer;
 #[cfg(feature = "client")]
 mod client_error;
@@ -133,6 +135,7 @@ mod written_remark;
 pub use accepted_work::AcceptedWork;
 pub use agent_reach::AgentReach;
 pub use agent_variable::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
+pub use answered_attention::AnsweredAttention;
 pub use approval::Approval;
 pub use attention_answer::AttentionAnswer;
 pub use attention_option::AttentionOption;
@@ -146,6 +149,7 @@ pub use check_stage::CheckStage;
 pub use checked_branch::CheckedBranch;
 pub use checked_copy::CheckedCopy;
 pub use checked_project::CheckedProject;
+pub use choice_about_files::ChoiceAboutFiles;
 pub use chosen_answer::ChosenAnswer;
 #[cfg(feature = "client")]
 pub use client_error::ClientError;

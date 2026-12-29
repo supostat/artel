@@ -259,6 +259,21 @@ impl TaskStage {
         })
     }
 
+    pub fn wait_until_the_journal_holds_the_start_of(&self, part_of_the_command: &str) {
+        wait_until(
+            &format!("the record of the start of `{part_of_the_command}`"),
+            || {
+                self.events().iter().any(|event| {
+                    matches!(
+                        &event.occurrence.kind,
+                        EventKind::CheckCommandStarted { command, .. }
+                            if command.contains(part_of_the_command)
+                    )
+                })
+            },
+        );
+    }
+
     pub fn events_with_attention(&self, count: usize, reason: &str) -> Vec<Event> {
         self.events_when(&format!("attention `{reason}` number {count}"), |events| {
             attentions_raised(events, reason).len() >= count

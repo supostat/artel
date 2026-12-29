@@ -10,7 +10,9 @@ use std::fs;
 use artel_proto::{CheckStage, CheckedCopy, EventKind, OperatorClient, ReadinessCancellation};
 use daemon_stage::write;
 use readiness_stage::ReadinessStage;
-use task_client::{client_after_a_restart, client_with_the_project, refusal_of, soon};
+use task_client::{
+    accept_the_changed_files, client_after_a_restart, client_with_the_project, refusal_of, soon,
+};
 use task_stage::{PROJECT, events_named, process_is_alive, wait_until};
 
 const FIRST: CheckedCopy = CheckedCopy::First;
@@ -50,7 +52,7 @@ async fn stage_whose_config_changed_after_the_daemon_was_killed(
     stage.tasks.write_project_config(config_at_the_start);
     stage.describe_the_gate(&["hang"]);
     start_a_check(&stage).await;
-    stage.wait_for_the_note("hang");
+    stage.wait_for_the_recorded_start_of("hang");
 
     stage.tasks.kill_daemon();
     stage.tasks.write_project_config(config_after_the_kill);
@@ -290,10 +292,11 @@ async fn both_copies_are_cleared_away_even_when_the_clearing_itself_was_killed()
     let traces_before = stage.traces();
     soon(client.check_project(PROJECT)).await.unwrap();
     stage.wait_for_the_note("hang in web-check-second");
+    stage.wait_for_the_recorded_start_of("hang");
     stage.tasks.kill_daemon();
     let copies_left = stage.copies_on_the_disk();
     stage.tasks.start_daemon_again();
-    stage.wait_for_the_note("hold teardown in web-check-first");
+    stage.wait_for_the_recorded_start_of("hold teardown");
 
     stage.tasks.kill_daemon();
     let teardown_of_the_killed_daemon = stage.started_commands().last().cloned();
@@ -347,7 +350,7 @@ async fn a_config_broken_since_then_does_not_keep_the_copies_from_being_removed(
     stage.tasks.write_project_config(SETUP_AND_TEARDOWN);
     stage.describe_the_gate(&["hang"]);
     start_a_check(&stage).await;
-    stage.wait_for_the_note("hang");
+    stage.wait_for_the_recorded_start_of("hang");
     stage.tasks.kill_daemon();
     stage
         .tasks
@@ -372,11 +375,12 @@ async fn a_project_taken_out_of_the_config_ends_its_check_and_loses_the_copies()
     let config_with_the_project = stage.tasks.stage.shared_config();
 
     stage.tasks.stage.write_shared_config("");
-    assert!(soon(client.list_projects()).await.unwrap().is_empty());
+    accept_the_changed_files(&mut client).await;
     stage.wait_for_the_end_of(processes);
     wait_until("the removal of the copies", || {
         stage.copies_on_the_disk().is_empty()
     });
+    assert!(soon(client.list_projects()).await.unwrap().is_empty());
     write(
         &stage.tasks.stage.shared_config_file(),
         &config_with_the_project,

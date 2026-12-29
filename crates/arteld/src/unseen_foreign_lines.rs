@@ -1,7 +1,7 @@
 use artel_proto::{ChosenAnswer, Event, EventKind};
 
+use crate::answer_refusal::AnswerRefusal;
 use crate::foreign_finding::ForeignFinding;
-use crate::journal_answer_refusal::JournalAnswerRefusal;
 
 #[derive(Default)]
 pub struct UnseenForeignLines {
@@ -38,12 +38,12 @@ impl UnseenForeignLines {
         &self,
         attention: u64,
         answer: ChosenAnswer,
-    ) -> Result<EventKind, JournalAnswerRefusal> {
+    ) -> Result<EventKind, AnswerRefusal> {
         let Some(open_item) = self.open_item() else {
-            return Err(JournalAnswerRefusal::NothingIsAsked);
+            return Err(AnswerRefusal::NothingIsAsked);
         };
         if attention != open_item {
-            return Err(JournalAnswerRefusal::NotTheOpenItem {
+            return Err(AnswerRefusal::NotTheOpenItem {
                 attention,
                 open_item,
             });
@@ -52,10 +52,8 @@ impl UnseenForeignLines {
             ChosenAnswer::Option(option) if option == Self::SEEN => {
                 Ok(EventKind::ForeignLinesSeen { found: open_item })
             }
-            ChosenAnswer::Option(option) => {
-                Err(JournalAnswerRefusal::NoSuchOption { attention, option })
-            }
-            ChosenAnswer::Text(_) => Err(JournalAnswerRefusal::AnswerInWords { attention }),
+            ChosenAnswer::Option(option) => Err(AnswerRefusal::NoSuchOption { attention, option }),
+            ChosenAnswer::Text(_) => Err(AnswerRefusal::AnswerInWords { attention }),
         }
     }
 }

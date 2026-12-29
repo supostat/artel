@@ -14,21 +14,24 @@ impl RefusedClient {
     pub fn with_origin(origin: ProcessOrigin) -> Option<Self> {
         let (whose_command_it_is, agent, place) = match origin {
             ProcessOrigin::OutsideArtel => return None,
-            ProcessOrigin::Launched(LaunchOwner::AgentOfTheTask { task, agent }) => (
-                format!("agent `{agent}` of task {task} started this command"),
-                Some(agent),
-                PlaceOfTheRefusal::Task(task),
-            ),
-            ProcessOrigin::Launched(LaunchOwner::CommandOfTheTask { task }) => (
-                format!("a command of the project in task {task} started this command"),
-                None,
-                PlaceOfTheRefusal::Task(task),
-            ),
-            ProcessOrigin::Launched(LaunchOwner::ReadinessCheckOfTheProject { project }) => (
-                format!("the readiness check of project `{project}` started this command"),
-                None,
-                PlaceOfTheRefusal::Project(project),
-            ),
+            ProcessOrigin::Launched(owner) => {
+                let whose_command_it_is = format!("{owner} started this command");
+                match owner {
+                    LaunchOwner::AgentOfTheTask { task, agent } => (
+                        whose_command_it_is,
+                        Some(agent),
+                        PlaceOfTheRefusal::Task(task),
+                    ),
+                    LaunchOwner::CommandOfTheTask { task } => {
+                        (whose_command_it_is, None, PlaceOfTheRefusal::Task(task))
+                    }
+                    LaunchOwner::ReadinessCheckOfTheProject { project } => (
+                        whose_command_it_is,
+                        None,
+                        PlaceOfTheRefusal::Project(project),
+                    ),
+                }
+            }
             ProcessOrigin::NamedAfterAnAgent { agent } => (
                 format!("agent `{agent}` started this command"),
                 Some(agent),

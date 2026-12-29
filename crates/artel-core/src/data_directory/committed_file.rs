@@ -3,9 +3,9 @@ const MODE_OF_A_PROGRAM: &str = "100755";
 const MODE_OF_A_LINK: &str = "120000";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CommittedFile {
+pub(crate) struct CommittedFile {
     pub(super) mode: String,
-    pub(super) object: String,
+    pub(crate) object: String,
 }
 
 impl CommittedFile {

@@ -8,13 +8,14 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::{
-    AttentionAnswer, AttentionSubject, CheckedProject, ChosenAnswer, ClientError, DaemonFrame,
-    DaemonGreeting, EventFeed, EventsSubscribe, Hello, ListedAgent, ListedAttention, ListedCopy,
-    ListedGateTally, ListedMessage, ListedProject, ListedTask, MessageDelivery, Operation,
-    PROTOCOL_VERSION, ProjectAdd, QueueEdit, QueueRemove, ReadinessReport, Request, Response,
-    Restoration, RestorePoint, ReviewRemark, RunningReadinessCheck, SessionSend, SessionSetMode,
-    ShownTask, StatsGates, StepMode, Subscription, TaskAddress, TaskChangeSteps, TaskCreate,
-    TaskList, TaskReopen, TaskRestore, TaskReturnToStep, WorktreeList, WorktreeRemove,
+    AnsweredAttention, AttentionAnswer, AttentionSubject, CheckedProject, ChosenAnswer,
+    ClientError, DaemonFrame, DaemonGreeting, EventFeed, EventsSubscribe, Hello, ListedAgent,
+    ListedAttention, ListedCopy, ListedGateTally, ListedMessage, ListedProject, ListedTask,
+    MessageDelivery, Operation, PROTOCOL_VERSION, ProjectAdd, QueueEdit, QueueRemove,
+    ReadinessReport, Request, Response, Restoration, RestorePoint, ReviewRemark,
+    RunningReadinessCheck, SessionSend, SessionSetMode, ShownTask, StatsGates, StepMode,
+    Subscription, TaskAddress, TaskChangeSteps, TaskCreate, TaskList, TaskReopen, TaskRestore,
+    TaskReturnToStep, WorktreeList, WorktreeRemove,
 };
 
 pub struct OperatorClient {
@@ -313,7 +314,7 @@ impl OperatorClient {
         subject: impl Into<AttentionSubject>,
         attention: u64,
         answer: ChosenAnswer,
-    ) -> Result<Option<ListedTask>, ClientError> {
+    ) -> Result<AnsweredAttention, ClientError> {
         self.call(Operation::AttentionAnswer(AttentionAnswer {
             subject: subject.into(),
             attention,

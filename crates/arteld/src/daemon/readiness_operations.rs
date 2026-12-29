@@ -95,6 +95,7 @@ impl Daemon {
     }
 
     pub fn take_readiness_progress(&mut self, progress: ReadinessProgress) {
+        self.look_at_the_files_and_go_on();
         let ReadinessProgress {
             project,
             started_by_event,

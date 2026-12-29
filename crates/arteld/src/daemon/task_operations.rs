@@ -268,9 +268,7 @@ impl Daemon {
             AttentionSubject::Journal { project } => {
                 return self.answer_about_the_journal(&project, attention, answer);
             }
-            AttentionSubject::Settings => {
-                return Err(DaemonError::NothingIsAskedAboutTheSettings.into());
-            }
+            AttentionSubject::Settings => return self.answer_about_the_files(attention, answer),
         };
         self.command_of_the_human(
             &task,
@@ -305,13 +303,15 @@ impl Daemon {
         self.command_of_the_human(&task, TaskCommand::AddRemark(Remark { text, place }))
     }
 
-    pub(super) fn list_attention(&self) -> Result<Answer, ResponseError> {
+    pub(super) fn list_attention(&mut self) -> Result<Answer, ResponseError> {
         let mut listed_attention = self.questions_about_the_journals()?;
+        listed_attention.extend(self.question_about_the_files());
         for (task, run) in &self.tasks {
             for attention_item in run.state.attention_items() {
                 listed_attention.push(self.listed_attention_item(task, attention_item)?);
             }
         }
+        self.the_question_about_the_files_is_shown();
         Answer::of(listed_attention)
     }
 

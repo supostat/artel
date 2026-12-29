@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::ffi::OsStr;
 use std::io::{self, PipeWriter, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -26,14 +27,16 @@ const LIST_OF_A_COMMIT: [&str; 3] = ["ls-tree", "-r", "-z"];
 const CONTENTS_OF_OBJECTS: [&str; 2] = ["cat-file", "--batch"];
 const NEW_OBJECT: [&str; 3] = ["hash-object", "-w", "--stdin"];
 const BESIDE_THE_ROOT: &[u8] = b"./";
+const VARIABLE_WITH_THE_INDEX: &str = "GIT_INDEX_FILE";
 
-pub(super) struct DataRepository<'root> {
-    root: &'root Path,
+pub(crate) struct DataRepository<'path> {
+    root: &'path Path,
+    index: Option<&'path Path>,
 }
 
-impl<'root> DataRepository<'root> {
-    pub(super) fn at(root: &'root Path) -> Self {
-        Self { root }
+impl<'path> DataRepository<'path> {
+    pub(super) fn at(root: &'path Path) -> Self {
+        Self { root, index: None }
     }
 
     pub(super) fn answer(&self, arguments: &[&str]) -> Result<Vec<u8>, DataDirectoryError> {
@@ -50,7 +53,7 @@ impl<'root> DataRepository<'root> {
         }
     }
 
-    pub(super) fn files_of(
+    pub(crate) fn files_of(
         &self,
         commit: &str,
     ) -> Result<BTreeMap<PathBuf, CommittedFile>, DataDirectoryError> {
@@ -63,7 +66,7 @@ impl<'root> DataRepository<'root> {
             .collect()
     }
 
-    pub(super) fn contents_of(
+    pub(crate) fn contents_of(
         &self,
         objects: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, Vec<u8>>, DataDirectoryError> {
@@ -108,12 +111,12 @@ impl<'root> DataRepository<'root> {
             .collect())
     }
 
-    pub(super) fn object_with(&self, content: &[u8]) -> Result<String, DataDirectoryError> {
+    pub(crate) fn object_with(&self, content: &[u8]) -> Result<String, DataDirectoryError> {
         self.answer_to(content, &NEW_OBJECT)
             .map(|answer| text_of(&answer))
     }
 
-    pub(super) fn object_with_the_file(
+    pub(crate) fn object_with_the_file(
         &self,
         path: &Path,
         sha256: &str,
@@ -135,6 +138,52 @@ impl<'root> DataRepository<'root> {
         files: &BTreeMap<PathBuf, CommittedFile>,
         message: &str,
     ) -> Result<String, DataDirectoryError> {
+        self.fill_the_index(files)?;
+        self.answer(&["commit", "--quiet", "--allow-empty", "--message", message])?;
+        self.answer(&["rev-parse", "HEAD"])
+            .map(|answer| text_of(&answer))
+    }
+
+    pub(crate) fn tree_of(
+        &self,
+        files: &BTreeMap<PathBuf, CommittedFile>,
+    ) -> Result<String, DataDirectoryError> {
+        let directory_of_the_index =
+            tempfile::tempdir().map_err(DataDirectoryError::io(&env::temp_dir()))?;
+        let index = directory_of_the_index.path().join("index");
+        let beside_the_index_of_the_human = DataRepository {
+            root: self.root,
+            index: Some(&index),
+        };
+        beside_the_index_of_the_human.fill_the_index(files)?;
+        beside_the_index_of_the_human
+            .answer(&["write-tree"])
+            .map(|answer| text_of(&answer))
+    }
+
+    pub(crate) fn commit_of_the_tree(
+        &self,
+        tree: &str,
+        parent: &str,
+        message: &str,
+    ) -> Result<String, DataDirectoryError> {
+        self.answer(&["commit-tree", tree, "-p", parent, "-m", message])
+            .map(|answer| text_of(&answer))
+    }
+
+    pub(crate) fn point_the_reference(
+        &self,
+        reference: &str,
+        commit: &str,
+    ) -> Result<(), DataDirectoryError> {
+        self.answer(&["update-ref", reference, commit])?;
+        Ok(())
+    }
+
+    fn fill_the_index(
+        &self,
+        files: &BTreeMap<PathBuf, CommittedFile>,
+    ) -> Result<(), DataDirectoryError> {
         let mut index = Vec::new();
         for (path, CommittedFile { mode, object }) in files {
             index.extend_from_slice(format!("{mode} {object}\t").as_bytes());
@@ -143,9 +192,7 @@ impl<'root> DataRepository<'root> {
         }
         self.answer(&["read-tree", "--empty"])?;
         self.answer_to(&index, &["update-index", "-z", "--index-info"])?;
-        self.answer(&["commit", "--quiet", "--allow-empty", "--message", message])?;
-        self.answer(&["rev-parse", "HEAD"])
-            .map(|answer| text_of(&answer))
+        Ok(())
     }
 
     fn answer_to(&self, input: &[u8], arguments: &[&str]) -> Result<Vec<u8>, DataDirectoryError> {
@@ -168,6 +215,7 @@ impl<'root> DataRepository<'root> {
             .arg(self.root)
             .args(SETTINGS_INDEPENDENT_OF_THE_USER)
             .args(arguments)
+            .envs(self.index.map(|index| (VARIABLE_WITH_THE_INDEX, index)))
             .stdin(input_of_git)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

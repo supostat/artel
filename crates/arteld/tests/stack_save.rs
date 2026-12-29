@@ -12,7 +12,10 @@ use artel_proto::{
     ReviewRemark, TaskAddress,
 };
 use daemon_stage::write;
-use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
+use task_client::{
+    accept_the_changed_files, client_with_the_project, created_task, only_attention_item,
+    refusal_of, soon,
+};
 use task_stage::{PROJECT, TaskStage, events_named, process_is_alive, wait_until};
 
 const TWO_STEPS: &str = r#"
@@ -149,6 +152,7 @@ fn processes_of_the_hanging_command(stage: &TaskStage) -> Vec<u32> {
     wait_until("the snapshot to start its child", || {
         fs::read_to_string(&pid_file).is_ok_and(|written| written.ends_with('\n'))
     });
+    stage.wait_until_the_journal_holds_the_start_of(&pid_file.display().to_string());
     fs::read_to_string(&pid_file)
         .unwrap()
         .split_whitespace()
@@ -300,6 +304,7 @@ async fn keys_taken_out_of_the_settings_stop_the_next_snapshot() {
     stage.events_with_attention(1, "no_ready_signal");
 
     stage.write_project_config("");
+    accept_the_changed_files(&mut client).await;
     soon(client.signal_ready(&task)).await.unwrap();
     let events = stage.events_with_attention(1, "stack_snapshot_failed");
     let item = only_attention_item(&mut client).await;
@@ -410,6 +415,7 @@ async fn working_copy_is_not_restored_while_the_stack_is_being_saved() {
     let task = created_task(&mut client, "feature").await;
     stage.events_with_attention(1, "no_ready_signal");
     stage.write_project_config(&stack_whose_saving_hangs(&stage));
+    accept_the_changed_files(&mut client).await;
     soon(client.signal_ready(&task)).await.unwrap();
     let processes = processes_of_the_hanging_command(&stage);
 

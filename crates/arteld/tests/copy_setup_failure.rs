@@ -8,7 +8,9 @@ use artel_proto::{
     AttentionOption, AttentionReason, ChosenAnswer, CopyScript, EventKind, StepProgress,
     TaskOutcome,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
+use task_client::{
+    client_with_the_project, created_task, only_attention_item, refusal_of, soon, task_of,
+};
 use task_stage::{
     PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of, process_is_alive,
     wait_until,
@@ -183,10 +185,7 @@ async fn copy_that_cannot_be_created_is_shown_with_the_reason_and_can_be_abandon
     .unwrap();
     let events = stage.events_with(2, "copy_script_finished");
 
-    assert_eq!(
-        abandoned.and_then(|task| task.outcome),
-        Some(TaskOutcome::Abandoned)
-    );
+    assert_eq!(task_of(abandoned).outcome, Some(TaskOutcome::Abandoned));
     let teardown = events.last().unwrap();
     assert_eq!(
         teardown.occurrence.kind,

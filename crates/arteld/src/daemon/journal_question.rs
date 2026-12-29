@@ -1,13 +1,13 @@
+use artel_core::visible_line::visible_line;
 use artel_proto::{
-    AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, ListedAttention,
-    ResponseError,
+    AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer,
+    ListedAttention, ResponseError,
 };
 
 use super::{Answer, Daemon};
 use crate::daemon_error::DaemonError;
 use crate::foreign_finding::ForeignFinding;
 use crate::unseen_foreign_lines::UnseenForeignLines;
-use crate::visible_line::visible_line;
 
 const LONGEST_OUTPUT_IN_LINES: usize = 200;
 
@@ -59,7 +59,7 @@ impl Daemon {
                 refusal,
             })?;
         self.record_kind(project, seen)?;
-        Answer::of(())
+        Answer::of(AnsweredAttention::Recorded)
     }
 
     fn shown_findings(
@@ -91,7 +91,7 @@ impl Daemon {
             shown.extend(
                 self.text_for_the_human(project, foreign_lines)?
                     .lines()
-                    .map(|line| format!("  {}", visible_line(line))),
+                    .map(|line| format!("  {}", visible_line(line.as_bytes()))),
             );
         }
         Ok(shown)

@@ -20,6 +20,17 @@ impl SharedConfig {
         }
     }
 
+    pub(crate) fn found_on_the_disk(&self) -> Self {
+        Self {
+            found: FoundFile::at(&self.file),
+            file: self.file.clone(),
+        }
+    }
+
+    pub(crate) fn found(&self) -> Option<&FoundFile> {
+        self.found.as_ref()
+    }
+
     pub fn file(&self) -> &Path {
         &self.file
     }

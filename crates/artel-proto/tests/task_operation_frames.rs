@@ -1,9 +1,9 @@
 use artel_proto::{
-    AttentionAnswer, AttentionOption, AttentionReason, AttentionSubject, BranchLag, CheckedBranch,
-    ChosenAnswer, ConditionState, GateState, ListedAttention, ListedTask, Operation,
-    ReasonToLeaveTheStack, RemovedCopy, Request, Restoration, RestorePoint, ReviewRemark,
-    SavedWork, ShownBranch, ShownCondition, ShownCopy, ShownGate, ShownRefusal, ShownStack,
-    ShownStep, ShownTask, StackFate, StackMoment, StepMode, StepProgress, TaskAddress,
+    AnsweredAttention, AttentionAnswer, AttentionOption, AttentionReason, AttentionSubject,
+    BranchLag, CheckedBranch, ChosenAnswer, ConditionState, GateState, ListedAttention, ListedTask,
+    Operation, ReasonToLeaveTheStack, RemovedCopy, Request, Restoration, RestorePoint,
+    ReviewRemark, SavedWork, ShownBranch, ShownCondition, ShownCopy, ShownGate, ShownRefusal,
+    ShownStack, ShownStep, ShownTask, StackFate, StackMoment, StepMode, StepProgress, TaskAddress,
     TaskChangeSteps, TaskCreate, TaskList, TaskOutcome, TaskReopen, TaskRestore, TaskReturnToStep,
     UncommittedWork, WrittenRemark,
 };
@@ -521,6 +521,40 @@ fn a_listed_task_names_its_step_or_its_outcome_its_pause_and_the_task_it_continu
         serde_json::from_value::<ListedTask>(written).unwrap(),
         continuing
     );
+}
+
+#[test]
+fn an_answered_item_gives_its_task_the_rejected_files_or_nothing() {
+    let task = ListedTask {
+        project: "demo".to_owned(),
+        task: 1,
+        title: "Add the cursor".to_owned(),
+        step: Some("plan".to_owned()),
+        paused: false,
+        skipped_after_the_pause: false,
+        outcome: None,
+        continues: None,
+    };
+
+    for (answered, written) in [
+        (
+            AnsweredAttention::AboutATask(task),
+            json!({"project": "demo", "task": 1, "title": "Add the cursor", "step": "plan"}),
+        ),
+        (
+            AnsweredAttention::WithRejectedFiles {
+                rejected: "refs/artel/rejected/4096".to_owned(),
+            },
+            json!({"rejected": "refs/artel/rejected/4096"}),
+        ),
+        (AnsweredAttention::Recorded, Value::Null),
+    ] {
+        assert_eq!(serde_json::to_value(&answered).unwrap(), written);
+        assert_eq!(
+            serde_json::from_value::<AnsweredAttention>(written).unwrap(),
+            answered
+        );
+    }
 }
 
 #[test]

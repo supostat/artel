@@ -9,8 +9,8 @@ use std::fs;
 use artel_proto::{CheckKind, EventKind};
 use daemon_stage::{git, write};
 use task_console::{
-    answer, artel, arteld, lines_of_the_branch_with_commits, number_of_the_last_attention,
-    printed_by,
+    accept_the_changed_files, answer, artel, arteld, lines_of_the_branch_with_commits,
+    number_of_the_last_attention, printed_by,
 };
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
@@ -618,6 +618,7 @@ fn held_restore_and_a_stack_that_did_not_return_are_told_to_the_human() {
     work.write_the_config_of_the_stack(&work.save(), &work.bring_back());
     work.lead_the_task_to_the_end_of_its_second_turn();
     work.write_the_config_of_the_stack("echo no database; exit 3", "echo no tables; exit 5");
+    accept_the_changed_files(&work.stage);
 
     printed_by(
         &work.stage,

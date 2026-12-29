@@ -29,12 +29,21 @@ pub enum DataDirectoryError {
     },
     #[error("{path} changed while it was being recorded: try again")]
     ChangedWhileRecorded { path: PathBuf },
+    #[error(
+        "arteld cannot look into the directory {path}: \
+         make it readable, then look at `artel attention list` again"
+    )]
+    ClosedDirectory { path: PathBuf },
+    #[error("{path} was not readable when it was accepted, so there is nothing to put back")]
+    NothingToPutBack { path: PathBuf },
+    #[error("the content of {path} kept in git is not the accepted one")]
+    KeptContentIsForeign { path: PathBuf },
     #[error("project name {name:?} is not a single directory name")]
     InvalidProjectName { name: String },
 }
 
 impl DataDirectoryError {
-    pub(super) fn io(path: &Path) -> impl FnOnce(io::Error) -> Self {
+    pub(crate) fn io(path: &Path) -> impl FnOnce(io::Error) -> Self {
         move |source| Self::Io {
             path: path.to_owned(),
             source,

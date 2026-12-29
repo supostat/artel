@@ -1,4 +1,5 @@
 mod agent_session;
+mod answer_refusal;
 mod branch_for_the_copy;
 mod branch_point;
 mod branch_sync_watch;
@@ -32,10 +33,10 @@ mod finished_copy_script;
 mod finished_step;
 mod foreign_finding;
 mod hidden_command;
-mod journal_answer_refusal;
 mod led_readiness_check;
 mod measured_run;
 mod new_work;
+mod open_files_question;
 mod operator_server;
 mod operator_socket;
 mod place_of_the_refusal;
@@ -74,7 +75,6 @@ mod teardown_end;
 mod time_left;
 mod unfinished_readiness_check;
 mod unseen_foreign_lines;
-mod visible_line;
 mod work_report;
 
 use std::path::PathBuf;

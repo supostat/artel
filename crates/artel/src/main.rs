@@ -35,8 +35,8 @@ use std::process::ExitCode;
 use artel_core::data_directory::DataDirectory;
 use artel_core::settings::{DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings};
 use artel_proto::{
-    AgentReach, ChosenAnswer, ListedAgent, ListedMessage, MessageDelivery, OperatorClient,
-    RestorePoint, ReviewRemark, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
+    AgentReach, AnsweredAttention, ChosenAnswer, ListedAgent, ListedMessage, MessageDelivery,
+    OperatorClient, RestorePoint, ReviewRemark, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
 };
 use clap::Parser;
 
@@ -235,8 +235,15 @@ async fn run_attention_command(
                 .answer_attention(subject.clone(), attention, chosen_answer)
                 .await?
             {
-                Some(answered_task) => print_line(&listed_task_line(&answered_task)?),
-                None => print_line(&format!("{subject}\titem {attention}\tanswered")),
+                AnsweredAttention::AboutATask(answered_task) => {
+                    print_line(&listed_task_line(&answered_task)?)
+                }
+                AnsweredAttention::WithRejectedFiles { rejected } => print_line(&format!(
+                    "{subject}\titem {attention}\tanswered\tthe rejected files are kept in {rejected}"
+                )),
+                AnsweredAttention::Recorded => {
+                    print_line(&format!("{subject}\titem {attention}\tanswered"))
+                }
             }
         }
     }

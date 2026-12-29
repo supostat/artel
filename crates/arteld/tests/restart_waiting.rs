@@ -89,6 +89,7 @@ async fn question_of_the_agent_waits_for_the_same_answer_after_the_restart() {
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
     stage.events_with_attention(1, "agent_question");
+    stage.events_with(1, "turn_ended");
     let question_before_the_restart = only_attention_item(&mut client).await;
 
     stage.kill_daemon();

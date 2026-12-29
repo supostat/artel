@@ -7,11 +7,16 @@ mod task_stage;
 
 use std::fs::{self, File};
 use std::io::Write;
+use std::path::Path;
 
 use artel_proto::EventKind;
+use daemon_stage::git;
 use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
-use task_console::{TASK, artel, arteld, number_of_the_last_attention, printed_by};
-use task_stage::{PROJECT, TaskStage, events_named};
+use task_console::{
+    TASK, accept_the_changed_files, answer_about_the_settings, artel, arteld,
+    item_about_the_settings, number_of_the_last_attention, printed_by,
+};
+use task_stage::{PROJECT, TaskStage, events_named, wait_until};
 
 const JOURNAL: &str = "web/journal";
 const FOREIGN_LINE: &str = "{\"type\":\"step_approved\"}";
@@ -22,6 +27,8 @@ id = "implement"
 instruction = "Implement the feature."
 approve = true
 "#;
+
+const CHANGED_CONFIG: &str = "[gate]\nquick = []\n";
 
 const QUESTION: &str = "Something other than arteld changed the journal of project `web`. \
                         Have you looked at what was found?";
@@ -46,6 +53,22 @@ fn let_the_agent_run(stage: &TaskStage, commands: &str) {
     stage.events_with_attention(1, "approval");
 }
 
+fn project_config(stage: &TaskStage) -> Option<String> {
+    fs::read_to_string(
+        stage
+            .stage
+            .data_directory()
+            .join("projects/web/config.toml"),
+    )
+    .ok()
+}
+
+fn write_whole(file: &Path, contents: &str) {
+    let half_written = file.with_extension("half");
+    fs::write(&half_written, contents).unwrap();
+    fs::rename(half_written, file).unwrap();
+}
+
 fn write_a_foreign_line(stage: &TaskStage) {
     let journal = stage
         .stage
@@ -67,7 +90,7 @@ fn write_a_foreign_line(stage: &TaskStage) {
 }
 
 fn let_arteld_find_the_line(stage: &TaskStage) -> (u64, String) {
-    stage.write_project_config("[gate]\nquick = []\n");
+    stage.write_project_config(CHANGED_CONFIG);
     printed_by(stage, &["attention", "list"]);
     let events = stage.events();
     let [found] = events_named(&events, "foreign_lines_found")[..] else {
@@ -101,6 +124,7 @@ fn question_about_the_journal_is_shown_beside_the_task_and_answered_by_its_addre
     let approval = number_of_the_last_attention(&stage.events(), "approval");
     write_a_foreign_line(&stage);
     let (number, file) = let_arteld_find_the_line(&stage);
+    accept_the_changed_files(&stage);
     let item = number.to_string();
 
     let listed = printed_by(&stage, &["attention", "list"]);
@@ -185,7 +209,7 @@ fn answer_that_the_queue_does_not_take_is_refused_with_the_reason() {
         about_the_settings,
         (
             Some(1),
-            "artel: arteld refused: the settings have no open item in the attention queue\n"
+            "artel: arteld refused: the settings: there is no open item in the attention queue\n"
                 .to_owned()
         )
     );
@@ -227,4 +251,94 @@ fn agent_cannot_say_for_the_human_that_the_foreign_lines_are_seen() {
         printed_by(&stage, &["attention", "list"])
             .starts_with(&format!("{JOURNAL}\titem {number}\t"))
     );
+}
+
+#[test]
+fn changed_files_are_shown_with_their_difference_and_accepted_by_the_human() {
+    let stage = stage_with_the_project();
+    let_the_agent_run(&stage, "");
+    stage.write_project_config(CHANGED_CONFIG);
+
+    let item = item_about_the_settings(&stage);
+    let listed = printed_by(&stage, &["attention", "list"]);
+    let answered = answer_about_the_settings(&stage, &item, "accept");
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+
+    assert!(
+        listed.starts_with(&format!(
+            "settings\titem {item}\tunaccepted_files\t\
+             Files with settings changed while processes of artel worked: \
+             agent `scripted` of task web/1. \
+             The changes have no force until you answer. Project `web` waits for the answer. \
+             Do you accept the changes?\n\
+             \toption accept\tAccept the changes\n\
+             \toption revert\tPut the accepted files back\n\
+             \toutput\tadded projects/web/config.toml\n\
+             \toutput\tprojects/web/config.toml\n\
+             \toutput\t@@ -0,0 +1,2 @@\n\
+             \toutput\t+[gate]\n\
+             \toutput\t+quick = []\n\
+             web/1\t"
+        )),
+        "{listed}"
+    );
+    assert_eq!(answered, format!("settings\titem {item}\tanswered\n"));
+    assert!(listed_after_the_answer.starts_with("web/1\t"));
+    assert_eq!(project_config(&stage).as_deref(), Some(CHANGED_CONFIG));
+}
+
+#[test]
+fn human_who_puts_the_accepted_files_back_is_told_where_the_rejected_ones_are() {
+    let stage = stage_with_the_project();
+    let_the_agent_run(&stage, "");
+    stage.write_project_config(CHANGED_CONFIG);
+
+    let item = item_about_the_settings(&stage);
+    let answered = answer_about_the_settings(&stage, &item, "revert");
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+
+    let reference = format!("refs/artel/rejected/{item}");
+    assert_eq!(
+        answered,
+        format!("settings\titem {item}\tanswered\tthe rejected files are kept in {reference}\n")
+    );
+    assert!(listed_after_the_answer.starts_with("web/1\t"));
+    assert_eq!(project_config(&stage), None);
+    assert_eq!(
+        git(
+            &stage.stage.data_directory(),
+            &["show", &format!("{reference}:projects/web/config.toml")]
+        ),
+        CHANGED_CONFIG.trim_end()
+    );
+}
+
+#[test]
+fn agent_cannot_accept_for_the_human_the_files_it_changed() {
+    let stage = stage_with_the_project();
+    stage.stage.write_program(
+        "commands-of-the-agent",
+        "printf '[gate]\\nquick = []\\n' > ../../config.toml\n\
+         wait-for item-about-the-settings || exit 1\n\
+         item=$(cat \"$(dirname \"$0\")/../item-about-the-settings\")\n\
+         call-artel by-the-agent attention answer settings \"$item\" --option accept",
+    );
+    printed_by(
+        &stage,
+        &["task", "create", PROJECT, "feature", "Add the cursor"],
+    );
+    wait_until("arteld to find what the agent changed", || {
+        !events_named(&stage.events(), "unaccepted_files_found").is_empty()
+    });
+
+    let item = item_about_the_settings(&stage);
+    write_whole(&stage.root().join("item-about-the-settings"), &item);
+    let call = OperatorCall::named(&stage.stage, "by-the-agent");
+
+    assert_eq!(
+        call,
+        OperatorCall::refused_because("agent `scripted` of task web/1 started this command")
+    );
+    assert!(events_named(&stage.events(), "unaccepted_files_decided").is_empty());
+    assert_eq!(item_about_the_settings(&stage), item);
 }

@@ -1,0 +1,295 @@
+use std::mem;
+use std::path::Path;
+use std::time::Duration;
+
+use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
+use artel_proto::{
+    AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
+    ChosenAnswer, EventKind, ListedAttention, ResponseError,
+};
+use tokio::time::Instant;
+
+use super::{Answer, Daemon};
+use crate::answer_refusal::AnswerRefusal;
+use crate::daemon_error::DaemonError;
+use crate::open_files_question::OpenFilesQuestion;
+
+const TIME_BETWEEN_LOOKS: Duration = Duration::from_secs(5);
+const MOST_FILES_SHOWN: usize = 200;
+const LONGEST_DIFFERENCE_IN_LINES: usize = 200;
+
+impl Daemon {
+    pub fn next_look_at_the_files(&self) -> Instant {
+        self.next_look_at_the_files
+    }
+
+    pub fn look_at_the_files_in_time(&mut self) {
+        self.next_look_at_the_files = Instant::now() + TIME_BETWEEN_LOOKS;
+        let somebody_worked = !self.owners_at_work_since_the_last_look.is_empty()
+            || !self
+                .launched_processes
+                .nobody_worked_since_the_last_question();
+        if somebody_worked {
+            self.look_at_the_files_and_go_on();
+        }
+    }
+
+    pub fn look_at_the_files_before_the_stop(&mut self) {
+        self.settings_changed_since_the_last_look();
+    }
+
+    pub(super) fn look_at_the_files_and_go_on(&mut self) {
+        if self.settings_changed_since_the_last_look() {
+            self.drive_every_task();
+        }
+    }
+
+    fn settings_changed_since_the_last_look(&mut self) -> bool {
+        self.take_in_the_changes_of_the_settings()
+            .unwrap_or_else(|failure| {
+                eprintln!("arteld: the changes of the settings are not taken in: {failure}");
+                false
+            })
+    }
+
+    pub(super) fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
+        self.owners_at_work_since_the_last_look.extend(
+            self.launched_processes
+                .owners_at_work_since_the_last_question(),
+        );
+        let found = UnacceptedFiles::found_beside(&self.shared_config, &self.accepted_files)?;
+        let mut owners_at_work = mem::take(&mut self.owners_at_work_since_the_last_look);
+        let Some(files) = found else {
+            self.close_the_question_whose_files_came_back()?;
+            return Ok(false);
+        };
+        if let Some(question) = &mut self.files_question {
+            question.take_in(files, owners_at_work);
+            return Ok(false);
+        }
+        self.owners_at_work_since_the_last_look = self
+            .launched_processes
+            .owners_at_work_since_the_last_question();
+        owners_at_work.extend(self.owners_at_work_since_the_last_look.iter().cloned());
+        if owners_at_work.is_empty() {
+            let settings_changed = self.accept(files)?;
+            self.go_on_with_the_accepted(&settings_changed)?;
+            return Ok(true);
+        }
+        let question = OpenFilesQuestion::about(files, owners_at_work);
+        let found = EventKind::UnacceptedFilesFound {
+            files: question.files().names(),
+            at_work: question.owners_at_work(),
+        };
+        self.files_question = Some(question);
+        self.record_in_every_journal(&found, None)?;
+        Ok(false)
+    }
+
+    pub(super) fn question_about_the_files(&self) -> Option<ListedAttention> {
+        let question = self.files_question.as_ref()?;
+        Some(ListedAttention {
+            subject: AttentionSubject::Settings,
+            number: question.files().item(),
+            step: None,
+            reason: AttentionReason::UnacceptedFiles,
+            question: format!(
+                "Files with settings changed while processes of artel worked: {}. \
+                 The changes have no force until you answer. {}. \
+                 Do you accept the changes?",
+                question.owners_at_work().join(", "),
+                self.projects_that_wait(question.files())
+            ),
+            options: vec![
+                AttentionOption {
+                    id: OpenFilesQuestion::ACCEPT.to_owned(),
+                    label: "Accept the changes".to_owned(),
+                },
+                AttentionOption {
+                    id: OpenFilesQuestion::REVERT.to_owned(),
+                    label: "Put the accepted files back".to_owned(),
+                },
+            ],
+            recommended: None,
+            rationale: None,
+            output: Some(self.shown_changes(question.files())),
+        })
+    }
+
+    pub(super) fn the_question_about_the_files_is_shown(&mut self) {
+        if let Some(question) = &mut self.files_question {
+            question.is_shown();
+        }
+    }
+
+    pub(super) fn answer_about_the_files(
+        &mut self,
+        attention: u64,
+        answer: ChosenAnswer,
+    ) -> Result<Answer, ResponseError> {
+        let (files, choice) = self
+            .files_question
+            .as_ref()
+            .ok_or(AnswerRefusal::NothingIsAsked)
+            .and_then(|question| {
+                Ok((
+                    question.files().clone(),
+                    question.choice(attention, answer)?,
+                ))
+            })
+            .map_err(|refusal| DaemonError::SettingsAnswer { refusal })?;
+        let answered = match choice {
+            ChoiceAboutFiles::Accept => self.accept_the_shown(files)?,
+            ChoiceAboutFiles::Revert => self.put_the_accepted_back_in_place_of(&files)?,
+        };
+        Answer::of(answered)
+    }
+
+    pub(super) fn refuse_to_write_over_a_change_of_the_shared_config(
+        &self,
+    ) -> Result<(), DaemonError> {
+        let waits = self
+            .files_question
+            .as_ref()
+            .is_some_and(|question| question.files().change_the_shared_config());
+        if waits {
+            return Err(DaemonError::SharedConfigWaitsForAnAnswer);
+        }
+        Ok(())
+    }
+
+    fn accept_the_shown(
+        &mut self,
+        files: UnacceptedFiles,
+    ) -> Result<AnsweredAttention, DaemonError> {
+        let shown = self.shown_changes(&files);
+        let revision_before = self.accepted_revision();
+        let settings_changed = self.accept(files)?;
+        self.files_question = None;
+        self.record_in_every_journal(
+            &EventKind::UnacceptedFilesDecided {
+                choice: Some(ChoiceAboutFiles::Accept),
+                revision_before,
+                revision_after: self.accepted_revision(),
+                rejected: None,
+            },
+            Some(shown.as_bytes()),
+        )?;
+        self.go_on_with_the_accepted(&settings_changed)?;
+        self.drive_every_task();
+        Ok(AnsweredAttention::Recorded)
+    }
+
+    fn put_the_accepted_back_in_place_of(
+        &mut self,
+        files: &UnacceptedFiles,
+    ) -> Result<AnsweredAttention, DaemonError> {
+        files.refuse_what_cannot_be_put_back(&self.data_directory)?;
+        let shown = self.shown_changes(files);
+        let rejected = files.save_as_rejected(&self.accepted_files)?;
+        files.put_the_accepted_back(&self.accepted_files)?;
+        self.files_question = None;
+        self.record_in_every_journal(
+            &EventKind::UnacceptedFilesDecided {
+                choice: Some(ChoiceAboutFiles::Revert),
+                revision_before: self.accepted_revision(),
+                revision_after: self.accepted_revision(),
+                rejected: Some(rejected.clone()),
+            },
+            Some(shown.as_bytes()),
+        )?;
+        Ok(AnsweredAttention::WithRejectedFiles { rejected })
+    }
+
+    fn close_the_question_whose_files_came_back(&mut self) -> Result<(), DaemonError> {
+        if self.files_question.take().is_none() {
+            return Ok(());
+        }
+        self.record_in_every_journal(
+            &EventKind::UnacceptedFilesDecided {
+                choice: None,
+                revision_before: self.accepted_revision(),
+                revision_after: self.accepted_revision(),
+                rejected: None,
+            },
+            None,
+        )
+    }
+
+    fn accept(&mut self, files: UnacceptedFiles) -> Result<EventKind, DaemonError> {
+        let shared_config_changed = files.change_the_shared_config();
+        let (found_shared_config, found_files) = files.into_found();
+        let opened_settings = if shared_config_changed {
+            Some(self.open_the_settings_of(found_shared_config)?)
+        } else {
+            None
+        };
+        self.accepted_files.accept(found_files)?;
+        if let Some(opened_settings) = opened_settings {
+            self.serve(opened_settings);
+        }
+        Ok(EventKind::SettingsChanged {
+            shared_config_sha256: self
+                .shared_config
+                .sha256()
+                .filter(|_| shared_config_changed),
+        })
+    }
+
+    fn go_on_with_the_accepted(&mut self, settings_changed: &EventKind) -> Result<(), DaemonError> {
+        self.record_in_every_journal(settings_changed, None)?;
+        self.cancel_the_readiness_checks_nobody_leads()
+    }
+
+    fn accepted_revision(&self) -> String {
+        self.accepted_files.revision().commit().to_owned()
+    }
+
+    fn projects_that_wait(&self, files: &UnacceptedFiles) -> String {
+        let affected = files.affected_projects();
+        if affected == AffectedProjects::Every {
+            return "Every project waits for the answer".to_owned();
+        }
+        let waiting: Vec<String> = self
+            .settings
+            .projects()
+            .filter(|registered| affected.include(registered.name()))
+            .map(|registered| format!("`{}`", registered.name()))
+            .collect();
+        match waiting.as_slice() {
+            [] => "No registered project waits for the answer".to_owned(),
+            [project] => format!("Project {project} waits for the answer"),
+            projects => format!("Projects {} wait for the answer", projects.join(", ")),
+        }
+    }
+
+    fn shown_changes(&self, files: &UnacceptedFiles) -> String {
+        let mut shown = files.summaries();
+        let files_left_out = shown.len().saturating_sub(MOST_FILES_SHOWN);
+        shown.truncate(MOST_FILES_SHOWN);
+        if files_left_out > 0 {
+            shown.push(format!("{files_left_out} more files"));
+        }
+        let difference = files.difference(LONGEST_DIFFERENCE_IN_LINES);
+        let is_whole = files_left_out == 0 && difference.is_whole();
+        shown.extend(difference.lines);
+        if difference.lines_left_out > 0 {
+            shown.push(format!("{} more lines", difference.lines_left_out));
+        }
+        if !is_whole {
+            shown.push(match files.trees_to_compare(&self.accepted_files) {
+                Ok([accepted, found]) => format!(
+                    "see everything with: git -C {} diff --text --no-ext-diff --no-textconv \
+                     {accepted} {found}",
+                    quoted_for_the_shell(self.data_directory.root())
+                ),
+                Err(failure) => format!("the whole difference is not kept in git: {failure}"),
+            });
+        }
+        shown.join("\n")
+    }
+}
+
+fn quoted_for_the_shell(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
+}

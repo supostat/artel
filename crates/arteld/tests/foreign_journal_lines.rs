@@ -8,8 +8,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use artel_proto::{
-    AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, Event, EventFeed, EventKind,
-    ListedAttention, MessageDelivery, Occurrence, OperatorClient, TaskAddress, TaskOutcome,
+    AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer, Event,
+    EventFeed, EventKind, ListedAttention, MessageDelivery, Occurrence, OperatorClient,
+    TaskAddress, TaskOutcome,
 };
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
@@ -374,7 +375,7 @@ async fn question_about_the_journal_is_closed_only_by_the_option_seen() {
     let answered = soon(client.answer_attention(the_journal(), number, seen()))
         .await
         .unwrap();
-    assert_eq!(answered, None);
+    assert_eq!(answered, AnsweredAttention::Recorded);
     assert_eq!(
         approval.stage.events().last().unwrap().occurrence.kind,
         EventKind::ForeignLinesSeen { found: number }
@@ -390,7 +391,7 @@ async fn question_about_the_journal_is_closed_only_by_the_option_seen() {
     assert_eq!(items_about(&mut client, &the_journal()).await, []);
     assert_eq!(
         refusal_of(soon(client.answer_attention(the_journal(), number, seen())).await),
-        "the journal of project `web`: it has no open item in the attention queue"
+        "the journal of project `web`: there is no open item in the attention queue"
     );
 }
 

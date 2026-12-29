@@ -8,7 +8,9 @@ use std::future::Future;
 use artel_proto::{ClientError, EventKind, ListedProject, OperatorClient};
 use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
 use sha2::{Digest, Sha256};
-use task_client::{client_with_the_project, created_task, soon};
+use task_client::{
+    accept_the_changed_files, client_with_the_project, created_task, question_about_the_files, soon,
+};
 use task_stage::{PROJECT, TaskStage, events_named, names_of};
 
 const PLAN_WITH_A_GATE: &str = r#"
@@ -281,11 +283,12 @@ async fn a_shared_config_that_moves_the_data_directory_is_refused_until_a_restar
 }
 
 #[tokio::test]
-async fn an_edit_made_during_a_turn_is_accepted_before_the_work_that_follows_the_turn() {
-    let (stage, _client) = stage_with_a_turn_that_lasts_until_a_file().await;
+async fn an_edit_accepted_during_a_turn_has_force_in_the_work_that_follows_the_turn() {
+    let (stage, mut client) = stage_with_a_turn_that_lasts_until_a_file().await;
     let revision_before_the_edit = stage.stage.data_revision();
 
     stage.write_project_config("[gate]\ntimeout = \"5m\"\n");
+    accept_the_changed_files(&mut client).await;
     let_the_turn_end(&stage);
     stage.events_with(1, "gate_finished");
 
@@ -308,20 +311,17 @@ async fn an_edit_made_during_a_turn_is_accepted_before_the_work_that_follows_the
 
 #[tokio::test]
 async fn a_broken_shared_config_does_not_stop_the_work_that_follows_the_turn() {
-    let (mut stage, _client) = stage_with_a_turn_that_lasts_until_a_file().await;
+    let (stage, mut client) = stage_with_a_turn_that_lasts_until_a_file().await;
     let working_config = stage.stage.shared_config();
 
     fs::write(stage.stage.shared_config_file(), "data_dir = [broken").unwrap();
     let_the_turn_end(&stage);
     let events = stage.events_with(1, "task_closed");
+    let question = question_about_the_files(&mut client).await;
     fs::write(stage.stage.shared_config_file(), working_config).unwrap();
-    let printed_errors = stage.stop_daemon();
 
     assert_eq!(events_named(&events, "gate_finished").len(), 1);
-    assert!(
-        printed_errors.contains("new work begins with the accepted ones"),
-        "{printed_errors}"
-    );
+    assert!(question.is_some());
 }
 
 #[tokio::test]

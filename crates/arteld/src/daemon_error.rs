@@ -10,7 +10,7 @@ use artel_proto::{ResponseError, TaskAddress};
 use artel_worktree::{CopyError, CopySettingsError};
 use thiserror::Error;
 
-use crate::journal_answer_refusal::JournalAnswerRefusal;
+use crate::answer_refusal::AnswerRefusal;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -83,10 +83,18 @@ pub enum DaemonError {
     JournalAnswer {
         project: String,
         #[source]
-        refusal: JournalAnswerRefusal,
+        refusal: AnswerRefusal,
     },
-    #[error("the settings have no open item in the attention queue")]
-    NothingIsAskedAboutTheSettings,
+    #[error("the settings: {refusal}")]
+    SettingsAnswer {
+        #[source]
+        refusal: AnswerRefusal,
+    },
+    #[error(
+        "the shared config changed and the change waits for your answer: \
+         look at it with `artel attention list`"
+    )]
+    SharedConfigWaitsForAnAnswer,
     #[error("config of the project: {0}")]
     CopySettings(#[from] CopySettingsError),
     #[error(transparent)]
@@ -206,7 +214,12 @@ impl DaemonError {
         matches!(
             self,
             Self::Settings(_)
-                | Self::DataDirectory(DataDirectoryError::InvalidProjectName { .. })
+                | Self::DataDirectory(
+                    DataDirectoryError::InvalidProjectName { .. }
+                        | DataDirectoryError::ClosedDirectory { .. }
+                        | DataDirectoryError::NothingToPutBack { .. }
+                        | DataDirectoryError::KeptContentIsForeign { .. }
+                )
                 | Self::SharedConfigSyntax { .. }
                 | Self::ProjectsAreNotATable { .. }
                 | Self::DataDirectoryMoved { .. }
@@ -215,7 +228,8 @@ impl DaemonError {
                 | Self::EmptyTitle
                 | Self::TaskCommand(_)
                 | Self::JournalAnswer { .. }
-                | Self::NothingIsAskedAboutTheSettings
+                | Self::SettingsAnswer { .. }
+                | Self::SharedConfigWaitsForAnAnswer
                 | Self::CopySettings(_)
                 | Self::Copy(
                     CopyError::CheckpointNotFound { .. }

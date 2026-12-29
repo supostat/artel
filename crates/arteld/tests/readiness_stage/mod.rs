@@ -75,6 +75,12 @@ impl ReadinessStage {
         });
     }
 
+    pub fn wait_for_the_recorded_start_of(&self, command: &str) {
+        self.wait_for_the_note(command);
+        self.tasks
+            .wait_until_the_journal_holds_the_start_of(command);
+    }
+
     pub fn wait_for(&self, count: usize, kind_name: &str) {
         wait_until(&format!("event `{kind_name}` number {count}"), || {
             events_named(&self.tasks.events(), kind_name).len() >= count
@@ -154,7 +160,7 @@ impl ReadinessStage {
     }
 
     pub fn processes_of_the_hanging_command(&self) -> [u32; 2] {
-        self.wait_for_the_note("hang");
+        self.wait_for_the_recorded_start_of("hang");
         let shell = self
             .started_commands()
             .into_iter()

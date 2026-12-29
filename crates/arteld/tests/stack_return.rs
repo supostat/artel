@@ -12,8 +12,8 @@ use artel_proto::{
 };
 use daemon_stage::{git, write};
 use task_client::{
-    client_after_a_restart, client_with_the_project, created_task, only_attention_item, refusal_of,
-    soon,
+    accept_the_changed_files, client_after_a_restart, client_with_the_project, created_task,
+    only_attention_item, refusal_of, soon,
 };
 use task_stage::{
     PROJECT, TaskStage, attentions_raised, events_named, name_of, names_of, process_is_alive,
@@ -102,6 +102,16 @@ impl StackStage {
         self.stage.write_project_config(&format!(
             "[worktree]\nsnapshot = {snapshot:?}\nrestore = {restore:?}\n"
         ));
+    }
+
+    async fn keep_the_stack_from_now_on_by(
+        &self,
+        client: &mut OperatorClient,
+        snapshot: &[&str],
+        restore: &[&str],
+    ) {
+        self.keep_the_stack_by(snapshot, restore);
+        accept_the_changed_files(client).await;
     }
 
     fn save(&self) -> String {
@@ -207,6 +217,8 @@ impl StackStage {
         wait_until("the command to start its child", || {
             fs::read_to_string(&pid_file).is_ok_and(|written| written.ends_with('\n'))
         });
+        self.stage
+            .wait_until_the_journal_holds_the_start_of(&pid_file.display().to_string());
         fs::read_to_string(&pid_file)
             .unwrap()
             .split_whitespace()
@@ -425,7 +437,12 @@ async fn failed_saving_before_the_restore_leaves_everything_until_the_human_answ
     let work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
     let failing_command = work.passes_only_with_the_marker();
-    work.keep_the_stack_by(&[&failing_command, &work.save()], &[&work.bring_back()]);
+    work.keep_the_stack_from_now_on_by(
+        &mut client,
+        &[&failing_command, &work.save()],
+        &[&work.bring_back()],
+    )
+    .await;
 
     restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     work.stage.events_with_attention(1, "restore_held");
@@ -511,7 +528,12 @@ async fn refusal_of_git_names_the_point_with_the_previous_files_and_a_repeated_r
 async fn stop_while_the_stack_is_being_saved_cancels_the_restore_at_once() {
     let work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
-    work.keep_the_stack_by(&[&work.hangs_without_the_marker()], &[&work.bring_back()]);
+    work.keep_the_stack_from_now_on_by(
+        &mut client,
+        &[&work.hangs_without_the_marker()],
+        &[&work.bring_back()],
+    )
+    .await;
 
     restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     let processes = work.processes_of_the_hanging_command();
@@ -537,10 +559,12 @@ async fn failed_return_of_the_stack_waits_for_the_human_and_is_repeated_whole() 
     let work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
     let failing_command = work.passes_only_with_the_marker();
-    work.keep_the_stack_by(
+    work.keep_the_stack_from_now_on_by(
+        &mut client,
         &[&work.save()],
         &[&work.bring_back(), &failing_command, "true"],
-    );
+    )
+    .await;
 
     restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     work.stage.events_with_attention(1, "stack_restore_failed");
@@ -586,13 +610,15 @@ async fn return_of_the_stack_over_its_limit_or_stopped_leaves_no_process_behind(
         [work.save()],
         [&hanging_command]
     ));
+    accept_the_changed_files(&mut client).await;
 
     restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     let processes_over_the_limit = work.processes_of_the_hanging_command();
     let events = work.stage.events_with_attention(1, "stack_restore_failed");
     wait_for_the_end_of(&processes_over_the_limit);
     fs::remove_file(work.pid_file()).unwrap();
-    work.keep_the_stack_by(&[&work.save()], &[&hanging_command]);
+    work.keep_the_stack_from_now_on_by(&mut client, &[&work.save()], &[&hanging_command])
+        .await;
     answer_about(
         &mut client,
         &task,
@@ -643,10 +669,12 @@ async fn return_of_the_stack_over_its_limit_or_stopped_leaves_no_process_behind(
 async fn saving_cut_by_a_restart_starts_over_and_the_restore_goes_on() {
     let mut work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
-    work.keep_the_stack_by(
+    work.keep_the_stack_from_now_on_by(
+        &mut client,
         &[&work.save(), &work.hangs_without_the_marker()],
         &[&work.bring_back()],
-    );
+    )
+    .await;
     let restoration = restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     let processes = work.processes_of_the_hanging_command();
     drop(client);
@@ -709,10 +737,12 @@ async fn files_returned_but_not_written_into_the_journal_do_not_replace_the_prev
 async fn return_of_the_stack_cut_by_a_restart_starts_over_without_touching_the_files() {
     let mut work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
-    work.keep_the_stack_by(
+    work.keep_the_stack_from_now_on_by(
+        &mut client,
         &[&work.save()],
         &[&work.bring_back(), &work.hangs_without_the_marker()],
-    );
+    )
+    .await;
     restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     let processes = work.processes_of_the_hanging_command();
     drop(client);
@@ -737,10 +767,12 @@ async fn return_of_the_stack_cut_by_a_restart_starts_over_without_touching_the_f
 async fn new_restore_over_a_stack_that_did_not_return_saves_only_the_files() {
     let work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
-    work.keep_the_stack_by(&[&work.save()], &["false"]);
+    work.keep_the_stack_from_now_on_by(&mut client, &[&work.save()], &["false"])
+        .await;
     let first = restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     work.stage.events_with_attention(1, "stack_restore_failed");
     work.keep_the_stack();
+    accept_the_changed_files(&mut client).await;
 
     let second = restored(
         &mut client,
@@ -765,7 +797,8 @@ async fn new_restore_over_a_stack_that_did_not_return_saves_only_the_files() {
 async fn return_of_the_files_alone_closes_the_question_about_the_stack_and_lets_the_task_go_on() {
     let work = StackStage::new();
     let (mut client, task) = work.task_after_its_second_turn().await;
-    work.keep_the_stack_by(&["false"], &["false"]);
+    work.keep_the_stack_from_now_on_by(&mut client, &["false"], &["false"])
+        .await;
     let without_a_saved_stack = restored(&mut client, &task, BEFORE_THE_SECOND_TURN).await;
     work.stage.events_with_attention(1, "restore_held");
     answer_about(&mut client, &task, AttentionReason::RestoreHeld, "continue").await;
@@ -838,6 +871,7 @@ async fn teardown_of_an_abandoned_task_waits_until_git_has_returned_the_files() 
         [work.save()],
         notes_at_the_teardown.display()
     ));
+    accept_the_changed_files(&mut client).await;
     work.stage
         .stage
         .write_program("git", GIT_THAT_WAITS_BEFORE_THE_FILES_ARE_RETURNED);

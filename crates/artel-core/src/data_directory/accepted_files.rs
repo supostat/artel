@@ -51,6 +51,10 @@ impl AcceptedFiles {
         changed_paths
     }
 
+    pub(crate) fn file_at(&self, path_in_the_data_directory: &Path) -> Option<&FoundFile> {
+        self.files.get(path_in_the_data_directory)
+    }
+
     pub fn accept(&mut self, found_files: FoundFiles) -> Result<(), DataDirectoryError> {
         self.revision = ConfigRevision::of(&found_files, &self.data_directory)?;
         self.files = found_files.files;

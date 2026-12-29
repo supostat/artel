@@ -45,34 +45,17 @@ const LONGEST_ANSWER_TO_A_CANCEL: Duration = Duration::from_secs(30);
 
 impl Daemon {
     pub fn take_report(&mut self, report: WorkReport) {
+        self.look_at_the_files_and_go_on();
         let WorkReport { task, news } = report;
         let another_copy_may_be_removed = matches!(news, WorkNews::CopyRemovalFinished(_));
         if self.tasks.contains_key(&task) {
             if let Err(failure) = self.take_news(&task, news) {
                 self.stall(&task, failure.to_string());
             }
-            let begins_new_work = matches!(self.new_work_of(&task), Ok(Some(_)));
-            if begins_new_work && self.settings_changed_before_new_work() {
-                self.drive_every_task();
-            } else {
-                self.drive(&task);
-            }
+            self.drive(&task);
         }
         if another_copy_may_be_removed {
             self.remove_the_next_copy_whose_term_is_over();
-        }
-    }
-
-    fn settings_changed_before_new_work(&mut self) -> bool {
-        match self.take_in_the_changes_of_the_settings() {
-            Ok(settings_changed) => settings_changed,
-            Err(failure) => {
-                eprintln!(
-                    "arteld: the changed settings are not accepted, new work begins with the \
-                     accepted ones: {failure}"
-                );
-                false
-            }
         }
     }
 

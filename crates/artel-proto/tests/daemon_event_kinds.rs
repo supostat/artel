@@ -1,4 +1,4 @@
-use artel_proto::{Event, EventKind, Occurrence};
+use artel_proto::{ChoiceAboutFiles, Event, EventKind, Occurrence};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -105,6 +105,81 @@ fn foreign_lines_seen_names_the_last_finding_the_human_has_looked_at() {
     assert_eq!(
         kind_fields(&json),
         json!({"type": "foreign_lines_seen", "found": 43})
+    );
+}
+
+#[test]
+fn unaccepted_files_found_names_the_files_and_whose_processes_were_at_work() {
+    let json = written_and_read_back(EventKind::UnacceptedFilesFound {
+        files: vec![
+            "/home/human/.config/artel/config.toml".to_owned(),
+            "workflows/feature.toml".to_owned(),
+        ],
+        at_work: vec!["agent `claude` of task demo/1".to_owned()],
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "unaccepted_files_found",
+            "files": ["/home/human/.config/artel/config.toml", "workflows/feature.toml"],
+            "at_work": ["agent `claude` of task demo/1"],
+        })
+    );
+}
+
+#[test]
+fn unaccepted_files_decided_carries_the_choice_and_both_revisions() {
+    let accepted = written_and_read_back(EventKind::UnacceptedFilesDecided {
+        choice: Some(ChoiceAboutFiles::Accept),
+        revision_before: "0a1b2c3".to_owned(),
+        revision_after: "4d5e6f7".to_owned(),
+        rejected: None,
+    });
+    let reverted = written_and_read_back(EventKind::UnacceptedFilesDecided {
+        choice: Some(ChoiceAboutFiles::Revert),
+        revision_before: "0a1b2c3".to_owned(),
+        revision_after: "0a1b2c3".to_owned(),
+        rejected: Some("refs/artel/rejected/4096".to_owned()),
+    });
+
+    assert_eq!(
+        kind_fields(&accepted),
+        json!({
+            "type": "unaccepted_files_decided",
+            "choice": "accept",
+            "revision_before": "0a1b2c3",
+            "revision_after": "4d5e6f7",
+        })
+    );
+    assert_eq!(
+        kind_fields(&reverted),
+        json!({
+            "type": "unaccepted_files_decided",
+            "choice": "revert",
+            "revision_before": "0a1b2c3",
+            "revision_after": "0a1b2c3",
+            "rejected": "refs/artel/rejected/4096",
+        })
+    );
+}
+
+#[test]
+fn unaccepted_files_that_came_back_by_themselves_are_decided_without_a_choice() {
+    let json = written_and_read_back(EventKind::UnacceptedFilesDecided {
+        choice: None,
+        revision_before: "0a1b2c3".to_owned(),
+        revision_after: "0a1b2c3".to_owned(),
+        rejected: None,
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "unaccepted_files_decided",
+            "revision_before": "0a1b2c3",
+            "revision_after": "0a1b2c3",
+        })
     );
 }
 

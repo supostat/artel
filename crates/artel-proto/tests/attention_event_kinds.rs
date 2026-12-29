@@ -53,6 +53,7 @@ fn every_reason_of_attention_is_written_in_snake_case() {
         (AttentionReason::BranchNotReady, "branch_not_ready"),
         (AttentionReason::BranchBehind, "branch_behind"),
         (AttentionReason::ForeignLines, "foreign_lines"),
+        (AttentionReason::UnacceptedFiles, "unaccepted_files"),
     ] {
         let json = written_and_read_back(EventKind::AttentionRaised { reason });
 

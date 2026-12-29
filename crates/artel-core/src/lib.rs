@@ -9,4 +9,6 @@ mod regular_file;
 pub mod settings;
 pub mod task;
 mod text_without_terminal_codes;
+pub mod unaccepted_files;
+pub mod visible_line;
 pub mod workflow;

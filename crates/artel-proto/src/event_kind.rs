@@ -4,10 +4,11 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ContinuedTask, CopyProblem,
-    CopyScript, FinishedSync, MessageDelivery, PermissionOption, PlannedRuns, ProviderFailure,
-    QuickPoints, ReadinessCancellation, RestorePoint, RunPoints, SignalSource, StepLeave, StepMode,
-    SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep, WrittenRemark,
+    AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ChoiceAboutFiles,
+    ContinuedTask, CopyProblem, CopyScript, FinishedSync, MessageDelivery, PermissionOption,
+    PlannedRuns, ProviderFailure, QuickPoints, ReadinessCancellation, RestorePoint, RunPoints,
+    SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
+    WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +40,18 @@ pub enum EventKind {
     },
     ForeignLinesSeen {
         found: u64,
+    },
+    UnacceptedFilesFound {
+        files: Vec<String>,
+        at_work: Vec<String>,
+    },
+    UnacceptedFilesDecided {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<ChoiceAboutFiles>,
+        revision_before: String,
+        revision_after: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rejected: Option<String>,
     },
     OperatorChannelRefused {
         operation: String,

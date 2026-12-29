@@ -82,6 +82,28 @@ pub fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
     )
 }
 
+pub fn item_about_the_settings(stage: &TaskStage) -> String {
+    let listed = printed_by(stage, &["attention", "list"]);
+    listed
+        .lines()
+        .find_map(|line| line.strip_prefix("settings\titem "))
+        .and_then(|line| line.split('\t').next())
+        .expect("arteld asks about the changed files")
+        .to_owned()
+}
+
+pub fn answer_about_the_settings(stage: &TaskStage, item: &str, option: &str) -> String {
+    printed_by(
+        stage,
+        &["attention", "answer", "settings", item, "--option", option],
+    )
+}
+
+pub fn accept_the_changed_files(stage: &TaskStage) {
+    let item = item_about_the_settings(stage);
+    answer_about_the_settings(stage, &item, "accept");
+}
+
 pub fn lines_of_the_branch_with_commits(stage: &TaskStage, subjects: &[&str]) -> String {
     let commits = git(
         &stage.repository(),

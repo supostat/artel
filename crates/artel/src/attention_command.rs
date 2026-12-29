@@ -8,8 +8,8 @@ pub enum AttentionCommand {
     #[command(about = "Answer an item of the attention queue")]
     Answer {
         #[arg(
-            value_name = "PROJECT/NUMBER|PROJECT/journal",
-            help = "What the item is about: a task or the journal of a project"
+            value_name = "PROJECT/NUMBER|PROJECT/journal|settings",
+            help = "What the item is about: a task, the journal of a project or the settings"
         )]
         subject: AttentionSubject,
         #[arg(

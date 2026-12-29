@@ -6,7 +6,10 @@ use artel_proto::{
     AttentionReason, ChosenAnswer, Event, EventKind, ListedAttention, OperatorClient, TaskAddress,
     TaskOutcome,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, soon};
+use task_client::{
+    accept_the_changed_files, client_with_the_project, created_task, only_attention_item, soon,
+    task_of,
+};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, process_is_alive, wait_until};
 
 const ONE_STEP: &str = r#"
@@ -98,6 +101,7 @@ async fn retry_gives_the_same_session_a_turn_with_the_limit_the_config_holds_now
     } = task_whose_turn_ran_over_its_limit().await;
 
     stage.write_project_config("turn_timeout = \"5m\"\n");
+    accept_the_changed_files(&mut client).await;
     soon(client.answer_attention(&task, item.number, answer("retry")))
         .await
         .unwrap();
@@ -132,10 +136,7 @@ async fn abandon_closes_the_task_and_ends_its_agent() {
         .await
         .unwrap();
 
-    assert_eq!(
-        abandoned.and_then(|task| task.outcome),
-        Some(TaskOutcome::Abandoned)
-    );
+    assert_eq!(task_of(abandoned).outcome, Some(TaskOutcome::Abandoned));
     assert_eq!(soon(client.list_attention()).await.unwrap(), []);
     wait_until("the agent of the abandoned task to end", || {
         !process_is_alive(pid)

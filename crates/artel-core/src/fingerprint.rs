@@ -3,6 +3,7 @@ use std::fmt::{self, Display, Formatter};
 use sha2::{Digest, Sha256};
 
 const LENGTH_IN_BYTES: usize = 32;
+const LENGTH_OF_A_NUMBER_IN_BYTES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Fingerprint([u8; LENGTH_IN_BYTES]);
@@ -26,6 +27,12 @@ impl Fingerprint {
             *byte = u8::from_str_radix(&text[position..position + 2], 16).ok()?;
         }
         Some(Self(bytes))
+    }
+
+    pub(crate) fn exact_in_every_json_reader(&self) -> u64 {
+        self.0[..LENGTH_OF_A_NUMBER_IN_BYTES]
+            .iter()
+            .fold(0, |number, byte| (number << 8) | u64::from(*byte))
     }
 }
 

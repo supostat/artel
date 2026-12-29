@@ -21,6 +21,10 @@ struct ListedPaths {
 }
 
 impl FoundFiles {
+    pub(crate) fn file_at(&self, path_in_the_data_directory: &Path) -> Option<&FoundFile> {
+        self.files.get(path_in_the_data_directory)
+    }
+
     pub(super) fn on_the_disk(
         data_directory: &DataDirectory,
         is_known: impl Fn(&Path) -> bool,

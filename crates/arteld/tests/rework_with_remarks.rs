@@ -5,7 +5,9 @@ mod task_stage;
 use artel_proto::{
     ChosenAnswer, EventKind, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome, WrittenRemark,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
+use task_client::{
+    client_with_the_project, created_task, only_attention_item, refusal_of, soon, task_of,
+};
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, names_of};
 
 const IMPLEMENT_THEN_DESCRIBE: &str = r#"
@@ -152,10 +154,7 @@ async fn reworked_task_passes_its_steps_again_and_closes_on_the_approval() {
     stage.events_with(2, "copy_script_finished");
     let shown = soon(client.show_task(&task)).await.unwrap();
 
-    assert_eq!(
-        approved.and_then(|task| task.step).as_deref(),
-        Some("describe")
-    );
+    assert_eq!(task_of(approved).step.as_deref(), Some("describe"));
     assert_eq!(shown.outcome, Some(TaskOutcome::Done));
     assert_eq!(
         stage.prompt_of_turn(SCRIPTED_AGENT, 4),

@@ -12,9 +12,10 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 pub use accepted_files::AcceptedFiles;
+pub(crate) use committed_file::CommittedFile;
 pub use config_revision::ConfigRevision;
 pub use data_directory_error::DataDirectoryError;
-use data_repository::DataRepository;
+pub(crate) use data_repository::DataRepository;
 pub use found_file::FoundFile;
 pub use found_files::FoundFiles;
 pub use project_directory::ProjectDirectory;
@@ -68,6 +69,15 @@ impl DataDirectory {
         ProjectDirectory::new(&self.root.join(PROJECTS_DIRECTORY), project)
     }
 
+    pub fn project_of(path_in_the_data_directory: &Path) -> Option<&str> {
+        path_in_the_data_directory
+            .strip_prefix(PROJECTS_DIRECTORY)
+            .ok()?
+            .iter()
+            .next()?
+            .to_str()
+    }
+
     pub fn run_directory(&self) -> PathBuf {
         self.root.join(RUN_DIRECTORY)
     }
@@ -84,7 +94,7 @@ impl DataDirectory {
         self.run_directory().join("tools")
     }
 
-    fn repository(&self) -> DataRepository<'_> {
+    pub(crate) fn repository(&self) -> DataRepository<'_> {
         DataRepository::at(&self.root)
     }
 }

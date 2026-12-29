@@ -28,7 +28,10 @@ pub async fn serve(
         tokio::task::block_in_place(|| daemon.put_in_order_what_reading_noticed_in_the_journals());
         tokio::select! {
             () = stop_signals.first() => {
-                tokio::task::block_in_place(|| daemon.put_every_day_of_the_journals_in_order());
+                tokio::task::block_in_place(|| {
+                    daemon.look_at_the_files_before_the_stop();
+                    daemon.put_every_day_of_the_journals_in_order();
+                });
                 return;
             }
             accepted = socket.accept() => match accepted {
@@ -51,6 +54,9 @@ pub async fn serve(
             }
             Some(progress) = received_readiness_progress.recv() => {
                 tokio::task::block_in_place(|| daemon.take_readiness_progress(progress));
+            }
+            () = sleep_until(daemon.next_look_at_the_files()) => {
+                tokio::task::block_in_place(|| daemon.look_at_the_files_in_time());
             }
             () = arrival_of(daemon.next_look_at_the_copy_terms()) => {
                 tokio::task::block_in_place(|| daemon.look_at_the_copy_terms());

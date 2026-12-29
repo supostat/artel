@@ -7,7 +7,9 @@ use std::fs;
 use artel_proto::{
     AttentionOption, AttentionReason, ChosenAnswer, CopyScript, EventKind, TaskOutcome,
 };
-use task_client::{client_with_the_project, created_task, only_attention_item, refusal_of, soon};
+use task_client::{
+    client_with_the_project, created_task, only_attention_item, refusal_of, soon, task_of,
+};
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, names_of, process_is_alive, wait_until};
 
 const STEP_WITH_A_RED_GATE: &str = r#"
@@ -91,10 +93,7 @@ async fn third_red_gate_stops_the_step_and_the_answer_abandon_closes_the_task() 
     .unwrap();
     let events = stage.events_with(2, "copy_script_finished");
 
-    assert_eq!(
-        abandoned.and_then(|task| task.outcome),
-        Some(TaskOutcome::Abandoned)
-    );
+    assert_eq!(task_of(abandoned).outcome, Some(TaskOutcome::Abandoned));
     let [task_closed] = events_named(&events, "task_closed")[..] else {
         panic!("the task closed once: {:#?}", names_of(&events));
     };

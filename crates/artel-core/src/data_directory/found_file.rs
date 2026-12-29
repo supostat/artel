@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use super::{CommittedFile, DataDirectoryError};
 use crate::fingerprint::Fingerprint;
 use crate::regular_file::regular_file_at;
 
@@ -102,6 +103,27 @@ impl FoundFile {
                 target.display()
             ),
             Self::NotOpened { reason } => format!("{path}: {reason}"),
+        })
+    }
+
+    pub(crate) fn to_commit(
+        &self,
+        object_with: impl FnOnce(&[u8]) -> Result<String, DataDirectoryError>,
+        object_with_the_large_file: impl FnOnce(&str) -> Result<String, DataDirectoryError>,
+    ) -> Result<Option<CommittedFile>, DataDirectoryError> {
+        Ok(match self {
+            Self::Read {
+                content,
+                executable,
+            } => Some(CommittedFile::file(object_with(content)?, *executable)),
+            Self::TooLarge { sha256, executable } => Some(CommittedFile::file(
+                object_with_the_large_file(sha256)?,
+                *executable,
+            )),
+            Self::Link { target } => Some(CommittedFile::link(object_with(
+                target.as_os_str().as_bytes(),
+            )?)),
+            Self::NotOpened { .. } => None,
         })
     }
 
