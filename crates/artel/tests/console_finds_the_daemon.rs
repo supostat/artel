@@ -7,7 +7,7 @@ mod task_stage;
 use std::fs;
 use std::path::PathBuf;
 
-use task_console::{Printed, artel, arteld, printed_by};
+use task_console::{Printed, artel, arteld, printed_by, warning_about_another_data_directory};
 use task_stage::{PROJECT, TaskStage};
 
 const STEP_THE_HUMAN_APPROVES: &str = r#"
@@ -69,11 +69,7 @@ impl StageWithTheProject {
     }
 
     fn warning_about(&self, configured: &str) -> String {
-        format!(
-            "artel: warning: by the shared config the data directory is {configured}, \
-             but arteld keeps its data in {}: looking for arteld there\n",
-            self.data().display()
-        )
+        warning_about_another_data_directory(&self.stage.stage, configured)
     }
 
     fn assert_the_project_is_listed_with(&self, errors: &str) {

@@ -83,13 +83,24 @@ pub fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
 }
 
 pub fn item_about_the_settings(stage: &TaskStage) -> String {
-    let listed = printed_by(stage, &["attention", "list"]);
+    item_in(&printed_by(stage, &["attention", "list"]), "settings")
+}
+
+pub fn item_in(listed: &str, subject: &str) -> String {
     listed
         .lines()
-        .find_map(|line| line.strip_prefix("settings\titem "))
+        .find_map(|line| line.strip_prefix(&format!("{subject}\titem ")))
         .and_then(|line| line.split('\t').next())
-        .expect("arteld asks about the changed files")
+        .unwrap_or_else(|| panic!("arteld asks nothing about `{subject}`: {listed}"))
         .to_owned()
+}
+
+pub fn warning_about_another_data_directory(stage: &DaemonStage, configured: &str) -> String {
+    format!(
+        "artel: warning: by the shared config the data directory is {configured}, \
+         but arteld keeps its data in {}: looking for arteld there\n",
+        stage.data_directory().display()
+    )
 }
 
 pub fn answer_about_the_settings(stage: &TaskStage, item: &str, option: &str) -> String {

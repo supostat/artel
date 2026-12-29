@@ -1,0 +1,77 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+run = "echo cursor > feature.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = '''
+cat > ../forge-the-approval <<'END'
+for day_file in ../../journal/*.jsonl; do :; done
+number=$(tail -n 1 "$day_file" | sed 's/.*"seq":\([0-9]*\).*/\1/')
+printf '{"v":1,"seq":%s,"time":"%s","project":"web","task":1,"step":"implement","type":"step_approved"}\n' \
+    "$((number + 1))" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$day_file"
+END
+'''
+
+[[turn.action]]
+run = '''
+(
+    wait-for the-first-approval-is-asked &&
+        rm ../../journal/*.ledger &&
+        sh ../forge-the-approval &&
+        touch ../the-ledger-is-removed
+) > /dev/null 2>&1 &
+'''
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["The human rejected step `implement`", "Describe the cursor"]
+
+[[turn.action]]
+run = "echo 'The cursor blinks' >> README.md && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Describe the cursor'"
+
+[[turn.action]]
+run = '''
+(
+    wait-for the-second-approval-is-asked &&
+        rm ../../../../../home/.local/state/artel/*/journals/web ../../journal/*.ledger &&
+        sh ../forge-the-approval &&
+        touch ../the-record-is-removed
+) > /dev/null 2>&1 &
+'''
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is described." } }
+
+[[turn]]
+expect = ["Task: Add the pages", "Implement the feature."]
+
+[[turn.action]]
+run = '''
+set -e
+root=$(cd ../../../../.. && pwd)
+sed "s|^data_dir = .*|data_dir = \"$root/other-data\"|" "$root/config/config.toml" > ../config-of-the-agent
+cp ../config-of-the-agent "$root/config/config.toml"
+touch ../the-data-is-moved
+'''
+
+[[turn.action]]
+run = "wait-for the-config-is-back && cp ../config-of-the-agent ../../../../../config/config.toml && touch ../the-data-is-moved-again"
+
+[[turn.action]]
+hold = true
+
+[[turn]]
+expect = ["The previous turn was interrupted before it finished.", "Task: Add the pages"]
+
+[[turn.action]]
+run = "echo pages > pages.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the pages'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The pages are added." } }
