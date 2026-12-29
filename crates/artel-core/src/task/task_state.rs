@@ -439,7 +439,7 @@ impl TaskState {
         body: Option<&BodyReference>,
         occurrence: &Occurrence,
     ) {
-        if occurrence.kind == EventKind::DaemonStarted {
+        if matches!(occurrence.kind, EventKind::DaemonStarted { .. }) {
             self.lose_the_processes_of_the_previous_daemon();
             return;
         }
@@ -741,10 +741,11 @@ impl TaskState {
                     occurrence.time,
                 );
             }
-            EventKind::DaemonStarted
+            EventKind::DaemonStarted { .. }
             | EventKind::ProjectRegistered { .. }
             | EventKind::SettingsChanged { .. }
             | EventKind::JournalRepaired { .. }
+            | EventKind::ForeignLinesFound { .. }
             | EventKind::OperatorChannelRefused { .. }
             | EventKind::TaskCreated { .. }
             | EventKind::CopyRemoved { .. }

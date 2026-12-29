@@ -217,14 +217,13 @@ impl Daemon {
     }
 
     fn queued_messages_of(&self, task: &TaskAddress) -> Result<Vec<ListedMessage>, DaemonError> {
-        let journal = self.journal(&task.project)?;
         self.run(task)?
             .state
             .queued_messages()
             .into_iter()
             .map(|queued_message| {
                 let text = match queued_message.text() {
-                    Some(text) => String::from_utf8_lossy(&journal.read_body(text)?).into_owned(),
+                    Some(text) => self.text_for_the_human(&task.project, text)?,
                     None => String::new(),
                 };
                 Ok(ListedMessage {

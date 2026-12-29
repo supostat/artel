@@ -133,7 +133,7 @@ async fn every_event_of_the_daemon_carries_the_revision_the_settings_had_when_it
             EventKind::SettingsChanged {
                 shared_config_sha256: None
             },
-            EventKind::DaemonStarted
+            EventKind::DaemonStarted { keeps_ledger: true }
         ]
     );
     assert_ne!(revision_after_the_edit, revision_at_the_start);
@@ -182,7 +182,10 @@ async fn an_edit_left_while_the_daemon_was_down_is_committed_at_the_start() {
     let started = stage.events_of("demo").pop().unwrap();
     assert_ne!(revision_after_the_edit, revision_before_the_edit);
     assert_eq!(stage.uncommitted_changes_of_data(), "");
-    assert_eq!(started.occurrence.kind, EventKind::DaemonStarted);
+    assert_eq!(
+        started.occurrence.kind,
+        EventKind::DaemonStarted { keeps_ledger: true }
+    );
     assert_eq!(
         started.occurrence.config_revision,
         Some(revision_after_the_edit)

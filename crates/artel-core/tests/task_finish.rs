@@ -695,7 +695,10 @@ fn question_about_the_branch_is_answered_after_a_restart() {
     task.answer(attention, "accept");
     task.finish_the_branch_check(branch_with(&["notes.txt"]));
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(question_after, question_before);
     assert_eq!(gate_attempt_of(&task), 1);
 }

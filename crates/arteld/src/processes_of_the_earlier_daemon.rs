@@ -11,7 +11,7 @@ impl ProcessesOfTheEarlierDaemon {
     pub fn recorded_in(events: &[Event]) -> Self {
         let first_event_of_the_earlier_daemon = events
             .iter()
-            .rposition(|event| event.occurrence.kind == EventKind::DaemonStarted)
+            .rposition(|event| matches!(event.occurrence.kind, EventKind::DaemonStarted { .. }))
             .unwrap_or(0);
         Self {
             pids_with_start_times: events[first_event_of_the_earlier_daemon..]

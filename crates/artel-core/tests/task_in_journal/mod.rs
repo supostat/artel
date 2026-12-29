@@ -147,7 +147,10 @@ impl TaskInJournal {
     pub fn restart_the_daemon(&mut self) -> Vec<Event> {
         let restarted_at = self.next_moment();
         let mut recorded = self.record(
-            vec![Occurrence::new(restarted_at, EventKind::DaemonStarted)],
+            vec![Occurrence::new(
+                restarted_at,
+                EventKind::DaemonStarted { keeps_ledger: true },
+            )],
             None,
         );
         self.state = self.folded_from_the_journal();

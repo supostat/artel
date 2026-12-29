@@ -146,7 +146,10 @@ fn green_gate_of_the_last_step_closes_a_paused_task_only_after_the_pause() {
         kinds(&events_on_pause),
         [EventKind::GateFinished { passed: true }]
     );
-    assert_eq!(kinds(&events_of_the_restart), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events_of_the_restart),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(step_on_pause.as_deref(), Some("implement"));
     assert_eq!(outcome_on_pause, None);
     assert_eq!(

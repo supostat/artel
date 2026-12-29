@@ -1,54 +1,17 @@
+mod project_on_disk;
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
 
-use artel_core::data_directory::{DataDirectory, ProjectDirectory};
 use artel_core::journal::{Journal, JournalError};
 use artel_proto::{BodyReference, Event, EventKind, Occurrence, SCHEMA_VERSION};
-use jiff::Timestamp;
-use tempfile::TempDir;
 
-struct ProjectOnDisk {
-    _temporary_directory: TempDir,
-    directory: ProjectDirectory,
-}
+use project_on_disk::{ProjectOnDisk, agent_message_at, time};
 
-impl ProjectOnDisk {
-    fn create() -> Self {
-        let temporary_directory = tempfile::tempdir().unwrap();
-        let data_directory = DataDirectory::initialize(temporary_directory.path()).unwrap();
-        Self {
-            directory: data_directory.project_directory("demo").unwrap(),
-            _temporary_directory: temporary_directory,
-        }
-    }
-
-    fn open_journal_at(&self, opened_at: &str) -> Journal {
-        Journal::open(&self.directory, time(opened_at)).unwrap()
-    }
-
-    fn day_file(&self, day: &str) -> PathBuf {
-        self.directory
-            .journal_directory()
-            .join(format!("{day}.jsonl"))
-    }
-
-    fn day_file_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(self.directory.journal_directory())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-}
-
-fn time(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn agent_message_at(text: &str) -> Occurrence {
-    Occurrence::new(time(text), EventKind::AgentMessage)
+fn day_file_names(project: &ProjectOnDisk) -> Vec<String> {
+    let mut names = project.names_in_the_journal_directory();
+    names.retain(|name| name.ends_with(".jsonl"));
+    names
 }
 
 fn sequence_numbers(events: &[Event]) -> Vec<u64> {
@@ -145,7 +108,7 @@ fn events_are_written_to_files_named_by_their_utc_day() {
     );
 
     assert_eq!(
-        project.day_file_names(),
+        day_file_names(&project),
         ["2026-12-23.jsonl", "2026-12-24.jsonl"]
     );
     assert_eq!(
@@ -191,7 +154,7 @@ fn event_dated_before_the_last_day_goes_to_the_last_day_file() {
         &["2026-12-24T10:00:00Z", "2026-12-23T22:00:00Z"],
     );
 
-    assert_eq!(project.day_file_names(), ["2026-12-24.jsonl"]);
+    assert_eq!(day_file_names(&project), ["2026-12-24.jsonl"]);
     assert_eq!(sequence_numbers(&journal.read_after(0).unwrap()), [1, 2]);
 }
 
@@ -221,7 +184,7 @@ fn reading_after_a_cursor_crosses_day_boundaries() {
 }
 
 #[test]
-fn torn_last_line_is_dropped_on_open_with_a_journal_repaired_event() {
+fn torn_last_line_of_a_journal_without_a_ledger_is_dropped_on_open_with_an_event() {
     let project = ProjectOnDisk::create();
     let mut journal = project.open_journal_at("2026-12-23T09:00:00Z");
     append_agent_messages(
@@ -237,6 +200,7 @@ fn torn_last_line_is_dropped_on_open_with_a_journal_repaired_event() {
         .unwrap()
         .write_all(torn_line.as_bytes())
         .unwrap();
+    project.remove_the_ledgers();
 
     let reopened = project.open_journal_at("2026-12-23T12:00:00Z");
 

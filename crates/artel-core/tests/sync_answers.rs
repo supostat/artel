@@ -458,7 +458,10 @@ fn question_about_the_lag_is_answered_after_a_restart() {
     task.restart_the_daemon();
     task.finish_the_branch_check(branch_behind(MAIN_COMMIT));
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(question_after, question_before);
     assert_eq!(task.effects(), [sync_with(SyncMethod::Merge, MAIN_COMMIT)]);
 }

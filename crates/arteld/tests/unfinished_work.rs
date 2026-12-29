@@ -3,15 +3,17 @@ mod task_client;
 mod task_stage;
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use artel_core::data_directory::DataDirectory;
+use artel_core::journal::Journal;
 use artel_proto::{
     AcceptedWork, CheckKind, ChosenAnswer, ContinuedTask, Event, EventKind, Occurrence,
     OperatorClient, ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork,
 };
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
 use daemon_stage::{git, write};
+use jiff::Timestamp;
 use serde_json::json;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, created_task_on,
@@ -92,43 +94,27 @@ impl StageWithUnfinishedWork {
     }
 
     fn write_the_end_of_an_abandoned_task(&self, task: u64) {
-        let last_event = self.stage.events().pop().unwrap();
-        let closing = Event::new(
-            last_event.sequence_number + 1,
-            PROJECT,
-            Occurrence {
-                task: Some(task),
-                ..Occurrence::new(
-                    last_event.occurrence.time,
-                    EventKind::TaskClosed {
-                        outcome: TaskOutcome::Abandoned,
-                        steps: 0,
-                        returns: 0,
-                        agent_milliseconds: 0,
-                        human_wait_milliseconds: 0,
-                    },
-                )
-            },
-            None,
-        );
-        let journal = self
-            .stage
-            .stage
-            .data_directory()
-            .join("projects")
-            .join(PROJECT)
-            .join("journal");
-        let last_day = fs::read_dir(journal)
-            .unwrap()
-            .map(|day_file| day_file.unwrap().path())
-            .max()
+        let project_directory = DataDirectory::at(self.stage.stage.data_directory())
+            .project_directory(PROJECT)
             .unwrap();
-        let line = serde_json::to_string(&closing).unwrap();
-        writeln!(
-            fs::File::options().append(true).open(last_day).unwrap(),
-            "{line}"
-        )
-        .unwrap();
+        let written_at = Timestamp::now();
+        let closing = Occurrence {
+            task: Some(task),
+            ..Occurrence::new(
+                written_at,
+                EventKind::TaskClosed {
+                    outcome: TaskOutcome::Abandoned,
+                    steps: 0,
+                    returns: 0,
+                    agent_milliseconds: 0,
+                    human_wait_milliseconds: 0,
+                },
+            )
+        };
+        Journal::open(&project_directory, written_at)
+            .unwrap()
+            .append(closing)
+            .unwrap();
     }
 
     fn refusal_to_reopen(&self, task: &TaskAddress) -> String {

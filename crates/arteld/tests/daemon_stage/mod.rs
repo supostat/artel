@@ -189,6 +189,10 @@ impl DaemonStage {
         let mut day_files: Vec<PathBuf> = fs::read_dir(&journal_directory)
             .unwrap()
             .map(|entry| entry.unwrap().path())
+            .filter(|file| {
+                file.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
             .collect();
         day_files.sort();
         day_files

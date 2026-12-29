@@ -145,13 +145,19 @@ impl Daemon {
         &self,
         task: &TaskAddress,
     ) -> Result<Vec<StepSummary>, DaemonError> {
+        let journal = self.journal(&task.project)?;
         self.run(task)?
             .history
             .passed_steps()
             .map(|passed_step| {
+                let summary = passed_step
+                    .summary
+                    .as_ref()
+                    .map(|summary| journal.read_body(summary))
+                    .transpose()?;
                 Ok(StepSummary {
                     step: passed_step.step.clone(),
-                    summary: self.text_of_body(task, passed_step.summary.clone())?,
+                    summary: summary.map(|text| String::from_utf8_lossy(&text).into_owned()),
                 })
             })
             .collect()

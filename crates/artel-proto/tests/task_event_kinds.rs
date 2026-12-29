@@ -316,7 +316,6 @@ fn task_closed_carries_its_outcome_counts_and_times() {
 #[test]
 fn step_and_turn_kinds_without_fields_are_written_as_their_type_alone() {
     for (kind, type_name) in [
-        (EventKind::DaemonStarted, "daemon_started"),
         (EventKind::StepEntered, "step_entered"),
         (EventKind::StepPassed, "step_passed"),
         (

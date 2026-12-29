@@ -66,7 +66,10 @@ fn turn_without_a_result_is_interrupted_and_followed_by_a_new_turn() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
+        [
+            EventKind::DaemonStarted { keeps_ledger: true },
+            PLAIN_INTERRUPTION
+        ]
     );
     assert_eq!(events[1].occurrence.turn, Some(1));
     assert_eq!(events[1].occurrence.step.as_deref(), Some("implement"));
@@ -119,7 +122,10 @@ fn turn_that_was_due_and_never_started_keeps_its_number() {
     let effects_after_the_restart = task.effects();
     task.open_session_for("implement", "claude");
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(
         effects_after_the_restart,
         open_session_asked_for_implement()
@@ -144,7 +150,10 @@ fn gate_without_a_result_is_due_again_as_the_same_attempt() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(task.effects(), gate_before_the_restart);
     assert_eq!(
         task.effects(),
@@ -163,7 +172,10 @@ fn task_that_waited_for_approval_keeps_waiting_for_it() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(task.effects(), []);
     let attention_item = task.only_attention_item();
     assert_eq!(attention_item.matter.reason(), AttentionReason::Approval);
@@ -194,7 +206,10 @@ fn task_that_waited_at_the_attempt_ceiling_keeps_waiting_there() {
     let effects_after_the_restart = task.effects();
     task.answer(raised_by, DecisionOption::CONTINUE);
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(effects_after_the_restart, []);
     assert_eq!(
         task.effects(),
@@ -212,7 +227,10 @@ fn interrupted_turn_of_a_dialog_step_waits_for_the_human() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
+        [
+            EventKind::DaemonStarted { keeps_ledger: true },
+            PLAIN_INTERRUPTION
+        ]
     );
     assert_eq!(task.effects(), []);
     assert_eq!(task.state().attention_items(), []);
@@ -256,7 +274,7 @@ fn turn_over_its_limit_that_the_restart_interrupted_still_waits_for_the_human() 
     assert_eq!(
         kinds(&events),
         [
-            EventKind::DaemonStarted,
+            EventKind::DaemonStarted { keeps_ledger: true },
             PLAIN_INTERRUPTION,
             EventKind::AttentionRaised {
                 reason: AttentionReason::TurnTimedOut,
@@ -276,7 +294,10 @@ fn item_about_a_turn_over_its_limit_survives_the_restart() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     let attention_item = task.only_attention_item();
     assert_eq!(attention_item.matter, AttentionMatter::TurnTimedOut);
     assert_eq!(attention_item.number, raised_by);
@@ -301,7 +322,10 @@ fn restart_in_the_middle_of_a_turn_is_not_counted_as_a_failed_turn() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, PLAIN_INTERRUPTION]
+        [
+            EventKind::DaemonStarted { keeps_ledger: true },
+            PLAIN_INTERRUPTION
+        ]
     );
     assert_eq!(
         effects_after_the_restart,
@@ -353,7 +377,10 @@ fn pause_that_has_not_ended_goes_on_after_the_restart() {
         effects_before_the_restart[..],
         [Effect::WaitForTheProvider { .. }]
     ));
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(task.effects(), effects_before_the_restart);
 }
 
@@ -368,7 +395,10 @@ fn pause_that_ended_while_the_daemon_was_down_gives_a_turn_at_once() {
 
     assert_eq!(
         kinds(&events),
-        [EventKind::DaemonStarted, EventKind::ProviderPauseEnded]
+        [
+            EventKind::DaemonStarted { keeps_ledger: true },
+            EventKind::ProviderPauseEnded
+        ]
     );
     assert_eq!(task.effects(), open_session_asked_for_implement());
 }

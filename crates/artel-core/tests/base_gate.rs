@@ -435,7 +435,10 @@ fn red_base_gate_outlives_a_restart() {
 
     let recorded = task.restart_the_daemon();
 
-    assert_eq!(kinds(&recorded), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&recorded),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(task.only_attention_item(), item_before_the_restart);
     assert_eq!(task.effects(), []);
 }

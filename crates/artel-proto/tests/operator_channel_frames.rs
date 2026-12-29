@@ -148,7 +148,7 @@ fn an_event_travels_as_a_notification_with_the_event_of_the_journal_inside() {
         config_revision: Some("0a1b2c3".to_owned()),
         ..Occurrence::new(
             "2026-12-23T18:45:00Z".parse().unwrap(),
-            EventKind::DaemonStarted,
+            EventKind::DaemonStarted { keeps_ledger: true },
         )
     };
     let event = Event::new(5, "demo", occurrence, None);

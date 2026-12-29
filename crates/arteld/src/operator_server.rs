@@ -25,8 +25,12 @@ pub async fn serve(
     let (from_clients, mut received_from_clients) = mpsc::unbounded_channel();
     let mut last_connection = 0;
     loop {
+        tokio::task::block_in_place(|| daemon.put_in_order_what_reading_noticed_in_the_journals());
         tokio::select! {
-            () = stop_signals.first() => return,
+            () = stop_signals.first() => {
+                tokio::task::block_in_place(|| daemon.put_every_day_of_the_journals_in_order());
+                return;
+            }
             accepted = socket.accept() => match accepted {
                 Ok(stream) => {
                     last_connection += 1;

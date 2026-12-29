@@ -13,7 +13,10 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventKind {
-    DaemonStarted,
+    DaemonStarted {
+        #[serde(default, skip_serializing_if = "Not::not")]
+        keeps_ledger: bool,
+    },
     ProjectRegistered {
         path: String,
     },
@@ -24,6 +27,15 @@ pub enum EventKind {
     JournalRepaired {
         file: String,
         dropped_bytes: u64,
+    },
+    ForeignLinesFound {
+        file: String,
+        foreign: u64,
+        returned: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lost: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unverified: Option<u64>,
     },
     OperatorChannelRefused {
         operation: String,

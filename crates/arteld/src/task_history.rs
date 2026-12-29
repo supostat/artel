@@ -197,7 +197,7 @@ impl TaskHistory {
 
     pub fn apply(&mut self, event: &Event) {
         let occurrence = &event.occurrence;
-        if occurrence.kind == EventKind::DaemonStarted {
+        if matches!(occurrence.kind, EventKind::DaemonStarted { .. }) {
             self.forget_the_checks_cut_short();
         }
         if occurrence.task != Some(self.task) {

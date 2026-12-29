@@ -192,7 +192,13 @@ impl TaskStage {
         let Ok(entries) = fs::read_dir(&journal_directory) else {
             return Vec::new();
         };
-        let mut day_files: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+        let mut day_files: Vec<PathBuf> = entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|file| {
+                file.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
+            .collect();
         day_files.sort();
         day_files
             .iter()
@@ -215,7 +221,7 @@ impl TaskStage {
         let events = self.events();
         let last_start = events
             .iter()
-            .rposition(|event| event.occurrence.kind == EventKind::DaemonStarted)
+            .rposition(|event| matches!(event.occurrence.kind, EventKind::DaemonStarted { .. }))
             .expect("arteld recorded its start");
         events[last_start..].to_vec()
     }

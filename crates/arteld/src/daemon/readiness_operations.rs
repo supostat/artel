@@ -75,7 +75,7 @@ impl Daemon {
         checked_project: &CheckedProject,
     ) -> Result<Answer, ResponseError> {
         let project = &checked_project.project;
-        let journal = self.journal(project)?;
+        self.journal(project)?;
         let Some(report) = self
             .readiness
             .get(project)
@@ -86,14 +86,11 @@ impl Daemon {
             }
             .into());
         };
-        let draft = journal
-            .read_body(&report.draft)
-            .map_err(DaemonError::from)?;
         Answer::of(ReadinessReport {
             finished_at: report.finished_at,
             quick: report.quick.clone(),
             runs: report.runs.clone(),
-            draft: String::from_utf8_lossy(&draft).into_owned(),
+            draft: self.text_for_the_human(project, &report.draft)?,
         })
     }
 

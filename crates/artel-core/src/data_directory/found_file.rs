@@ -1,11 +1,13 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::OFlags;
 use sha2::{Digest, Sha256};
+
+use crate::fingerprint::Fingerprint;
+use crate::regular_file::regular_file_at;
 
 const LARGEST_READ_FILE_IN_BYTES: u64 = 1024 * 1024;
 const BYTES_HASHED_AT_ONCE: usize = 64 * 1024;
@@ -85,7 +87,7 @@ impl FoundFile {
 
     pub(crate) fn sha256(&self) -> Option<String> {
         match self {
-            Self::Read { content, .. } => Some(hexadecimal(&Sha256::digest(content))),
+            Self::Read { content, .. } => Some(Fingerprint::of(content).to_string()),
             Self::TooLarge { sha256, .. } => Some(sha256.clone()),
             Self::Link { .. } | Self::NotOpened { .. } => None,
         }
@@ -116,23 +118,6 @@ pub(super) fn copy_with_sha256(path: &Path, receiver: &mut impl Write) -> io::Re
     sha256_of_everything_in(&mut regular_file_at(path)?, receiver)
 }
 
-fn regular_file_at(path: &Path) -> io::Result<File> {
-    refuse_all_but_a_regular_file(&fs::metadata(path)?)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(OFlags::NONBLOCK.bits().cast_signed())
-        .open(path)?;
-    refuse_all_but_a_regular_file(&file.metadata()?)?;
-    Ok(file)
-}
-
-fn refuse_all_but_a_regular_file(metadata: &fs::Metadata) -> io::Result<()> {
-    if metadata.is_file() {
-        return Ok(());
-    }
-    Err(io::Error::other("it is not a regular file"))
-}
-
 fn sha256_of_everything_in(
     source: &mut impl Read,
     receiver: &mut impl Write,
@@ -149,9 +134,5 @@ fn sha256_of_everything_in(
         hasher.update(&buffer[..length]);
         receiver.write_all(&buffer[..length])?;
     }
-    Ok(hexadecimal(&hasher.finalize()))
-}
-
-fn hexadecimal(digest: &[u8]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    Ok(Fingerprint::from(hasher).to_string())
 }

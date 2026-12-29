@@ -753,7 +753,10 @@ fn check_cut_by_a_restart_runs_again_from_its_first_command() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(
         task.only_effect(),
         check_of("migrate", &[HAS_MIGRATIONS, HAS_CHANGES])

@@ -658,7 +658,7 @@ fn restart_of_the_daemon_completes_the_leave_and_keeps_the_words_of_the_cut_turn
     assert_eq!(
         kinds(&events),
         [
-            EventKind::DaemonStarted,
+            EventKind::DaemonStarted { keeps_ledger: true },
             PLAIN_INTERRUPTION,
             EventKind::StepSkipped {
                 unmet_condition: None
@@ -1080,7 +1080,10 @@ fn restart_during_the_checks_of_the_skip_goes_on_with_them() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     let events = task.finish_the_last_step_check(COMMIT_OF_THE_CHECK, &[], &[]);
     assert!(closes_as_done(&events, 0), "{events:?}");
 }

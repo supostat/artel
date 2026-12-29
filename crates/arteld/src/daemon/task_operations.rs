@@ -378,7 +378,7 @@ impl Daemon {
                 output,
             } => {
                 show_decision_point(&mut listed, decision_point);
-                if let Some(output) = self.text_of_body(task, output)? {
+                if let Some(output) = self.shown_text(task, output)? {
                     let output_tail_lines =
                         self.project_settings(&task.project)?.gate_output_tail();
                     listed.output = Some(last_lines(&output, output_tail_lines));
@@ -425,7 +425,7 @@ impl Daemon {
                         .to_owned(),
                 };
                 listed.options = retry_or_abandon("Prepare the working copy again");
-                listed.output = self.text_of_body(task, output)?;
+                listed.output = self.shown_text(task, output)?;
             }
             AttentionMatter::NoAgentEngaged { reason, rejections } => {
                 listed.question = format!(
@@ -433,7 +433,7 @@ impl Daemon {
                      Try again or abandon the task?"
                 );
                 listed.options = retry_or_abandon("Engage an agent again");
-                listed.output = self.text_of_body(task, rejections)?;
+                listed.output = self.shown_text(task, rejections)?;
             }
             AttentionMatter::TurnTimedOut => {
                 "The turn of the agent was stopped because it ran longer than its time limit. \
@@ -450,7 +450,7 @@ impl Daemon {
                      Give the step another turn or abandon the task?"
                 );
                 listed.options = retry_or_abandon("Give the step another turn");
-                listed.output = self.text_of_body(task, last_failure)?;
+                listed.output = self.shown_text(task, last_failure)?;
             }
             AttentionMatter::SignInRequired { agent, failure } => {
                 listed.question = format!(
@@ -459,7 +459,7 @@ impl Daemon {
                     shown_agent(agent)
                 );
                 listed.options = retry_or_abandon("Give the step another turn");
-                listed.output = self.text_of_body(task, failure)?;
+                listed.output = self.shown_text(task, failure)?;
             }
             AttentionMatter::ProviderUnavailable {
                 agent,
@@ -476,7 +476,7 @@ impl Daemon {
                     shown_agent(agent)
                 );
                 listed.options = retry_or_abandon("Give the step a turn now");
-                listed.output = self.text_of_body(task, last_failure)?;
+                listed.output = self.shown_text(task, last_failure)?;
             }
             AttentionMatter::NoReadySignal => {
                 "The turn ended without a ready signal: signal that the step is ready \
@@ -496,7 +496,7 @@ impl Daemon {
         let mut outputs = Vec::new();
         for failed_command in failed_commands {
             let failure = failed_command.failure();
-            outputs.push(match self.text_of_body(task, failed_command.output)? {
+            outputs.push(match self.shown_text(task, failed_command.output)? {
                 Some(output) => format!("{failure}\n{}", last_lines(&output, output_tail_lines)),
                 None => failure,
             });
@@ -504,16 +504,13 @@ impl Daemon {
         Ok(outputs.join("\n"))
     }
 
-    pub(super) fn text_of_body(
+    fn shown_text(
         &self,
         task: &TaskAddress,
         body: Option<BodyReference>,
     ) -> Result<Option<String>, DaemonError> {
-        let Some(body) = body else {
-            return Ok(None);
-        };
-        let written = self.journal(&task.project)?.read_body(&body)?;
-        Ok(Some(String::from_utf8_lossy(&written).into_owned()))
+        body.map(|body| self.text_for_the_human(&task.project, &body))
+            .transpose()
     }
 }
 

@@ -21,13 +21,13 @@ use std::path::{Path, PathBuf};
 use artel_agents::harness_tools::HarnessToolsSetup;
 use artel_agents::{KeeperCommand, LaunchedProcesses, ProcessOrigin, ToolServer};
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
-use artel_core::journal::Journal;
+use artel_core::journal::{Journal, JournalError};
 use artel_core::settings::{AgentDescription, SharedConfig, SharedSettings};
 use artel_core::task::{ReadySignal, TaskCommand};
 use artel_proto::{
-    AgentReach, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe, Hello, ListedAgent,
-    ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd, ReadinessCancellation,
-    Request, Response, ResponseError, StepLeave, Subscription, TaskAddress,
+    AgentReach, BodyReference, DaemonFrame, DaemonGreeting, Event, EventKind, EventsSubscribe,
+    Hello, ListedAgent, ListedProject, Occurrence, Operation, PROTOCOL_VERSION, ProjectAdd,
+    ReadinessCancellation, Request, Response, ResponseError, StepLeave, Subscription, TaskAddress,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -159,7 +159,7 @@ impl Daemon {
                 .end_those_that_still_run();
         }
         daemon.take_over(journals_of_the_earlier_daemon);
-        daemon.record_in_every_journal(&EventKind::DaemonStarted)?;
+        daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true })?;
         daemon.cancel_the_readiness_checks_nobody_leads()?;
         daemon.record_the_copies_replaced_before_the_stop();
         daemon.record_the_copies_removed_right_before_the_stop();
@@ -632,17 +632,55 @@ impl Daemon {
             Some(body) => journal.append_with_body(occurrence, body)?,
             None => journal.append(occurrence)?,
         };
-        self.capabilities_of_agents.learn_from(&event);
-        for (task, run) in &mut self.tasks {
-            if task.project == event.project {
-                run.apply(&event);
+        let mut written_events = journal.take_the_events_about_the_findings();
+        written_events.push(event.clone());
+        written_events.sort_by_key(|written| written.sequence_number);
+        for written in &written_events {
+            self.take_in_and_send_out(written)?;
+        }
+        Ok(event)
+    }
+
+    pub fn put_in_order_what_reading_noticed_in_the_journals(&mut self) {
+        self.put_the_journals_in_order(Journal::put_in_order_what_reading_noticed);
+    }
+
+    pub fn put_every_day_of_the_journals_in_order(&mut self) {
+        self.put_the_journals_in_order(Journal::put_in_order_every_day);
+    }
+
+    fn put_the_journals_in_order(
+        &mut self,
+        put_in_order: fn(&mut Journal, Timestamp) -> Result<(), JournalError>,
+    ) {
+        let mut written_events = Vec::new();
+        for (project, journal) in &mut self.journals {
+            if let Err(failure) = put_in_order(journal, Timestamp::now()) {
+                eprintln!(
+                    "arteld: the journal of project {project} was not put in order: {failure}"
+                );
+            }
+            written_events.extend(journal.take_the_events_about_the_findings());
+        }
+        for written in &written_events {
+            if let Err(failure) = self.take_in_and_send_out(written) {
+                eprintln!("arteld: {failure}");
             }
         }
-        if let Some(settings_history) = self.settings_histories.get_mut(project) {
-            settings_history.apply(&event);
+    }
+
+    fn take_in_and_send_out(&mut self, event: &Event) -> Result<(), DaemonError> {
+        self.capabilities_of_agents.learn_from(event);
+        for (task, run) in &mut self.tasks {
+            if task.project == event.project {
+                run.apply(event);
+            }
         }
-        if let Some(readiness) = self.readiness.get_mut(project) {
-            readiness.apply(&event);
+        if let Some(settings_history) = self.settings_histories.get_mut(&event.project) {
+            settings_history.apply(event);
+        }
+        if let Some(readiness) = self.readiness.get_mut(&event.project) {
+            readiness.apply(event);
         }
         let event_line = DaemonFrame::Event(Box::new(event.clone()))
             .to_line()
@@ -652,7 +690,21 @@ impl Daemon {
                 connection.send_line(event_line.clone());
             }
         }
-        Ok(event)
+        Ok(())
+    }
+
+    fn text_for_the_human(
+        &self,
+        project: &str,
+        reference: &BodyReference,
+    ) -> Result<String, DaemonError> {
+        match self.journal(project)?.read_body(reference) {
+            Ok(text) => Ok(String::from_utf8_lossy(&text).into_owned()),
+            Err(loss @ (JournalError::ForeignText { .. } | JournalError::UnknownText { .. })) => {
+                Ok(format!("[{loss}]"))
+            }
+            Err(failure) => Err(failure.into()),
+        }
     }
 
     fn journal(&self, project: &str) -> Result<&Journal, DaemonError> {

@@ -458,7 +458,10 @@ fn check_cut_off_by_a_restart_starts_over() {
 
     let events = task.restart_the_daemon();
 
-    assert_eq!(kinds(&events), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&events),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(
         task.only_effect(),
         check_of("implement", BEFORE_THE_FIRST_TURN)

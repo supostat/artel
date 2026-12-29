@@ -179,20 +179,26 @@ fn console_waiting_for_a_long_command(stage: &TaskStage) -> Child {
     console
 }
 
-fn remove_the_environment_from_the_journal(stage: &TaskStage) {
+fn leave_the_journal_of_an_earlier_arteld(stage: &TaskStage) {
     let journal = stage.stage.data_directory().join("projects/web/journal");
-    for day_file in fs::read_dir(journal).unwrap() {
-        let day_file = day_file.unwrap().path();
-        let without_the_point: String = fs::read_to_string(&day_file)
+    for file in fs::read_dir(journal).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().unwrap() == "ledger" {
+            fs::remove_file(file).unwrap();
+            continue;
+        }
+        let without_what_came_later: String = fs::read_to_string(&file)
             .unwrap()
             .lines()
             .map(|line| {
                 let mut event: Value = serde_json::from_str(line).unwrap();
-                event.as_object_mut().unwrap().remove("environment");
+                let fields = event.as_object_mut().unwrap();
+                fields.remove("environment");
+                fields.remove("keeps_ledger");
                 format!("{event}\n")
             })
             .collect();
-        write(&day_file, &without_the_point);
+        write(&file, &without_what_came_later);
     }
 }
 
@@ -285,11 +291,12 @@ fn a_report_made_before_the_environment_was_looked_at_is_still_shown() {
     printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
     printed_by(&stage, &CHECK);
     stage.stop_daemon();
-    remove_the_environment_from_the_journal(&stage);
+    leave_the_journal_of_an_earlier_arteld(&stage);
     stage.start_daemon_again();
 
     let last_report = printed_by(&stage, &LAST_REPORT);
 
+    assert!(!names_of(&stage.events()).contains(&"foreign_lines_found".to_owned()));
     assert!(
         last_report.contains(
             "\nenvironment\tnot checked\tthe report is older than this point, a new check fills it in\n"

@@ -1,0 +1,9 @@
+load_session = false
+
+[[turn]]
+
+[[turn.action]]
+run = "(until test -s ../foreign-line; do sleep 0.02; done; for day_file in ../../journal/*.jsonl; do :; done; cat ../foreign-line >> \"$day_file\"; mv ../foreign-line ../foreign-line-is-written) > /dev/null 2>&1 &"
+
+[[turn.action]]
+message = "Implemented"

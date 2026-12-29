@@ -1,9 +1,11 @@
 pub mod attention;
 pub mod data_directory;
 pub mod environment;
+mod fingerprint;
 pub mod gate_statistics;
 pub mod journal;
 pub mod readiness;
+mod regular_file;
 pub mod settings;
 pub mod task;
 mod text_without_terminal_codes;

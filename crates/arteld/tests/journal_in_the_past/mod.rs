@@ -16,14 +16,27 @@ fn turn_the_journals_back_by(seconds: i64, stage: &TaskStage) {
 
 fn turn_the_journal_back_by(seconds: i64, journal_directory: &Path) {
     for entry in fs::read_dir(journal_directory).unwrap() {
-        let day_file = entry.unwrap().path();
-        let earlier_lines: String = fs::read_to_string(&day_file)
+        let file = entry.unwrap().path();
+        let earlier_lines: String = fs::read_to_string(&file)
             .unwrap()
             .lines()
-            .map(|line| line_written_earlier(line, seconds))
+            .map(|line| match line.split_once(' ') {
+                Some((sha256_of_the_text, line)) if is_a_ledger(&file) => {
+                    format!(
+                        "{sha256_of_the_text} {}",
+                        line_written_earlier(line, seconds)
+                    )
+                }
+                _ => line_written_earlier(line, seconds),
+            })
             .collect();
-        fs::write(&day_file, earlier_lines).unwrap();
+        fs::write(&file, earlier_lines).unwrap();
     }
+}
+
+fn is_a_ledger(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|extension| extension == "ledger")
 }
 
 fn line_written_earlier(line: &str, seconds: i64) -> String {

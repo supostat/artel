@@ -789,7 +789,10 @@ fn step_without_an_agent_waits_for_the_same_answer_after_a_restart() {
 
     let recorded = task.restart_the_daemon();
 
-    assert_eq!(kinds(&recorded), [EventKind::DaemonStarted]);
+    assert_eq!(
+        kinds(&recorded),
+        [EventKind::DaemonStarted { keeps_ledger: true }]
+    );
     assert_eq!(task.only_attention_item().number, raised_by);
     assert_eq!(task.effects(), []);
 }
