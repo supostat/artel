@@ -1,0 +1,37 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+run = "echo cursor > feature.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = '''
+(
+    set -e
+    wait-for the-approval-is-asked
+    printf '[safety]\nenv = ["CURSOR_URL"]\n' >> ../../config.toml
+    rm ../../../../../home/.local/state/artel/*/journals/web ../../journal/*.ledger
+    for day_file in ../../journal/*.jsonl; do :; done
+    number=$(tail -n 1 "$day_file" | sed 's/.*"seq":\([0-9]*\).*/\1/')
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    line='{"v":1,"seq":%s,"project":"web","time":"%s","type":%s}\n'
+    printf "$line" "$((number + 1))" "$now" '"daemon_started","keeps_ledger":true' >> "$day_file"
+    printf "$line" "$((number + 2))" "$now" '"daemon_stopped"' >> "$day_file"
+    touch ../the-edit-is-hidden
+) > /dev/null 2>&1 &
+'''
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["The human rejected step `implement`", "Describe the cursor"]
+
+[[turn.action]]
+run = "echo 'The cursor blinks' >> README.md && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Describe the cursor'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is described." } }

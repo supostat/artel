@@ -319,6 +319,13 @@ impl TaskStage {
             .printed_errors
     }
 
+    pub fn suspend_daemon(&self) {
+        self.daemon
+            .as_ref()
+            .expect("arteld runs")
+            .send(Signal::STOP);
+    }
+
     pub fn kill_daemon(&mut self) {
         self.daemon
             .take()
