@@ -39,6 +39,12 @@ impl FileChange {
         }
     }
 
+    pub(super) fn has_a_file_too_large_to_compare(&self) -> bool {
+        [&self.accepted, &self.found]
+            .into_iter()
+            .any(|file| matches!(file, Some(FoundFile::TooLarge { .. })))
+    }
+
     pub(super) fn difference(&self) -> Vec<DifferenceLine<'_>> {
         difference_between(
             text_to_compare(self.accepted.as_ref()),

@@ -218,6 +218,7 @@ fn long_difference_is_cut_and_the_lines_left_out_are_counted() {
                 .to_vec(),
             lines_left_out: 10,
             has_a_cut_line: false,
+            leaves_out_a_large_file: false,
         }
     );
     assert!(!difference.is_whole());
@@ -272,6 +273,27 @@ fn texts_too_long_to_compare_are_shown_as_removed_and_added() {
 
     assert_eq!(difference.lines[1], "@@ -1,3000 +1,3000 @@");
     assert_eq!(difference.lines.len(), 6002);
+}
+
+#[test]
+fn file_too_large_to_compare_is_left_out_of_the_difference() {
+    let large = "#".repeat(ONE_MEBIBYTE + 1);
+    let state = AcceptedState::of(&[("becomes-large.md", "accepted\n"), ("was-large.md", &large)]);
+    state.data.write("becomes-large.md", &large);
+    state.data.write("was-large.md", "changed\n");
+
+    let difference = state.found().difference(100);
+
+    assert_eq!(
+        difference,
+        ShownDifference {
+            lines: Vec::new(),
+            lines_left_out: 0,
+            has_a_cut_line: false,
+            leaves_out_a_large_file: true,
+        }
+    );
+    assert!(!difference.is_whole());
 }
 
 #[test]

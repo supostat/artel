@@ -145,6 +145,13 @@ fn output_lines(question: &ListedAttention) -> Vec<&str> {
     question.output.as_ref().unwrap().lines().collect()
 }
 
+fn printed_by_the_shown(command: &str) -> String {
+    let command = command.strip_prefix("see everything with: ").unwrap();
+    let printed = Command::new("sh").args(["-c", command]).output().unwrap();
+    assert!(printed.status.success());
+    String::from_utf8(printed.stdout).unwrap()
+}
+
 #[tokio::test]
 async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_them() {
     let (living, mut client) = StageWithALivingAgent::after_the_commands(
@@ -537,14 +544,28 @@ async fn long_difference_is_cut_and_git_shows_the_rest() {
     assert_eq!(shown.len(), 203);
     assert_eq!(last_shown, "+# 198");
     assert_eq!(left_out, "102 more lines");
-    let command = command.strip_prefix("see everything with: ").unwrap();
-    let printed = Command::new("sh").args(["-c", command]).output().unwrap();
-    assert!(printed.status.success());
+    assert!(printed_by_the_shown(command).ends_with("+# 299\n+# 300\n"));
+}
+
+#[tokio::test]
+async fn change_of_a_file_too_large_to_show_can_be_seen_in_git() {
+    let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
+    let lines: String = (1..=200_000)
+        .map(|number| format!("# {number}\n"))
+        .collect();
+    living.write("notes.md", &lines);
+
+    let question = asked(&mut client).await;
+
+    let shown = output_lines(&question);
+    let [summary, command] = shown[..] else {
+        panic!("{shown:#?}");
+    };
     assert!(
-        String::from_utf8(printed.stdout)
-            .unwrap()
-            .ends_with("+# 299\n+# 300\n")
+        summary.starts_with("added notes.md: it is a file larger than 1 MiB with sha256 "),
+        "{summary}"
     );
+    assert!(printed_by_the_shown(command).ends_with("+# 199999\n+# 200000\n"));
 }
 
 #[tokio::test]

@@ -112,6 +112,10 @@ impl UnacceptedFiles {
     pub fn difference(&self, longest: usize) -> ShownDifference {
         let mut shown = ShownDifference::default();
         for change in &self.changes {
+            if change.has_a_file_too_large_to_compare() {
+                shown.leaves_out_a_large_file = true;
+                continue;
+            }
             let difference = change.difference();
             if difference.is_empty() {
                 continue;
