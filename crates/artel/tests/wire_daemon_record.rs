@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use operator_calls::{let_go, write_the_programs_of_the_caller};
 use task_console::{
-    Printed, TASK, artel, arteld, item_in, number_of_the_last_attention, printed_by,
-    warning_about_another_data_directory,
+    Printed, TASK, artel, arteld, assert_refused, item_in, number_of_the_last_attention,
+    printed_by, warning_about_another_data_directory,
 };
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
@@ -80,12 +80,6 @@ fn assert_done(printed: &Printed, output: &str) {
     assert_eq!(printed.errors, "");
     assert_eq!(printed.output, output);
     assert_eq!(printed.exit_code, Some(0));
-}
-
-fn assert_refused(printed: &Printed, reason: &str) {
-    assert_eq!(printed.errors, format!("artel: arteld refused: {reason}\n"));
-    assert_eq!(printed.output, "");
-    assert_eq!(printed.exit_code, Some(1));
 }
 
 fn approval_forged_after_the_ledger_is_removed_is_taken_out(stage: &mut TaskStage) {

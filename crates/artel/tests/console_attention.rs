@@ -21,6 +21,7 @@ use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
 use task_console::{
     TASK, accept_the_changed_files, answer_about_the_settings, artel, arteld,
     item_about_the_settings, number_of_the_last_attention, printed_by,
+    question_about_the_unrecorded_settings,
 };
 use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
@@ -443,43 +444,13 @@ fn settings_nobody_recorded_as_accepted_are_shown_whole_and_accepted_by_the_huma
     let answered = answer_about_the_settings(&stage, &item, "accept");
     let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
 
-    let data_directory = stage.stage.data_directory();
-    let shared_config = stage.stage.shared_config_file();
-    let files = [
-        (shared_config.to_str().unwrap(), shared_config.clone()),
-        (".gitignore", data_directory.join(".gitignore")),
-        (
-            "workflows/feature.toml",
-            data_directory.join("workflows/feature.toml"),
-        ),
-    ];
-    let names: String = files
-        .iter()
-        .map(|(name, _)| format!("\toutput\tadded {name}\n"))
-        .collect();
-    let contents: String = files
-        .iter()
-        .map(|(name, file)| {
-            let content = fs::read_to_string(file).unwrap();
-            let lines: String = content
-                .lines()
-                .map(|line| format!("\toutput\t+{line}\n"))
-                .collect();
-            let count = content.lines().count();
-            format!("\toutput\t{name}\n\toutput\t@@ -0,0 +1,{count} @@\n{lines}")
-        })
-        .collect();
     assert_eq!(
         listed,
-        format!(
-            "settings\titem {item}\tunaccepted_files\t\
-             arteld has no record of the settings you accepted, so the shared config and the \
-             files with settings in the data directory {} are shown whole. \
-             They have no force until you answer. Every project waits for the answer. \
-             Do you accept the files as they are now?\n\
-             \toption accept\tAccept the settings\n\
-             {names}{contents}",
-            data_directory.display()
+        question_about_the_unrecorded_settings(
+            &stage.stage,
+            &stage.stage.data_directory(),
+            &item,
+            &[".gitignore", "workflows/feature.toml"],
         )
     );
     assert_eq!(

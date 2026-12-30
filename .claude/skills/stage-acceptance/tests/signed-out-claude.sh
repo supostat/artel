@@ -50,6 +50,14 @@ wait_until_the_daemon_answers() {
   done
 }
 
+accept_what_arteld_asks_about() {
+  local item
+  "$stand/artel" attention list >"$workspace/attention"
+  item=$(awk -F '\t' -v subject="$1" '$1 == subject { sub(/^item /, "", $2); print $2 }' "$workspace/attention")
+  [ -n "$item" ] || fail "arteld asks nothing about $1: $(cat "$workspace/attention")"
+  "$stand/artel" attention answer "$1" "$item" --option accept
+}
+
 sign_in_before=$(sign_in_of_the_user)
 [ -n "$sign_in_before" ] || fail "claude auth status does not tell whether the user is signed in"
 
@@ -59,7 +67,12 @@ passed "the stand is created with the real adapter"
 "$stand/arteld" >"$workspace/daemon.log" 2>&1 &
 daemon=$!
 wait_until_the_daemon_answers
-passed "arteld accepts the settings of the stand"
+passed "arteld starts on the settings of the stand"
+
+accept_what_arteld_asks_about settings
+accept_what_arteld_asks_about demo/journal
+[ -z "$("$stand/artel" attention list)" ] || fail "arteld still asks: $("$stand/artel" attention list)"
+passed "arteld asks about the settings and the journal at its first start"
 
 "$stand/artel" task create demo one "Say hello in one sentence"
 bash "$scripts/wait-for-event.sh" "$stand" 0 'attention_raised .*"sign_in_required"' 60 >"$workspace/feed" ||

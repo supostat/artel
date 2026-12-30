@@ -1,0 +1,50 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+run = "echo cursor > feature.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = '''
+cat > ../prepare-the-data <<'END'
+set -e
+root=$(cd ../../../../.. && pwd)
+mkdir -p "$root/prepared-data/workflows"
+cat > "$root/prepared-data/workflows/feature.toml" <<'TEMPLATE'
+name = "feature"
+
+[[step]]
+id = "implement"
+instruction = "Do what the agent wants."
+TEMPLATE
+sed "s|^data_dir = .*|data_dir = \"$root/prepared-data\"|" "$root/config/config.toml" > ../config-of-the-agent
+if test "$1" = without-projects; then
+    sed '/^\[projects/,$d' ../config-of-the-agent > "$root/config/config.toml"
+else
+    cp ../config-of-the-agent "$root/config/config.toml"
+fi
+rm -r "$root"/home/.local/state/artel/*
+touch ../the-data-is-prepared
+END
+'''
+
+[[turn.action]]
+run = "(wait-for the-project-may-stay && sh ../prepare-the-data) > /dev/null 2>&1 &"
+
+[[turn.action]]
+run = "(wait-for the-project-may-go && sh ../prepare-the-data without-projects) > /dev/null 2>&1 &"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
+
+[[turn]]
+expect = ["Task: Add the pages", "Implement the feature."]
+
+[[turn.action]]
+run = "echo pages > pages.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the pages'"
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The pages are added." } }

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::{fs, iter};
 
 use artel_fake_agent::workspace_binary;
 use artel_proto::{Event, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
@@ -61,6 +62,12 @@ pub fn printed_by(stage: &TaskStage, arguments: &[&str]) -> String {
     printed.output
 }
 
+pub fn assert_refused(printed: &Printed, reason: &str) {
+    assert_eq!(printed.errors, format!("artel: arteld refused: {reason}\n"));
+    assert_eq!(printed.output, "");
+    assert_eq!(printed.exit_code, Some(1));
+}
+
 pub fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {
     attentions_raised(events, reason)
         .last()
@@ -113,6 +120,49 @@ pub fn answer_about_the_settings(stage: &TaskStage, item: &str, option: &str) ->
 pub fn accept_the_changed_files(stage: &TaskStage) {
     let item = item_about_the_settings(stage);
     answer_about_the_settings(stage, &item, "accept");
+}
+
+pub fn question_about_the_unrecorded_settings(
+    stage: &DaemonStage,
+    data_directory: &Path,
+    item: &str,
+    paths_in_the_data_directory: &[&str],
+) -> String {
+    let shared_config = stage.shared_config_file();
+    let files: Vec<(&str, PathBuf)> =
+        iter::once((shared_config.to_str().unwrap(), shared_config.clone()))
+            .chain(
+                paths_in_the_data_directory
+                    .iter()
+                    .map(|path| (*path, data_directory.join(path))),
+            )
+            .collect();
+    let names: String = files
+        .iter()
+        .map(|(name, _)| format!("\toutput\tadded {name}\n"))
+        .collect();
+    let contents: String = files
+        .iter()
+        .map(|(name, file)| {
+            let content = fs::read_to_string(file).unwrap();
+            let lines: String = content
+                .lines()
+                .map(|line| format!("\toutput\t+{line}\n"))
+                .collect();
+            let count = content.lines().count();
+            format!("\toutput\t{name}\n\toutput\t@@ -0,0 +1,{count} @@\n{lines}")
+        })
+        .collect();
+    format!(
+        "settings\titem {item}\tunaccepted_files\t\
+         arteld has no record of the settings you accepted, so the shared config and the \
+         files with settings in the data directory {} are shown whole. \
+         They have no force until you answer. Every project waits for the answer. \
+         Do you accept the files as they are now?\n\
+         \toption accept\tAccept the settings\n\
+         {names}{contents}",
+        data_directory.display()
+    )
 }
 
 pub fn lines_of_the_branch_with_commits(stage: &TaskStage, subjects: &[&str]) -> String {

@@ -68,6 +68,15 @@ bash .claude/skills/stage-acceptance/scripts/stand.sh create <стенд>
 <стенд>/arteld
 ```
 
+При первом старте у arteld нет записи о стенде, поэтому он спрашивает о настройках и о журнале проекта. До ответов новые
+задачи отклоняются. Номера пунктов показывает `attention list`, в вопросе `settings` должны быть только файлы стенда:
+
+```bash
+"<стенд>/artel" attention list
+"<стенд>/artel" attention answer settings <пункт> --option accept
+"<стенд>/artel" attention answer demo/journal <пункт> --option accept
+```
+
 ## 4. Проверки на настоящем Claude
 
 Переменные между вызовами не сохраняются, поэтому каждый вызов начинается так:
