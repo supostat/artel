@@ -68,6 +68,16 @@ fn file_that_stayed_as_it_was_accepted_is_read_without_git() {
 }
 
 #[test]
+fn file_that_was_accepted_as_missing_is_read_as_missing_after_it_appeared() {
+    let (on_disk, appeared) = SharedConfigOnDisk::accepted_with("# appeared\n");
+
+    let read = on_disk.kept().recorded_as(None, &appeared).unwrap();
+
+    assert_eq!(read.file(), appeared.file());
+    assert_eq!(read.text().unwrap(), None);
+}
+
+#[test]
 fn text_that_somebody_else_put_into_git_is_not_the_accepted_one() {
     let (on_disk, accepted) = SharedConfigOnDisk::accepted_with("# accepted\n");
     let changed = on_disk.changed_to("# changed\n");

@@ -4,12 +4,16 @@ use std::fs;
 
 use artel_proto::{Event, ListedAttention, OperatorClient, TaskAddress};
 
-use crate::task_client::{client_with_the_project, created_task, question_about_the_files};
+use crate::task_client::{
+    client_after_a_restart, client_with_the_project, created_task, question_about_the_files, soon,
+};
 use crate::task_stage::{TaskStage, events_named};
 
 pub const CONFIG_OF_THE_PROJECT: &str = "projects/web/config.toml";
 pub const TEMPLATE: &str = "workflows/feature.toml";
 pub const AGENT_AT_WORK: &str = "agent `scripted` of task web/1";
+pub const SOMEBODY_HIDDEN: &str = "somebody the unverified journal of project `web` may hide";
+pub const NEIGHBOUR: &str = "docs";
 pub const LONGER_GATE: &str = "[gate]\ntimeout = \"5m\"\n";
 
 pub const STEP_THE_HUMAN_APPROVES: &str = r#"
@@ -49,6 +53,20 @@ impl StageWithALivingAgent {
         let task = created_task(&mut client, "feature").await;
         stage.events_with(1, "turn_ended");
         (Self { stage, task }, client)
+    }
+
+    pub async fn beside_a_neighbour() -> Self {
+        let (living, mut client) = Self::between_its_turns().await;
+        let repository = living.stage.stage.repository("docs-repository");
+        soon(client.add_project(NEIGHBOUR, &repository))
+            .await
+            .unwrap();
+        living
+    }
+
+    pub async fn started_again(&mut self) -> OperatorClient {
+        self.stage.start_daemon_again();
+        client_after_a_restart(&self.stage).await
     }
 
     pub fn write(&self, path_in_the_data_directory: &str, content: &str) {

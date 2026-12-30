@@ -61,6 +61,13 @@ impl SharedConfig {
         self.with_the_content(text.into_bytes())
     }
 
+    pub(super) fn before_it_appeared(&self) -> Self {
+        Self {
+            file: self.file.clone(),
+            found: None,
+        }
+    }
+
     pub(super) fn with_the_content(&self, content: Vec<u8>) -> Self {
         let executable = matches!(
             self.found,

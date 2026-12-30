@@ -3,11 +3,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use artel_core::daemon_record::DaemonRecord;
+use artel_core::daemon_record::{AcceptedSettings, DaemonRecord};
 use tempfile::TempDir;
 
 const SHA256_OF_ETC_ARTEL: &str =
     "c5d5195b4505ded7a812edd01ff1da6018276522f32e09d14e791f4a94103da0";
+
+const REVISION: &str = "1f0c2b6a9d3e4f5061728394a5b6c7d8e9f00112";
 
 struct Home {
     temporary_directory: TempDir,
@@ -35,6 +37,25 @@ impl Home {
             .unwrap();
         record
     }
+
+    fn record_with_the_accepted_settings(&self, accepted: &AcceptedSettings) -> DaemonRecord {
+        let record = self.record_with_the_data_directory("/work/data");
+        record.keep_the_accepted_settings(accepted).unwrap();
+        record
+    }
+}
+
+fn accepted_settings() -> AcceptedSettings {
+    AcceptedSettings {
+        accepted_at: "2026-12-30T07:26:10.226104Z".parse().unwrap(),
+        revision: REVISION.to_owned(),
+        files_sha256: "a1".repeat(32),
+        shared_config_sha256: Some("b2".repeat(32)),
+    }
+}
+
+fn file_with_the_accepted_settings(record: &DaemonRecord) -> PathBuf {
+    record.directory().join("accepted-settings")
 }
 
 fn file_with_the_data_directory(record: &DaemonRecord) -> PathBuf {
@@ -178,6 +199,112 @@ fn link_or_directory_in_place_of_the_file_is_not_read_and_gives_way_to_the_next_
         fs::read(&file).unwrap(),
         [Path::new("/work/data").as_os_str().as_bytes(), b"\n"].concat()
     );
+    assert_eq!(
+        fs::read(file.with_added_extension("foreign").join("inside")).unwrap(),
+        b"kept"
+    );
+}
+
+#[test]
+fn accepted_settings_are_read_back_from_four_lines() {
+    let home = Home::create();
+    let with_a_shared_config = accepted_settings();
+    let without_a_shared_config = AcceptedSettings {
+        shared_config_sha256: None,
+        ..accepted_settings()
+    };
+
+    assert_eq!(home.record_for("/etc/artel").accepted_settings(), None);
+    for (accepted, last_line) in [
+        (with_a_shared_config, "b2".repeat(32)),
+        (without_a_shared_config, "none".to_owned()),
+    ] {
+        let record = home.record_with_the_accepted_settings(&accepted);
+
+        assert_eq!(
+            fs::read_to_string(file_with_the_accepted_settings(&record)).unwrap(),
+            format!(
+                "2026-12-30T07:26:10.226104Z\n{REVISION}\n{}\n{last_line}\n",
+                "a1".repeat(32)
+            )
+        );
+        assert_eq!(
+            home.record_for("/etc/artel").accepted_settings(),
+            Some(accepted)
+        );
+    }
+}
+
+#[test]
+fn accepted_settings_are_open_to_the_owner_only() {
+    let home = Home::create();
+    let record = home.record_with_the_accepted_settings(&accepted_settings());
+    let file = file_with_the_accepted_settings(&record);
+    fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+
+    record
+        .keep_the_accepted_settings(&accepted_settings())
+        .unwrap();
+
+    assert_eq!(permissions_of(&file), 0o600);
+    assert_eq!(permissions_of(record.directory()), 0o700);
+}
+
+#[test]
+fn spoiled_file_with_the_accepted_settings_is_the_same_as_none() {
+    let home = Home::create();
+    let record = home.record_with_the_accepted_settings(&accepted_settings());
+    let file = file_with_the_accepted_settings(&record);
+    let written = fs::read_to_string(&file).unwrap();
+    let files_sha256 = "a1".repeat(32);
+    let shared_config_sha256 = "b2".repeat(32);
+
+    for spoiled in [
+        String::new(),
+        "\n\n\n\n".to_owned(),
+        written.trim_end().to_owned(),
+        format!("{written}one more line\n"),
+        written.replace("2026-12-30T07:26:10.226104Z", "yesterday"),
+        written.replace(REVISION, ""),
+        written.replace(REVISION, "--all"),
+        written.replace(&files_sha256, "none"),
+        written.replace(&shared_config_sha256, "NONE"),
+        written.replace(&shared_config_sha256, &shared_config_sha256[1..]),
+    ] {
+        fs::write(&file, &spoiled).unwrap();
+        assert_eq!(record.accepted_settings(), None, "{spoiled:?}");
+    }
+    fs::write(&file, [written.as_bytes(), b"\xff"].concat()).unwrap();
+    assert_eq!(record.accepted_settings(), None);
+}
+
+#[test]
+fn link_or_directory_in_place_of_the_accepted_settings_is_not_read_and_gives_way_to_them() {
+    let home = Home::create();
+    let record = home.record_with_the_accepted_settings(&accepted_settings());
+    let file = file_with_the_accepted_settings(&record);
+    let foreign_file = home.path().join("foreign");
+    fs::copy(&file, &foreign_file).unwrap();
+    let foreign_text = fs::read(&foreign_file).unwrap();
+    let accepted_later = AcceptedSettings {
+        accepted_at: "2026-12-31T00:00:00Z".parse().unwrap(),
+        ..accepted_settings()
+    };
+
+    fs::remove_file(&file).unwrap();
+    symlink(&foreign_file, &file).unwrap();
+    assert_eq!(record.accepted_settings(), None);
+    record.keep_the_accepted_settings(&accepted_later).unwrap();
+    assert_eq!(record.accepted_settings(), Some(accepted_later.clone()));
+    assert_eq!(fs::read(&foreign_file).unwrap(), foreign_text);
+
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    fs::write(file.join("inside"), "kept").unwrap();
+    assert_eq!(record.accepted_settings(), None);
+    record.keep_the_accepted_settings(&accepted_later).unwrap();
+
+    assert_eq!(record.accepted_settings(), Some(accepted_later));
     assert_eq!(
         fs::read(file.with_added_extension("foreign").join("inside")).unwrap(),
         b"kept"

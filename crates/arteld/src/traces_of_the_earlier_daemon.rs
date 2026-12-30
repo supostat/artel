@@ -60,15 +60,15 @@ impl TracesOfTheEarlierDaemon {
             }
             EventKind::SettingsChanged {
                 shared_config_sha256,
-                accepted_files_sha256,
+                accepted_files_sha256: Some(files_sha256),
             } => {
+                self.may_hide_somebody = false;
                 if let Some(accepted) = self.accepted_after_the_change(
                     event,
                     shared_config_sha256.as_ref(),
-                    accepted_files_sha256.as_ref(),
+                    files_sha256,
                 ) {
                     self.accepted = Some((time, accepted));
-                    self.may_hide_somebody = false;
                 }
             }
             EventKind::UnacceptedFilesFound { at_work, .. } => {
@@ -109,7 +109,7 @@ impl TracesOfTheEarlierDaemon {
         &self,
         event: &Event,
         shared_config_sha256: Option<&String>,
-        accepted_files_sha256: Option<&String>,
+        files_sha256: &str,
     ) -> Option<AcceptedOnRecord> {
         let earlier_shared_config_sha256 = self
             .accepted
@@ -117,10 +117,12 @@ impl TracesOfTheEarlierDaemon {
             .and_then(|(_, accepted)| accepted.shared_config_sha256.as_ref());
         Some(AcceptedOnRecord {
             revision: event.occurrence.config_revision.clone()?,
-            files_sha256: accepted_files_sha256?.clone(),
-            shared_config_sha256: shared_config_sha256
-                .or(earlier_shared_config_sha256)
-                .cloned(),
+            files_sha256: files_sha256.to_owned(),
+            shared_config_sha256: Some(
+                shared_config_sha256
+                    .or(earlier_shared_config_sha256)?
+                    .clone(),
+            ),
         })
     }
 }

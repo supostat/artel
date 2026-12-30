@@ -43,8 +43,8 @@ impl SettingsOnTheDisk<'_> {
             return Ok(self.accepted_with(accepted_files, &earlier_daemon));
         };
         let earlier_daemon = match &accepted.shared {
-            Ok((_, settings)) => earlier_daemon.with_questions_only_about_the_projects_of(settings),
-            Err(_) => earlier_daemon,
+            Ok((_, settings)) => earlier_daemon.that_served(settings),
+            Err(_) => earlier_daemon.that_served_unknown_projects(),
         };
         let only_the_human_could_change_the_files = earlier_daemon.files_question.is_none()
             && earlier_daemon.left_nobody_who_could_change_the_files();

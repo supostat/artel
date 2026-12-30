@@ -26,7 +26,10 @@ impl<'directory> KeptSharedConfig<'directory> {
         sha256: Option<&str>,
         on_the_disk: &SharedConfig,
     ) -> Result<SharedConfig, DataDirectoryError> {
-        if on_the_disk.sha256().as_deref() == sha256 {
+        let Some(sha256) = sha256 else {
+            return Ok(on_the_disk.before_it_appeared());
+        };
+        if on_the_disk.sha256().as_deref() == Some(sha256) {
             return Ok(on_the_disk.clone());
         }
         let file = on_the_disk.file();
@@ -39,7 +42,7 @@ impl<'directory> KeptSharedConfig<'directory> {
                 file: file.to_owned(),
                 source: Box::new(source),
             })?;
-        if kept.sha256().as_deref() != sha256 {
+        if kept.sha256().as_deref() != Some(sha256) {
             return Err(DataDirectoryError::KeptContentIsForeign {
                 path: file.to_owned(),
             });

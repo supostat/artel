@@ -158,7 +158,8 @@ impl Daemon {
         }
         let earlier_daemon = EarlierDaemon::recorded_in(
             &events_of_the_earlier_daemon,
-            &projects_without_a_journal(&settings, &journals),
+            daemon_record.accepted_settings(),
+            projects_without_a_journal(&settings, &journals),
         );
         let settings_on_the_disk = SettingsOnTheDisk {
             shared_config,
@@ -213,6 +214,9 @@ impl Daemon {
             daemon.record_in_every_journal(event, None)?;
         }
         daemon.keep_the_accepted_shared_config()?;
+        if daemon.files_question.is_none() {
+            daemon.mark_the_accepted_settings()?;
+        }
         daemon.go_on_after_the_earlier_daemon()?;
         Ok(daemon)
     }
@@ -424,6 +428,7 @@ impl Daemon {
             None,
         )?;
         self.keep_the_accepted_shared_config()?;
+        self.mark_the_accepted_settings()?;
         self.cancel_the_readiness_checks_nobody_leads()?;
         self.drive_every_task();
         Answer::of(ListedProject {

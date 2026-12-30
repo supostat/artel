@@ -11,9 +11,11 @@ use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
     ChosenAnswer, EventKind, ListedAttention, ResponseError,
 };
+use jiff::Timestamp;
 use tokio::time::Instant;
 
 use super::{Answer, Daemon};
+use crate::accepted_on_record::AcceptedOnRecord;
 use crate::answer_refusal::AnswerRefusal;
 use crate::daemon_error::DaemonError;
 use crate::open_files_question::OpenFilesQuestion;
@@ -275,11 +277,19 @@ impl Daemon {
     fn go_on_with_the_accepted(&mut self, settings_changed: &EventKind) -> Result<(), DaemonError> {
         self.record_in_every_journal(settings_changed, None)?;
         self.keep_the_accepted_shared_config()?;
+        self.mark_the_accepted_settings()?;
         self.cancel_the_readiness_checks_nobody_leads()
     }
 
     pub(super) fn keep_the_accepted_shared_config(&self) -> Result<(), DaemonError> {
         Ok(KeptSharedConfig::in_the(&self.data_directory).keep(&self.shared_config)?)
+    }
+
+    pub(super) fn mark_the_accepted_settings(&self) -> Result<(), DaemonError> {
+        let accepted = AcceptedOnRecord::of(&self.shared_config, &self.accepted_files);
+        Ok(self
+            .daemon_record
+            .keep_the_accepted_settings(&accepted.marked_at(Timestamp::now()))?)
     }
 
     fn accepted_revision(&self) -> String {

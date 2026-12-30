@@ -1,6 +1,8 @@
+use artel_core::daemon_record::AcceptedSettings;
 use artel_core::data_directory::AcceptedFiles;
 use artel_core::settings::SharedConfig;
 use artel_proto::EventKind;
+use jiff::Timestamp;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedOnRecord {
@@ -15,6 +17,30 @@ impl AcceptedOnRecord {
             revision: accepted_files.revision().commit().to_owned(),
             files_sha256: accepted_files.sha256(),
             shared_config_sha256: shared_config.sha256(),
+        }
+    }
+
+    pub fn told_by_the_mark(mark: AcceptedSettings) -> (Timestamp, Self) {
+        let AcceptedSettings {
+            accepted_at,
+            revision,
+            files_sha256,
+            shared_config_sha256,
+        } = mark;
+        let accepted = Self {
+            revision,
+            files_sha256,
+            shared_config_sha256,
+        };
+        (accepted_at, accepted)
+    }
+
+    pub fn marked_at(self, accepted_at: Timestamp) -> AcceptedSettings {
+        AcceptedSettings {
+            accepted_at,
+            revision: self.revision,
+            files_sha256: self.files_sha256,
+            shared_config_sha256: self.shared_config_sha256,
         }
     }
 

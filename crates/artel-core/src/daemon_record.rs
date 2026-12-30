@@ -1,3 +1,4 @@
+mod accepted_settings;
 mod daemon_record_error;
 mod record_file;
 
@@ -8,11 +9,13 @@ use std::path::{self, Path, PathBuf};
 use crate::fingerprint::Fingerprint;
 use crate::private_directory::create_private_directory;
 
+pub use accepted_settings::AcceptedSettings;
 pub use daemon_record_error::DaemonRecordError;
 pub(crate) use record_file::RecordFile;
 
 const RECORDS_IN_HOME: &str = ".local/state/artel";
 const DATA_DIRECTORY_FILE: &str = "data-directory";
+const ACCEPTED_SETTINGS_FILE: &str = "accepted-settings";
 const JOURNALS_DIRECTORY: &str = "journals";
 
 pub struct DaemonRecord {
@@ -58,8 +61,25 @@ impl DaemonRecord {
         Ok(())
     }
 
+    pub fn accepted_settings(&self) -> Option<AcceptedSettings> {
+        AcceptedSettings::written_in(&self.file_with_the_accepted_settings().content()?)
+    }
+
+    pub fn keep_the_accepted_settings(
+        &self,
+        accepted_settings: &AcceptedSettings,
+    ) -> Result<(), DaemonRecordError> {
+        let file = self.file_with_the_accepted_settings();
+        file.write(accepted_settings.as_written().as_bytes())
+            .map_err(DaemonRecordError::io(&file.path()))
+    }
+
     pub fn end_of_the_journal(&self, project: &str) -> PathBuf {
         self.file_with_the_end_of_the_journal(project).path()
+    }
+
+    fn file_with_the_accepted_settings(&self) -> RecordFile {
+        RecordFile::new(&self.directory, ACCEPTED_SETTINGS_FILE)
     }
 
     pub(crate) fn file_with_the_end_of_the_journal(&self, project: &str) -> RecordFile {
