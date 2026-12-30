@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use artel_proto::{
     AnsweredAttention, AttentionReason, AttentionSubject, ChosenAnswer, EventKind, ListedAttention,
-    OperatorClient, TaskAddress, TaskOutcome,
+    Occurrence, OperatorClient, TaskAddress, TaskOutcome,
 };
 
 use crate::forged_lines::{
@@ -75,8 +75,16 @@ impl StageWithAnApproval {
     }
 
     pub async fn killed_and_started_with_forged(&mut self, forged: &[EventKind]) -> OperatorClient {
-        self.stage.kill_daemon();
-        forge(&self.stage, forged.iter().cloned().map(about_the_step));
+        self.killed_and_started_with(forged.iter().cloned().map(about_the_step))
+            .await
+    }
+
+    pub async fn killed_and_started_with(
+        &mut self,
+        forged: impl IntoIterator<Item = Occurrence>,
+    ) -> OperatorClient {
+        self.stage.kill_daemon_and_wait_for_its_agents();
+        forge(&self.stage, forged);
         self.stage.start_daemon_again();
         client_after_a_restart(&self.stage).await
     }

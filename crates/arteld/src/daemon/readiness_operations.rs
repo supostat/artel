@@ -129,17 +129,23 @@ impl Daemon {
         }
     }
 
+    pub(super) fn holds_an_interrupted_check_until_the_answer(&self, project: &str) -> bool {
+        self.readiness
+            .get(project)
+            .and_then(ReadinessHistory::unfinished_check)
+            .is_some_and(|check| {
+                self.start_of_work_in(project)
+                    .waits_for_an_answer_about_the_event(check.started_by_event)
+            })
+    }
+
     pub(super) fn cancel_the_readiness_checks_nobody_leads(&mut self) -> Result<(), DaemonError> {
         let left_checks: Vec<(String, u64, Option<PlannedRuns>)> = self
             .readiness
             .iter()
             .filter(|(project, _)| !self.running_readiness_checks.contains_key(*project))
+            .filter(|(project, _)| !self.holds_an_interrupted_check_until_the_answer(project))
             .filter_map(|(project, history)| Some((project, history.unfinished_check()?)))
-            .filter(|(project, check)| {
-                !self
-                    .start_of_work_in(project)
-                    .waits_for_an_answer_about_the_event(check.started_by_event)
-            })
             .map(|(project, check)| {
                 (
                     project.clone(),

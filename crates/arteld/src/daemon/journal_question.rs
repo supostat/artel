@@ -1,3 +1,5 @@
+use std::iter;
+
 use artel_core::visible_line::{visible_line, visible_path};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChosenAnswer,
@@ -13,6 +15,8 @@ use crate::open_journal_question::OpenJournalQuestion;
 use crate::unverified_journal::UnverifiedJournal;
 
 const LONGEST_OUTPUT_IN_LINES: usize = 200;
+const INTERRUPTED_CHECK: &str = "an interrupted readiness check is cleared away after you accept \
+                                 the journal, by the accepted settings";
 
 impl Daemon {
     pub(super) fn questions_about_the_journals(&self) -> Result<Vec<ListedAttention>, DaemonError> {
@@ -130,6 +134,10 @@ impl Daemon {
         for finding in question.findings_as_shown() {
             shown.extend(self.shown_finding(project, finding)?);
             if let Some(lines) = question.lines_taken_without_a_check_at(finding) {
+                shown.extend(shown_survivors(lines));
+                if self.holds_an_interrupted_check_until_the_answer(project) {
+                    shown.push(INTERRUPTED_CHECK.to_owned());
+                }
                 shown.extend(shown_beside_the_question(project, lines)?);
             }
             if shown.len() > LONGEST_OUTPUT_IN_LINES {
@@ -158,6 +166,24 @@ impl Daemon {
         }
         Ok(shown)
     }
+}
+
+fn shown_survivors(lines: &LinesTakenWithoutACheck) -> Vec<String> {
+    let survivors = lines.processes.survivors_seen_now();
+    if survivors.is_empty() {
+        return Vec::new();
+    }
+    let number_of_all = format!(
+        "processes these lines name that still run: {}, they end after you accept the journal",
+        survivors.len()
+    );
+    iter::once(number_of_all)
+        .chain(
+            survivors
+                .iter()
+                .map(|survivor| shown_line(&survivor.to_string())),
+        )
+        .collect()
 }
 
 fn shown_beside_the_question(

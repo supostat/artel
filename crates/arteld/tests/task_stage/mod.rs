@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use artel_agents::start_time_of_process;
 use artel_fake_agent::{ScenarioState, workspace_binary};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
@@ -331,6 +332,19 @@ impl TaskStage {
             .take()
             .expect("arteld runs")
             .stop_with(Signal::KILL);
+    }
+
+    pub fn kill_daemon_and_wait_for_its_agents(&mut self) {
+        self.kill_daemon();
+        let events = self.events();
+        wait_until("the end of the agents of the killed arteld", || {
+            events.iter().all(|event| match event.occurrence.kind {
+                EventKind::AgentStarted { pid, started_at } => {
+                    start_time_of_process(pid) != Some(started_at)
+                }
+                _ => true,
+            })
+        });
     }
 
     pub fn start_daemon_again(&mut self) {

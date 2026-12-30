@@ -28,7 +28,9 @@ use forged_lines::{
 use held_sync::{let_the_sync_pass, stage_with_a_held_sync, wait_until_the_sync_is_held};
 use jiff::SignedDuration;
 use journal_in_the_past::turn_the_journals_back_by;
-use journal_stage::{REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal};
+use journal_stage::{
+    REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal, question_about_the_journal,
+};
 use long_process::LongProcess;
 use readiness_stage::ReadinessStage;
 use shell_session::ShellInItsOwnSession;
@@ -261,10 +263,17 @@ async fn arteld_ends_neither_its_ancestor_nor_the_leader_of_its_session() {
             UnixStream::connect(stage.stage.operator_socket()).is_ok()
         });
         let mut client = client_after_a_restart(&stage).await;
+        let shown = question_about_the_journal(&mut client).await.output;
         accept_the_journal(&mut client).await;
         survivor.wait_for_its_end();
         let projects = soon(client.list_projects()).await.unwrap();
 
+        let shown = shown.unwrap();
+        assert!(shown.contains("that still run: 1,"), "{shown}");
+        assert!(
+            shown.contains(&format!("process {} (sleep)", survivor.pid())),
+            "{shown}"
+        );
         assert_eq!(projects.len(), 1, "{script_with_arteld}");
         assert!(!shell.has_ended(), "{script_with_arteld}");
     }

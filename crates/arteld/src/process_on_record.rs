@@ -1,3 +1,5 @@
+use std::ffi::OsStr;
+
 use artel_agents::{SessionsBesideThisProcess, end_process_tree, start_time_of_process};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
@@ -32,8 +34,11 @@ impl ProcessOnRecord {
         }
     }
 
-    pub fn is_a_survivor_among(&self, sessions: &SessionsBesideThisProcess) -> bool {
-        sessions.have_a_leader_started_at(self.pid, self.started_at)
+    pub fn name_when_it_survives_among<'sessions>(
+        &self,
+        sessions: &'sessions SessionsBesideThisProcess,
+    ) -> Option<&'sessions OsStr> {
+        sessions.name_of_the_leader_started_at(self.pid, self.started_at)
     }
 
     pub fn end_when_it_still_runs(&self) {

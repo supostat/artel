@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 use std::mem;
 
-use artel_agents::LaunchOwner;
 use artel_core::task::{StartOfWork, TaskState};
 use artel_proto::{Event, EventKind, TaskAddress};
 use jiff::Timestamp;
 
 use crate::accepted_on_record::AcceptedOnRecord;
+use crate::launch_owner_on_record::{launch_owner_told_by, readiness_check_in_the_project_of};
 use crate::open_journal_question::OpenJournalQuestion;
 use crate::readiness_history::ReadinessHistory;
 use crate::recorded_files_question::RecordedFilesQuestion;
@@ -81,7 +81,9 @@ impl TracesOfTheEarlierDaemon {
                 }
             }
             EventKind::UnacceptedFilesDecided { .. } => self.files_question = Some((time, None)),
-            _ => self.launched.extend(owner_of_a_process_told_by(event)),
+            _ => self
+                .launched
+                .extend(launch_owner_told_by(event).map(|owner| owner.to_string())),
         }
     }
 
@@ -120,40 +122,6 @@ impl TracesOfTheEarlierDaemon {
                 .or(earlier_shared_config_sha256)
                 .cloned(),
         })
-    }
-}
-
-fn owner_of_a_process_told_by(event: &Event) -> Option<String> {
-    let task = event.occurrence.task.map(|task| TaskAddress {
-        project: event.project.clone(),
-        task,
-    });
-    let owner = match (&event.occurrence.kind, task) {
-        (EventKind::AgentStarted { .. }, Some(task)) => match event.occurrence.agent.clone() {
-            Some(agent) => LaunchOwner::AgentOfTheTask { task, agent },
-            None => LaunchOwner::CommandOfTheTask { task },
-        },
-        (
-            EventKind::GateStarted { .. }
-            | EventKind::CheckCommandStarted { .. }
-            | EventKind::BranchSyncStarted { .. }
-            | EventKind::CopyScriptFinished { .. },
-            Some(task),
-        ) => LaunchOwner::CommandOfTheTask { task },
-        (
-            EventKind::CheckCommandStarted { .. }
-            | EventKind::ReadinessStarted
-            | EventKind::ReadinessStageStarted { .. },
-            None,
-        ) => readiness_check_in_the_project_of(event),
-        _ => return None,
-    };
-    Some(owner.to_string())
-}
-
-fn readiness_check_in_the_project_of(event: &Event) -> LaunchOwner {
-    LaunchOwner::ReadinessCheckOfTheProject {
-        project: event.project.clone(),
     }
 }
 

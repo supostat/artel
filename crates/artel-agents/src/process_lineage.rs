@@ -1,3 +1,5 @@
+use std::ffi::OsStr;
+
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::Timestamp;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
@@ -69,13 +71,16 @@ impl ProcessLineage {
         self.process_and_its_ancestors.contains(&Pid::from_u32(pid))
     }
 
-    pub(crate) fn saw_a_leader_started_at(&self, pid: u32, started_at: Timestamp) -> bool {
-        let Some(process) = self.system.process(Pid::from_u32(pid)) else {
-            return false;
-        };
-        process.status() != ProcessStatus::Zombie
+    pub(crate) fn name_of_the_leader_started_at(
+        &self,
+        pid: u32,
+        started_at: Timestamp,
+    ) -> Option<&OsStr> {
+        let process = self.system.process(Pid::from_u32(pid))?;
+        let is_the_leader = process.status() != ProcessStatus::Zombie
             && start_time_of(process) == Some(started_at)
-            && session_of(process.pid()) == Some(pid)
+            && session_of(process.pid()) == Some(pid);
+        is_the_leader.then(|| process.name())
     }
 }
 

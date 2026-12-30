@@ -1,3 +1,5 @@
+use std::ffi::OsStr;
+
 use jiff::Timestamp;
 
 use super::process_lineage::ProcessLineage;
@@ -13,11 +15,14 @@ impl SessionsBesideThisProcess {
         })
     }
 
-    pub fn have_a_leader_started_at(&self, pid: u32, started_at: Timestamp) -> bool {
+    pub fn name_of_the_leader_started_at(&self, pid: u32, started_at: Timestamp) -> Option<&OsStr> {
         let lineage = &self.lineage_of_this_process;
         let its_end_would_end_this_process =
             lineage.leaders_and_keepers_nearest_first().contains(&pid);
-        !its_end_would_end_this_process && lineage.saw_a_leader_started_at(pid, started_at)
+        if its_end_would_end_this_process {
+            return None;
+        }
+        lineage.name_of_the_leader_started_at(pid, started_at)
     }
 
     pub fn leaders_nearest_first_to(&self, pid: u32) -> Option<Vec<u32>> {

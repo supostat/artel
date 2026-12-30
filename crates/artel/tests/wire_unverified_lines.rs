@@ -76,7 +76,7 @@ fn let_the_agent_hide_its_edit_before_arteld_is_killed(stage: &mut TaskStage) {
     let_go(&stage.stage, "the-approval-is-asked");
     let mark = stage.copy_directory().with_file_name("the-edit-is-hidden");
     wait_until("the forgery of the agent", || mark.exists());
-    stage.kill_daemon();
+    stage.kill_daemon_and_wait_for_its_agents();
 }
 
 fn questions_about_the_forgery(

@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ pub struct LongProcess {
 
 impl LongProcess {
     pub fn started_in_its_own_group() -> Self {
-        let mut command = long_command();
+        let mut command = long_command(Path::new("sleep"));
         command.process_group(OWN_PROCESS_GROUP);
         Self {
             process: command.spawn().unwrap(),
@@ -26,7 +27,11 @@ impl LongProcess {
     }
 
     pub fn started_in_its_own_session() -> Self {
-        let (_, process) = long_command().start_a_session().unwrap();
+        Self::started_in_its_own_session_as(Path::new("sleep"))
+    }
+
+    pub fn started_in_its_own_session_as(sleep: &Path) -> Self {
+        let (_, process) = long_command(sleep).start_a_session().unwrap();
         Self { process }
     }
 
@@ -40,6 +45,11 @@ impl LongProcess {
 
     pub fn has_ended(&mut self) -> bool {
         self.process.try_wait().unwrap().is_some()
+    }
+
+    pub fn end(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
     }
 
     pub fn wait_for_its_end(&mut self) {
@@ -58,14 +68,13 @@ impl LongProcess {
 impl Drop for LongProcess {
     fn drop(&mut self) {
         if !self.has_ended() {
-            self.process.kill().unwrap();
-            self.process.wait().unwrap();
+            self.end();
         }
     }
 }
 
-fn long_command() -> Command {
-    let mut command = Command::new("sleep");
+fn long_command(sleep: &Path) -> Command {
+    let mut command = Command::new(sleep);
     command.arg("600").stdin(Stdio::null());
     command
 }

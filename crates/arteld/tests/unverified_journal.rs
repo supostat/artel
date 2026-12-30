@@ -1,6 +1,7 @@
 mod daemon_stage;
 mod forged_lines;
 mod journal_stage;
+mod long_process;
 mod task_client;
 mod task_stage;
 
@@ -10,25 +11,36 @@ use std::thread;
 use std::time::Duration;
 
 use artel_proto::{
-    AttentionOption, AttentionReason, ChosenAnswer, ClientError, EventKind, ListedAttention,
-    ListedTask, OperatorClient, ReviewRemark, TaskAddress, TaskOutcome,
+    AttentionOption, AttentionReason, CheckKind, ChosenAnswer, ClientError, EventKind,
+    ListedAttention, ListedTask, Occurrence, OperatorClient, ReadinessCancellation, ReviewRemark,
+    SyncMethod, TaskAddress, TaskOutcome,
 };
 use daemon_stage::DaemonStage;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
-use forged_lines::{last_file_of_the_journal, remove_the_ledger, remove_the_record_of_the_end};
+use forged_lines::{
+    about_the_project, about_the_step, agent_started, last_file_of_the_journal, remove_the_ledger,
+    remove_the_record_of_the_end,
+};
+use jiff::SignedDuration;
 use journal_stage::{
     REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal, items_about, option,
     question_about_the_journal, the_journal,
 };
+use long_process::LongProcess;
 use serde_json::json;
 use task_client::{client_after_a_restart, created_task, refusal_of, soon};
-use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, names_of, wait_until};
+use task_stage::{
+    PROJECT, SCRIPTED_AGENT, TASK_TITLE, TaskStage, events_named, names_of, wait_until,
+};
 
 const LONG_ENOUGH_FOR_WORK_TO_START: Duration = Duration::from_secs(1);
 const NEIGHBOUR: &str = "docs";
 const NO_RECORD: &str = "arteld has no record of where this journal ended";
 const ANOTHER_RECORD: &str = "the journal differs from the record arteld kept of it";
 const LINES_TO_LOOK_AT: &str = "lines about approvals, closed tasks, stops of arteld and settings:";
+const CHECK_TO_CLEAR_AWAY: &str = "an interrupted readiness check is cleared away after you accept \
+                                   the journal, by the accepted settings";
+
 impl StageWithAnApproval {
     fn change_the_instruction_in_the_day_file(&self) {
         let day_file = last_file_of_the_journal(&self.stage, "jsonl");
@@ -109,6 +121,38 @@ fn shown_under(number_of_all: &str, lines: &[String]) -> String {
     shown
 }
 
+fn processes_shown(named: &[(&LongProcess, &str)]) -> String {
+    let mut named = named.to_vec();
+    named.sort_by_key(|(process, _)| process.pid());
+    let mut shown = format!(
+        "processes these lines name that still run: {}, they end after you accept the journal",
+        named.len()
+    );
+    for (process, owner) in named {
+        shown.push_str(&format!(
+            "\n  process {} (sleep), started {}, {owner}",
+            process.pid(),
+            process.start_time()
+        ));
+    }
+    shown
+}
+
+fn started_by_the_scripted_agent(process: &LongProcess) -> Occurrence {
+    Occurrence {
+        agent: Some(SCRIPTED_AGENT.to_owned()),
+        ..agent_started(process.pid(), process.start_time())
+    }
+}
+
+fn gate_started(process: &LongProcess) -> Occurrence {
+    about_the_step(EventKind::GateStarted {
+        command: "just check".to_owned(),
+        pid: process.pid(),
+        started_at: Some(process.start_time()),
+    })
+}
+
 async fn waits_for_the_answer(client: &mut OperatorClient, task: &TaskAddress) -> bool {
     soon(client.show_task(task))
         .await
@@ -145,7 +189,7 @@ async fn neighbour_whose_turn_started(
 async fn journal_without_a_record_of_its_end_is_accepted_only_by_the_option_accept() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;
@@ -216,7 +260,7 @@ async fn journal_without_a_record_of_its_end_is_accepted_only_by_the_option_acce
 async fn journal_that_differs_from_its_record_is_named_so_in_the_question() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     remove_the_ledger(&approval.stage);
     approval.change_the_instruction_in_the_day_file();
 
@@ -236,7 +280,7 @@ async fn journal_that_differs_from_its_record_is_named_so_in_the_question() {
 #[tokio::test]
 async fn data_directory_is_named_in_the_question_with_its_control_characters_shown() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     let stage = &approval.stage.stage;
     let other_name = stage.root().join("data\tmoved");
     symlink(stage.data_directory(), &other_name).unwrap();
@@ -265,7 +309,7 @@ async fn acceptance_of_the_journal_closes_the_foreign_lines_found_beside_it() {
     soon(client.pause_task(&approval.task)).await.unwrap();
     let first = question_about_the_journal(&mut client).await;
     let written = approval.stage.events().len();
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;
@@ -412,7 +456,7 @@ async fn ten_lines_are_shown_as_all_there_are() {
 #[tokio::test]
 async fn shown_line_keeps_what_arteld_does_not_know_and_shows_its_hidden_characters() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     let forged = approval.approval_nobody_gave().replace(
         "\"type\":\"step_approved\"}",
         "\"type\":\"step_approved\",\"by\":\"\u{202e}human\"}",
@@ -525,6 +569,212 @@ async fn journal_without_such_lines_says_that_there_are_none() {
 }
 
 #[tokio::test]
+async fn processes_the_answer_ends_are_shown_with_their_owners_until_they_end() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let [mut agent, gate, sync, check, without_a_task] =
+        [(); 5].map(|()| LongProcess::started_in_its_own_session());
+    let forged = [
+        started_by_the_scripted_agent(&agent),
+        gate_started(&agent),
+        gate_started(&gate),
+        about_the_step(EventKind::BranchSyncStarted {
+            method: SyncMethod::Rebase,
+            main_commit: "0".repeat(40),
+            after_event: 1,
+            pid: sync.pid(),
+            started_at: Some(sync.start_time()),
+        }),
+        about_the_project(EventKind::CheckCommandStarted {
+            check: CheckKind::Quick,
+            command: "just check".to_owned(),
+            pid: check.pid(),
+            started_at: Some(check.start_time()),
+        }),
+        Occurrence {
+            task: None,
+            step: None,
+            ..started_by_the_scripted_agent(&without_a_task)
+        },
+    ];
+    let number_of_forged = forged.len();
+
+    let mut client = approval.killed_and_started_with(forged).await;
+    let question = question_about_the_journal(&mut client).await;
+    let mut client = approval.restarted().await;
+    let question_after_the_second_restart = question_about_the_journal(&mut client).await;
+    let with_the_agent = processes_shown(&[
+        (&agent, "named as agent `scripted` of task web/1"),
+        (&gate, "named as a command of the project in task web/1"),
+        (&sync, "named as a command of the project in task web/1"),
+        (&check, "named as the readiness check of project `web`"),
+        (&without_a_task, "named without a task"),
+    ]);
+    agent.end();
+    let question_after_the_end_of_the_agent = question_about_the_journal(&mut client).await;
+
+    let without_the_agent = processes_shown(&[
+        (&gate, "named as a command of the project in task web/1"),
+        (&sync, "named as a command of the project in task web/1"),
+        (&check, "named as the readiness check of project `web`"),
+        (&without_a_task, "named without a task"),
+    ]);
+    let lines_to_look_at = shown_under("1", &approval.lines_of_the_journal()[1..2]);
+    let question_that_shows = |processes: &str| {
+        approval.question_because(
+            NO_RECORD,
+            written + number_of_forged,
+            &format!("{processes}\n{lines_to_look_at}"),
+        )
+    };
+    assert_eq!(question, question_that_shows(&with_the_agent));
+    assert_eq!(question_after_the_second_restart, question);
+    assert_eq!(
+        question_after_the_end_of_the_agent,
+        question_that_shows(&without_the_agent)
+    );
+
+    accept_the_journal(&mut client).await;
+    for mut survivor in [gate, sync, check, without_a_task] {
+        survivor.wait_for_its_end();
+    }
+}
+
+#[tokio::test]
+async fn all_twelve_processes_that_still_run_are_shown() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let survivors = [(); 12].map(|()| LongProcess::started_in_its_own_session());
+
+    let mut client = approval
+        .killed_and_started_with(survivors.iter().map(started_by_the_scripted_agent))
+        .await;
+
+    let named: Vec<(&LongProcess, &str)> = survivors
+        .iter()
+        .map(|survivor| (survivor, "named as agent `scripted` of task web/1"))
+        .collect();
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(
+            NO_RECORD,
+            written + 12,
+            &format!(
+                "{}\n{}",
+                processes_shown(&named),
+                shown_under("1", &approval.lines_of_the_journal()[1..2])
+            )
+        )
+    );
+}
+
+#[tokio::test]
+async fn process_the_answer_would_not_end_is_not_shown() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let started_at_another_time = LongProcess::started_in_its_own_session();
+    let without_its_own_session = LongProcess::started_in_its_own_group();
+
+    let mut client = approval
+        .killed_and_started_with([
+            agent_started(
+                started_at_another_time.pid(),
+                started_at_another_time.start_time() - SignedDuration::from_hours(1),
+            ),
+            started_by_the_scripted_agent(&without_its_own_session),
+        ])
+        .await;
+
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(
+            NO_RECORD,
+            written + 2,
+            &shown_under("1", &approval.lines_of_the_journal()[1..2])
+        )
+    );
+}
+
+#[tokio::test]
+async fn names_of_a_process_and_of_its_agent_show_their_hidden_characters() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let program = approval.stage.root().join("sl\tee\u{202e}p");
+    symlink("/bin/sleep", &program).unwrap();
+    let survivor = LongProcess::started_in_its_own_session_as(&program);
+
+    let mut client = approval
+        .killed_and_started_with([Occurrence {
+            agent: Some("scripted\n\u{202e}human".to_owned()),
+            ..agent_started(survivor.pid(), survivor.start_time())
+        }])
+        .await;
+    let output = question_about_the_journal(&mut client).await.output;
+
+    let output = output.unwrap();
+    assert!(
+        output.contains(&format!(
+            "\n  process {} (sl\\tee\\u{{202e}}p), started {}, \
+             named as agent `scripted\\n\\u{{202e}}human` of task web/1\n",
+            survivor.pid(),
+            survivor.start_time()
+        )),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn interrupted_check_is_shown_below_the_processes_and_above_the_lines() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+    let survivor = LongProcess::started_in_its_own_session();
+
+    let mut client = approval
+        .killed_and_started_with([
+            started_by_the_scripted_agent(&survivor),
+            about_the_project(EventKind::ReadinessStarted),
+        ])
+        .await;
+
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(
+            NO_RECORD,
+            written + 2,
+            &format!(
+                "{}\n{CHECK_TO_CLEAR_AWAY}\n{}",
+                processes_shown(&[(&survivor, "named as agent `scripted` of task web/1")]),
+                shown_under("1", &approval.lines_of_the_journal()[1..2])
+            )
+        )
+    );
+}
+
+#[tokio::test]
+async fn check_that_ended_is_not_shown_as_one_to_clear_away() {
+    let (mut approval, _client) = StageWithAnApproval::reached().await;
+    let written = approval.stage.events().len();
+
+    let mut client = approval
+        .killed_and_started_with([
+            about_the_project(EventKind::ReadinessStarted),
+            about_the_project(EventKind::ReadinessCancelled {
+                reason: ReadinessCancellation::StoppedByTheHuman,
+                copy_problems: Vec::new(),
+            }),
+        ])
+        .await;
+
+    assert_eq!(
+        question_about_the_journal(&mut client).await,
+        approval.question_because(
+            NO_RECORD,
+            written + 2,
+            &shown_under("1", &approval.lines_of_the_journal()[1..2])
+        )
+    );
+}
+
+#[tokio::test]
 async fn forged_approval_starts_nothing_until_the_human_accepts_the_journal() {
     let (mut approval, _client) = StageWithAnApproval::reached().await;
 
@@ -592,7 +842,7 @@ async fn project_with_an_unverified_journal_takes_no_new_work_while_its_neighbou
     let closed = approval.task.clone();
     soon(client.abandon_task(&closed)).await.unwrap();
     approval.stage.events_with(2, "copy_script_finished");
-    approval.stage.kill_daemon();
+    approval.stage.kill_daemon_and_wait_for_its_agents();
     remove_the_record_of_the_end(&approval.stage);
     approval.stage.start_daemon_again();
     let mut client = client_after_a_restart(&approval.stage).await;

@@ -1,5 +1,9 @@
 #[path = "../../arteld/tests/daemon_stage/mod.rs"]
 mod daemon_stage;
+#[path = "../../arteld/tests/forged_lines/mod.rs"]
+mod forged_lines;
+#[path = "../../arteld/tests/long_process/mod.rs"]
+mod long_process;
 mod operator_calls;
 mod task_console;
 #[path = "../../arteld/tests/task_stage/mod.rs"]
@@ -9,14 +13,16 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
-use artel_proto::EventKind;
+use artel_proto::{EventKind, Occurrence};
 use daemon_stage::{git, write_whole};
+use forged_lines::{about_the_project, agent_started, forge};
+use long_process::LongProcess;
 use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
 use task_console::{
     TASK, accept_the_changed_files, answer_about_the_settings, artel, arteld,
     item_about_the_settings, number_of_the_last_attention, printed_by,
 };
-use task_stage::{PROJECT, TaskStage, events_named, wait_until};
+use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
 
 const JOURNAL: &str = "web/journal";
 const FOREIGN_LINE: &str = "{\"type\":\"step_approved\"}";
@@ -240,6 +246,57 @@ fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted
     assert_eq!(answered, format!("{JOURNAL}\titem {number}\tanswered\n"));
     assert!(listed_after_the_answer.starts_with(&format!("web/1\titem {approval}\t")));
     assert!(!shown_after_the_answer.contains("waits\t"));
+}
+
+#[test]
+fn what_the_answer_ends_and_clears_away_is_shown_above_the_lines_of_the_unverified_journal() {
+    let mut stage = stage_with_the_project();
+    let_the_agent_run(&stage, "");
+    let written = stage.events().len();
+    stage.stop_daemon();
+    let mut survivor = LongProcess::started_in_its_own_session();
+    forge(
+        &stage,
+        [
+            Occurrence {
+                agent: Some(SCRIPTED_AGENT.to_owned()),
+                ..agent_started(survivor.pid(), survivor.start_time())
+            },
+            about_the_project(EventKind::ReadinessStarted),
+        ],
+    );
+    stage.start_daemon_again();
+    let number = events_named(&stage.events(), "unverified_journal_found")[0].sequence_number;
+
+    let listed = printed_by(&stage, &["attention", "list"]);
+
+    let cause = "arteld has no record of where this journal ended";
+    let shown_first = format!(
+        "\toutput\tevent {number}: {cause}, lines taken without a check: {}\n\
+         \toutput\tprocesses these lines name that still run: 1, \
+         they end after you accept the journal\n\
+         \toutput\t  process {} (sleep), started {}, named as agent `scripted` of task web/1\n\
+         \toutput\tan interrupted readiness check is cleared away after you accept the journal, \
+         by the accepted settings\n\
+         \toutput\tlines about approvals, closed tasks, stops of arteld and settings: 2\n",
+        written + 3,
+        survivor.pid(),
+        survivor.start_time(),
+    );
+    assert!(listed.contains(&shown_first), "{listed}");
+
+    printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            JOURNAL,
+            &number.to_string(),
+            "--option",
+            "accept",
+        ],
+    );
+    survivor.wait_for_its_end();
 }
 
 #[test]
