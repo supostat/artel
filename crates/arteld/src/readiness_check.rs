@@ -17,6 +17,7 @@ use artel_proto::{
 };
 use artel_worktree::{CheckedCommit, FilesOutsideGit, ProjectCopies};
 
+use crate::copies_of_the_check::CopiesOfTheCheck;
 use crate::copies_under_check::CopiesUnderCheck;
 use crate::daemon_error::DaemonError;
 use crate::readiness_progress::ReadinessNews;
@@ -25,8 +26,6 @@ use crate::readiness_stop::ReadinessStop;
 use crate::run_results::RunResults;
 
 const ENV_FILE: &str = ".env";
-const NAME_OF_THE_FIRST_COPY: &str = "first";
-const NAME_OF_THE_SECOND_COPY: &str = "second";
 
 pub struct ReadinessCheck {
     pub repository: PathBuf,
@@ -133,9 +132,10 @@ impl ReadinessCheck {
             .map(|found| found.command.clone())
             .collect();
         let setup = self.setup_of_the_runs(&findings.found_commands);
+        let copies_of_the_check = CopiesOfTheCheck::computed_for(copies)?;
         let planned = PlannedRuns {
-            first_copy: directory_as_text(copies, NAME_OF_THE_FIRST_COPY)?,
-            second_copy: directory_as_text(copies, NAME_OF_THE_SECOND_COPY)?,
+            first_copy: copies_of_the_check.first,
+            second_copy: copies_of_the_check.second,
             setup: setup.to_vec(),
             gate: gate.clone(),
             teardown: copies.teardown().to_vec(),
@@ -466,16 +466,6 @@ fn results_without_copies(findings: &Findings, reason: ReasonNotChecked) -> RunR
         obstacle: Some(reason),
         ..RunResults::default()
     }
-}
-
-fn directory_as_text(
-    copies: &ProjectCopies,
-    name_of_the_copy: &str,
-) -> Result<String, DaemonError> {
-    Ok(copies
-        .directory_of_the_check(name_of_the_copy)?
-        .display()
-        .to_string())
 }
 
 fn paths_of_the_needed(files_outside_git: &FilesOutsideGit) -> Vec<String> {

@@ -21,9 +21,12 @@ use artel_proto::{
     ReadinessCancellation, RestorePoint, RunLimits, TaskAddress, TaskOutcome,
 };
 use daemon_stage::{git, write};
-use forged_lines::{about_the_project, about_the_step, forge};
+use forged_lines::{
+    about_the_project, about_the_step, agent_started, all_at, closed_as, forge,
+    save_the_copy_as_if_right_before_its_removal, teardown_that_passed,
+};
 use held_sync::{let_the_sync_pass, stage_with_a_held_sync, wait_until_the_sync_is_held};
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use journal_in_the_past::turn_the_journals_back_by;
 use journal_stage::{REFUSAL_OF_NEW_WORK, StageWithAnApproval, accept_the_journal};
 use long_process::LongProcess;
@@ -67,23 +70,6 @@ fn count_of(stage: &TaskStage, kind_name: &str) -> usize {
 
 fn count_of_removed_and_kept_copies(stage: &TaskStage) -> usize {
     count_of(stage, "copy_removed") + count_of(stage, "copy_kept")
-}
-
-fn closed_as(outcome: TaskOutcome) -> EventKind {
-    EventKind::TaskClosed {
-        outcome,
-        steps: 1,
-        returns: 0,
-        agent_milliseconds: 1000,
-        human_wait_milliseconds: 1000,
-    }
-}
-
-fn agent_process(process: &LongProcess, started_at: Timestamp) -> Occurrence {
-    about_the_step(EventKind::AgentStarted {
-        pid: process.pid(),
-        started_at,
-    })
 }
 
 #[tokio::test]
@@ -203,13 +189,13 @@ async fn only_a_named_leader_of_its_session_that_started_when_the_line_says_is_e
     forge(
         &stage,
         [
-            agent_process(&survivor, survivor.start_time()),
-            agent_process(
-                &started_at_another_time,
+            agent_started(survivor.pid(), survivor.start_time()),
+            agent_started(
+                started_at_another_time.pid(),
                 started_at_another_time.start_time() - SignedDuration::from_hours(1),
             ),
-            agent_process(
-                &without_its_own_session,
+            agent_started(
+                without_its_own_session.pid(),
                 without_its_own_session.start_time(),
             ),
             about_the_project(EventKind::DaemonStarted { keeps_ledger: true }),
@@ -265,11 +251,8 @@ async fn arteld_ends_neither_its_ancestor_nor_the_leader_of_its_session() {
         forge(
             &stage,
             [
-                about_the_step(EventKind::AgentStarted {
-                    pid: shell.pid(),
-                    started_at: shell.start_time(),
-                }),
-                agent_process(&survivor, survivor.start_time()),
+                agent_started(shell.pid(), shell.start_time()),
+                agent_started(survivor.pid(), survivor.start_time()),
             ],
         );
 
@@ -341,6 +324,8 @@ base_gate = false
 #[tokio::test]
 async fn copy_of_a_task_closed_long_ago_by_a_forged_line_stays_and_has_no_date() {
     let (approval, mut client) = StageWithAnApproval::reached().await;
+    let mut closing = approval.lines_that_close_the_task();
+    closing.push(teardown_that_passed());
     let mut stage = approval.stage;
     stage.write_project_config("[worktree]\nkeep_days = 1\n");
     accept_the_changed_files(&mut client).await;
@@ -348,13 +333,8 @@ async fn copy_of_a_task_closed_long_ago_by_a_forged_line_stays_and_has_no_date()
     write(&draft, "not committed\n");
     stage.kill_daemon();
     turn_the_journals_back_by(THREE_DAYS_IN_SECONDS, &stage);
-    forge(
-        &stage,
-        [Occurrence {
-            time: stage.events().last().unwrap().occurrence.time,
-            ..about_the_step(closed_as(TaskOutcome::Done))
-        }],
-    );
+    let long_ago = stage.events().last().unwrap().occurrence.time;
+    forge(&stage, all_at(long_ago, closing));
 
     let mut client = client_after_two_starts_that_leave(&mut stage, |stage| {
         assert!(draft.exists());
@@ -380,21 +360,9 @@ async fn missing_copy_of_a_task_closed_before_the_question_is_recorded_only_afte
     stage.events_with(2, "copy_script_finished");
     let copy = stage.copy_directory();
     stage.kill_daemon();
-    let repository = stage.repository();
-    let checkpoint = git(
-        &copy,
-        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "before"],
-    );
+    save_the_copy_as_if_right_before_its_removal(&stage, &copy);
     git(
-        &repository,
-        &[
-            "update-ref",
-            "refs/checkpoints/1/before-removal",
-            &checkpoint,
-        ],
-    );
-    git(
-        &repository,
+        &stage.repository(),
         &["worktree", "remove", "--force", copy.to_str().unwrap()],
     );
     forge(&stage, []);
@@ -457,8 +425,7 @@ async fn copy_a_forged_task_was_to_replace_is_recorded_as_gone_only_after_the_an
 #[tokio::test]
 async fn teardown_of_a_task_closed_by_a_forged_line_runs_only_after_the_answer() {
     let (approval, _client) = StageWithAnApproval::reached().await;
-    let mut forged = approval.end_of_the_last_step().to_vec();
-    forged.extend([EventKind::StepPassed, closed_as(TaskOutcome::Done)]);
+    let forged = approval.lines_that_close_the_task();
     let task = approval.task.clone();
     let mut stage = approval.stage;
     stage.kill_daemon();
@@ -630,7 +597,10 @@ async fn neighbour_with_a_verified_journal_is_cleaned_up_at_the_start() {
     forge(
         &stage,
         [
-            agent_process(&process_of_the_project, process_of_the_project.start_time()),
+            agent_started(
+                process_of_the_project.pid(),
+                process_of_the_project.start_time(),
+            ),
             about_the_project(EventKind::ReadinessStarted),
         ],
     );

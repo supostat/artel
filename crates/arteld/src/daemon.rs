@@ -153,6 +153,7 @@ impl Daemon {
             .map(|(project, journal)| Ok((project.clone(), journal.read_after(0)?)))
             .collect::<Result<BTreeMap<_, _>, DaemonError>>()?;
         for events in events_of_the_earlier_daemon.values() {
+            OpenJournalQuestion::of(events).end_the_survivors_of_a_cleanup_cut_short();
             ProcessesOfTheEarlierDaemon::recorded_in(events).end_those_that_still_run();
         }
         let earlier_daemon = EarlierDaemon::recorded_in(

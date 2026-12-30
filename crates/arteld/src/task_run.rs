@@ -3,13 +3,13 @@ use std::thread::JoinHandle;
 use artel_agents::SessionLimits;
 use artel_core::task::{Effect, Remark, SessionOpening, StartOfWork, TaskState};
 use artel_proto::{Event, ShownBranch, ShownStack, StepProgress, TaskOutcome, TaskStep};
-use jiff::Timestamp;
 
 use crate::agent_session::AgentSession;
 use crate::command_list_run::CommandListRun;
 use crate::command_purpose::CommandPurpose;
 use crate::copy_script_run::CopyScriptRun;
 use crate::provider_pause::ProviderPause;
+use crate::recorded_closing::RecordedClosing;
 use crate::session_thread::SessionThread;
 use crate::task_history::TaskHistory;
 
@@ -240,14 +240,16 @@ impl TaskRun {
         self.work.is_some() || !self.state.pending_effects().is_empty()
     }
 
-    pub fn closing_with_nothing_left_to_do(&self, start_of_work: StartOfWork) -> Option<Timestamp> {
-        if self.teardown_is_not_over() {
+    pub fn closing_with_nothing_left_to_do(
+        &self,
+        start_of_work: StartOfWork,
+    ) -> Option<RecordedClosing> {
+        if self.state.outcome().is_none() || self.teardown_is_not_over() {
             return None;
         }
         self.history
             .closing()
             .filter(|closing| !start_of_work.waits_for_an_answer_about_the_event(closing.by_event))
-            .map(|closing| closing.closed_at)
     }
 
     pub fn holds_back_the_undoing_of_its_sync(&self, start_of_work: StartOfWork) -> bool {

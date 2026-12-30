@@ -4,12 +4,11 @@ mod repository_traces;
 mod task_client;
 mod task_stage;
 
-use std::ffi::OsString;
 use std::fs;
 
 use artel_proto::{CheckStage, CheckedCopy, EventKind, OperatorClient, ReadinessCancellation};
 use daemon_stage::write;
-use readiness_stage::ReadinessStage;
+use readiness_stage::{ReadinessStage, STACK_IN_THE_DAEMON};
 use task_client::{
     accept_the_changed_files, client_after_a_restart, client_with_the_project, refusal_of, soon,
 };
@@ -28,19 +27,8 @@ const TEARDOWN_THAT_NAMES_THE_STACK: &str =
 
 const LIST_WITH_THE_STACK: &str = "[safety]\nenv = [\"STACK_OF_THE_COPIES\"]\n";
 
-const STACK_IN_THE_DAEMON: &str = "stack-of-the-human";
-
 const STILL_BEING_CLEARED_AWAY: &str = "the last readiness check of project `web` is being cleared away: \
      its commands end and its working copies are removed, try again after that";
-
-fn start_the_daemon_with_the_stack(stage: &mut ReadinessStage) {
-    let variables = [
-        ("HOME", stage.tasks.stage.home_directory().into_os_string()),
-        ("PATH", stage.tasks.stage.path_with_the_programs()),
-        ("STACK_OF_THE_COPIES", OsString::from(STACK_IN_THE_DAEMON)),
-    ];
-    stage.tasks.start_daemon_again_with_only(&variables);
-}
 
 async fn stage_whose_config_changed_after_the_daemon_was_killed(
     config_at_the_start: &str,
@@ -48,7 +36,7 @@ async fn stage_whose_config_changed_after_the_daemon_was_killed(
 ) -> ReadinessStage {
     let mut stage = ReadinessStage::new();
     stage.tasks.stop_daemon();
-    start_the_daemon_with_the_stack(&mut stage);
+    stage.start_daemon_with_the_stack();
     stage.tasks.write_project_config(config_at_the_start);
     stage.describe_the_gate(&["hang"]);
     start_a_check(&stage).await;
@@ -56,7 +44,7 @@ async fn stage_whose_config_changed_after_the_daemon_was_killed(
 
     stage.tasks.kill_daemon();
     stage.tasks.write_project_config(config_after_the_kill);
-    start_the_daemon_with_the_stack(&mut stage);
+    stage.start_daemon_with_the_stack();
     stage.wait_for(1, "readiness_cancelled");
     stage
 }

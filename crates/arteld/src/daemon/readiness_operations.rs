@@ -6,14 +6,16 @@ use std::time::Duration;
 use artel_agents::{LaunchOwner, Launcher};
 use artel_core::environment::ListedEnvironment;
 use artel_core::readiness::ProjectGates;
+use artel_core::settings::ProjectSettings;
 use artel_proto::{
-    CheckKind, CheckedProject, EventKind, Occurrence, PlannedRuns, ReadinessCancellation,
-    ReadinessReport, ResponseError, RunLimits, RunningReadinessCheck,
+    CheckKind, CheckedProject, CopyProblem, EventKind, Occurrence, PlannedRuns,
+    ReadinessCancellation, ReadinessReport, ResponseError, RunLimits, RunningReadinessCheck,
 };
 use artel_worktree::{CopySettings, ProjectCopies};
 use jiff::Timestamp;
 
 use super::{Answer, Daemon};
+use crate::copies_of_the_check::CopiesOfTheCheck;
 use crate::daemon_error::DaemonError;
 use crate::led_readiness_check::LedReadinessCheck;
 use crate::readiness_check::ReadinessCheck;
@@ -147,20 +149,98 @@ impl Daemon {
             })
             .collect();
         for (project, started_by_event, planned_runs) in left_checks {
+            let is_known_only_from_an_unverified_line = self
+                .accepted_journal_with_the_event(&project, started_by_event)
+                .is_some();
+            if is_known_only_from_an_unverified_line {
+                self.clear_away_by_the_settings(&project, started_by_event, planned_runs.as_ref())?;
+                continue;
+            }
             match planned_runs {
-                Some(planned) => self.clear_away_the_copies(&project, started_by_event, planned)?,
-                None => {
-                    self.record_kind(
-                        &project,
-                        EventKind::ReadinessCancelled {
-                            reason: ReadinessCancellation::LeftByTheDaemon,
-                            copy_problems: Vec::new(),
-                        },
-                    )?;
+                Some(planned) => {
+                    self.clear_away_the_copies(&project, started_by_event, planned, Vec::new())?;
                 }
+                None => self.record_the_check_left_by_the_daemon(&project, Vec::new())?,
             }
         }
         Ok(())
+    }
+
+    fn clear_away_by_the_settings(
+        &mut self,
+        project: &str,
+        started_by_event: u64,
+        unverified: Option<&PlannedRuns>,
+    ) -> Result<(), DaemonError> {
+        let folders_left_alone = |copies: &CopiesOfTheCheck| {
+            unverified
+                .map(|runs| copies.other_folders_named_in(runs))
+                .unwrap_or_default()
+        };
+        match self.teardown_planned_by_the_settings(project) {
+            Ok(planned) => {
+                let copies = CopiesOfTheCheck::of(&planned);
+                self.clear_away_the_copies(
+                    project,
+                    started_by_event,
+                    planned,
+                    folders_left_alone(&copies),
+                )
+            }
+            Err(failure) => {
+                let copies =
+                    CopiesOfTheCheck::computed_for(&self.copies_without_the_settings_of(project)?)?;
+                let mut copy_problems = copies.left_because(&failure.to_string());
+                copy_problems.extend(folders_left_alone(&copies));
+                self.record_the_check_left_by_the_daemon(project, copy_problems)
+            }
+        }
+    }
+
+    fn teardown_planned_by_the_settings(&self, project: &str) -> Result<PlannedRuns, DaemonError> {
+        let copies = self.copies_of(project)?;
+        let project_settings = self.project_settings(project)?;
+        let CopiesOfTheCheck { first, second } = CopiesOfTheCheck::computed_for(&copies)?;
+        Ok(PlannedRuns {
+            first_copy: first,
+            second_copy: second,
+            setup: Vec::new(),
+            gate: Vec::new(),
+            teardown: copies.teardown().to_vec(),
+            environment_variables: project_settings.environment_variables().to_vec(),
+            limits: limits_of_the_runs(&project_settings),
+        })
+    }
+
+    fn record_the_check_left_by_the_daemon(
+        &mut self,
+        project: &str,
+        copy_problems: Vec<CopyProblem>,
+    ) -> Result<(), DaemonError> {
+        self.record_kind(
+            project,
+            EventKind::ReadinessCancelled {
+                reason: ReadinessCancellation::LeftByTheDaemon,
+                copy_problems,
+            },
+        )?;
+        Ok(())
+    }
+
+    fn copies_without_the_settings_of(&self, project: &str) -> Result<ProjectCopies, DaemonError> {
+        let Some(registered) = self.settings.project(project) else {
+            return Err(DaemonError::UnknownProject {
+                project: project.to_owned(),
+            });
+        };
+        Ok(ProjectCopies::new(
+            project,
+            registered.path(),
+            self.data_directory
+                .project_directory(project)?
+                .worktrees_directory(),
+            CopySettings::without_a_section()?,
+        ))
     }
 
     fn clear_away_the_copies(
@@ -168,20 +248,9 @@ impl Daemon {
         project: &str,
         started_by_event: u64,
         planned: PlannedRuns,
+        folders_left_alone: Vec<CopyProblem>,
     ) -> Result<(), DaemonError> {
-        let Some(registered) = self.settings.project(project) else {
-            return Err(DaemonError::UnknownProject {
-                project: project.to_owned(),
-            });
-        };
-        let copies = ProjectCopies::new(
-            project,
-            registered.path(),
-            self.data_directory
-                .project_directory(project)?
-                .worktrees_directory(),
-            CopySettings::without_a_section()?,
-        );
+        let copies = self.copies_without_the_settings_of(project)?;
         let reason = ReadinessCancellation::LeftByTheDaemon;
         let stop = Arc::new(ReadinessStop::default());
         stop.cancel(reason.clone());
@@ -195,6 +264,7 @@ impl Daemon {
             stop: Arc::clone(&stop),
             launcher: self.launcher_of_the_readiness_check(project),
             reason,
+            folders_left_alone,
         };
         let tell = self.lead_the_check(project, started_by_event, stop);
         thread::spawn(move || cleanup.run(tell));
@@ -259,10 +329,7 @@ impl Daemon {
                 .collect(),
             test_count_of_the_config: project_settings.test_count_command().map(str::to_owned),
             output_tail_lines: project_settings.gate_output_tail(),
-            limits: RunLimits {
-                copy_script_milliseconds: milliseconds_of(project_settings.copy_script_timeout()),
-                gate_command_milliseconds: milliseconds_of(project_settings.gate_timeout()),
-            },
+            limits: limits_of_the_runs(&project_settings),
             quick_check_limit_milliseconds: milliseconds_of(project_settings.quick_check_timeout()),
             stop,
             launcher: self.launcher_of_the_readiness_check(project),
@@ -343,6 +410,13 @@ impl Daemon {
             body.as_deref().map(str::as_bytes),
         )?;
         Ok(())
+    }
+}
+
+fn limits_of_the_runs(project_settings: &ProjectSettings) -> RunLimits {
+    RunLimits {
+        copy_script_milliseconds: milliseconds_of(project_settings.copy_script_timeout()),
+        gate_command_milliseconds: milliseconds_of(project_settings.gate_timeout()),
     }
 }
 

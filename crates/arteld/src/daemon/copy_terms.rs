@@ -12,6 +12,7 @@ use crate::copy_removal::CopyRemoval;
 use crate::daemon_error::DaemonError;
 use crate::dated_copy::DatedCopy;
 use crate::expired_copy::ExpiredCopy;
+use crate::recorded_closing::RecordedClosing;
 use crate::task_run::Work;
 use crate::work_report::{WorkNews, WorkReport};
 
@@ -155,7 +156,7 @@ impl Daemon {
         &mut self,
         task: &TaskAddress,
     ) -> Result<(), DaemonError> {
-        let Some(closed_at) = self.closing_that_starts_the_term_of(task) else {
+        let Some(start_of_the_term) = self.start_of_the_term_of(task) else {
             return Ok(());
         };
         let expired_copy = self.expired_copy_of(task)?;
@@ -166,7 +167,7 @@ impl Daemon {
             .project_settings(&task.project)?
             .copy_term()
             .filter(|term| {
-                term.end_after(closed_at)
+                term.end_after(start_of_the_term)
                     .is_some_and(|end| end <= Timestamp::now())
             })
             .map(CopyTerm::days);
@@ -237,13 +238,13 @@ impl Daemon {
     }
 
     pub(super) fn dated_copies_of(&self, project: &str) -> Result<Vec<DatedCopy>, DaemonError> {
-        let closings: Vec<(&TaskAddress, Timestamp)> = self
+        let starts_of_the_terms: Vec<(&TaskAddress, Timestamp)> = self
             .tasks
             .iter()
             .filter(|(task, run)| task.project == project && run.history.copy().is_some())
-            .filter_map(|(task, _)| Some((task, self.closing_that_starts_the_term_of(task)?)))
+            .filter_map(|(task, _)| Some((task, self.start_of_the_term_of(task)?)))
             .collect();
-        if closings.is_empty() {
+        if starts_of_the_terms.is_empty() {
             return Ok(Vec::new());
         }
         let Some(term) = self.project_settings(project)?.copy_term() else {
@@ -252,13 +253,13 @@ impl Daemon {
         let Some(end_of_the_grace) = self.end_of_the_grace_in(project) else {
             return Ok(Vec::new());
         };
-        Ok(closings
+        Ok(starts_of_the_terms
             .into_iter()
-            .filter_map(|(task, closed_at)| {
+            .filter_map(|(task, start_of_the_term)| {
                 Some(DatedCopy {
                     task: task.clone(),
                     term,
-                    removal_date: term.end_after(closed_at)?.max(end_of_the_grace),
+                    removal_date: term.end_after(start_of_the_term)?.max(end_of_the_grace),
                 })
             })
             .collect())
@@ -272,16 +273,14 @@ impl Daemon {
             .ok()
     }
 
-    fn closing_that_starts_the_term_of(
-        &self,
-        task_with_the_copy: &TaskAddress,
-    ) -> Option<Timestamp> {
-        let start_of_work = self.start_of_work_in(&task_with_the_copy.project);
+    fn start_of_the_term_of(&self, task_with_the_copy: &TaskAddress) -> Option<Timestamp> {
+        let project = &task_with_the_copy.project;
+        let start_of_work = self.start_of_work_in(project);
         let closings: Option<Vec<Timestamp>> = self
             .tasks
             .iter()
             .filter(|(task, run)| {
-                task.project == task_with_the_copy.project
+                task.project == *project
                     && (task.task == task_with_the_copy.task
                         || run
                             .history
@@ -289,8 +288,16 @@ impl Daemon {
                             .map(ContinuedTask::task_with_the_copy)
                             == Some(task_with_the_copy.task))
             })
-            .map(|(_, run)| run.closing_with_nothing_left_to_do(start_of_work))
+            .map(|(_, run)| {
+                run.closing_with_nothing_left_to_do(start_of_work)
+                    .map(|closing| self.start_of_the_term_after(project, closing))
+            })
             .collect();
         closings?.into_iter().max()
+    }
+
+    fn start_of_the_term_after(&self, project: &str, closing: RecordedClosing) -> Timestamp {
+        self.accepted_journal_with_the_event(project, closing.by_event)
+            .map_or(closing.closed_at, |accepted| accepted.accepted_at)
     }
 }

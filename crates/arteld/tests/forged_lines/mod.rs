@@ -2,11 +2,12 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use artel_proto::{Event, EventKind, Occurrence};
+use artel_proto::{CopyScript, Event, EventKind, Occurrence, TaskOutcome};
 use jiff::Timestamp;
 
+use crate::daemon_stage::git;
 use crate::task_stage::{PROJECT, TaskStage};
 
 pub fn directory_of_the_journal(stage: &TaskStage, project: &str) -> PathBuf {
@@ -56,6 +57,53 @@ pub fn about_the_step(kind: EventKind) -> Occurrence {
 
 pub fn about_the_project(kind: EventKind) -> Occurrence {
     Occurrence::new(Timestamp::now(), kind)
+}
+
+pub fn agent_started(pid: u32, started_at: Timestamp) -> Occurrence {
+    about_the_step(EventKind::AgentStarted { pid, started_at })
+}
+
+pub fn closed_as(outcome: TaskOutcome) -> EventKind {
+    EventKind::TaskClosed {
+        outcome,
+        steps: 1,
+        returns: 0,
+        agent_milliseconds: 1000,
+        human_wait_milliseconds: 1000,
+    }
+}
+
+pub fn teardown_that_passed() -> EventKind {
+    EventKind::CopyScriptFinished {
+        script: CopyScript::Teardown,
+        exit_code: Some(0),
+        timed_out: false,
+    }
+}
+
+pub fn all_at(time: Timestamp, forged: impl IntoIterator<Item = EventKind>) -> Vec<Occurrence> {
+    forged
+        .into_iter()
+        .map(|kind| Occurrence {
+            time,
+            ..about_the_step(kind)
+        })
+        .collect()
+}
+
+pub fn save_the_copy_as_if_right_before_its_removal(stage: &TaskStage, copy: &Path) {
+    let checkpoint = git(
+        copy,
+        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "before"],
+    );
+    git(
+        &stage.repository(),
+        &[
+            "update-ref",
+            "refs/checkpoints/1/before-removal",
+            &checkpoint,
+        ],
+    );
 }
 
 pub fn line_nobody_recorded(

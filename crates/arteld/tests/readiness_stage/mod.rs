@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
@@ -12,6 +13,8 @@ use crate::daemon_stage::write;
 use crate::repository_traces::RepositoryTraces;
 use crate::task_client::soon;
 use crate::task_stage::{PROJECT, TaskStage, events_named, process_is_alive, wait_until};
+
+pub const STACK_IN_THE_DAEMON: &str = "stack-of-the-human";
 
 pub struct ReadinessStage {
     pub tasks: TaskStage,
@@ -42,6 +45,15 @@ impl ReadinessStage {
             ),
         );
         stage
+    }
+
+    pub fn start_daemon_with_the_stack(&mut self) {
+        let variables = [
+            ("HOME", self.tasks.stage.home_directory().into_os_string()),
+            ("PATH", self.tasks.stage.path_with_the_programs()),
+            ("STACK_OF_THE_COPIES", OsString::from(STACK_IN_THE_DAEMON)),
+        ];
+        self.tasks.start_daemon_again_with_only(&variables);
     }
 
     pub fn write_program(&self, name: &str, script: &str) {

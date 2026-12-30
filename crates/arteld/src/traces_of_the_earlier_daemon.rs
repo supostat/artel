@@ -7,6 +7,7 @@ use artel_proto::{Event, EventKind, TaskAddress};
 use jiff::Timestamp;
 
 use crate::accepted_on_record::AcceptedOnRecord;
+use crate::open_journal_question::OpenJournalQuestion;
 use crate::readiness_history::ReadinessHistory;
 use crate::recorded_files_question::RecordedFilesQuestion;
 
@@ -25,6 +26,7 @@ pub struct TracesOfTheEarlierDaemon {
     pub launched: BTreeSet<String>,
     pub may_hide_somebody: bool,
     journal_is_in_question: bool,
+    survivors_may_have_outlived_the_answer: bool,
 }
 
 impl TracesOfTheEarlierDaemon {
@@ -34,11 +36,14 @@ impl TracesOfTheEarlierDaemon {
             traces.apply(event);
         }
         traces.launched.extend(work_left_unfinished_in(events));
+        traces.survivors_may_have_outlived_the_answer =
+            OpenJournalQuestion::of(events).survivors_may_have_outlived_the_answer();
         traces
     }
 
     pub fn show_work_beside_an_unverified_journal(&self) -> bool {
-        self.journal_is_in_question && (self.last_sign.is_some() || self.accepted.is_some())
+        (self.journal_is_in_question || self.survivors_may_have_outlived_the_answer)
+            && (self.last_sign.is_some() || self.accepted.is_some())
     }
 
     fn apply(&mut self, event: &Event) {

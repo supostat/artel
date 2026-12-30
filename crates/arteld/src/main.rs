@@ -1,3 +1,4 @@
+mod accepted_journal;
 mod accepted_on_record;
 mod agent_session;
 mod answer_refusal;
@@ -16,6 +17,7 @@ mod condition_record;
 mod connected_client;
 mod connection;
 mod continued_work;
+mod copies_of_the_check;
 mod copies_under_check;
 mod copy_preparation;
 mod copy_removal;

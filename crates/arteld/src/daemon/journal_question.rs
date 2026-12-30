@@ -5,6 +5,7 @@ use artel_proto::{
 };
 
 use super::{Answer, Daemon};
+use crate::accepted_journal::AcceptedJournal;
 use crate::daemon_error::DaemonError;
 use crate::journal_finding::JournalFinding;
 use crate::lines_taken_without_a_check::LinesTakenWithoutACheck;
@@ -102,6 +103,16 @@ impl Daemon {
             self.go_on_after_the_earlier_daemon()?;
         }
         Answer::of(AnsweredAttention::Recorded)
+    }
+
+    pub(super) fn accepted_journal_with_the_event(
+        &self,
+        project: &str,
+        sequence_number: u64,
+    ) -> Option<AcceptedJournal> {
+        self.journal_questions
+            .get(project)?
+            .accepted_with_the_event(sequence_number)
     }
 
     fn end_the_survivors_of_the_unverified_journal(&self, project: &str) {

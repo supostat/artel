@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use artel_proto::{
     AnsweredAttention, AttentionReason, AttentionSubject, ChosenAnswer, EventKind, ListedAttention,
-    OperatorClient, TaskAddress,
+    OperatorClient, TaskAddress, TaskOutcome,
 };
 
 use crate::forged_lines::{
-    about_the_step, forge, last_file_of_the_journal, line_nobody_recorded,
+    about_the_step, closed_as, forge, last_file_of_the_journal, line_nobody_recorded,
     write_into_the_last_file_of_the_journal,
 };
 use crate::task_client::{client_after_a_restart, client_with_the_project, created_task, soon};
@@ -90,6 +90,12 @@ impl StageWithAnApproval {
             .kind
             .clone();
         [EventKind::StepApproved, ready_branch]
+    }
+
+    pub fn lines_that_close_the_task(&self) -> Vec<EventKind> {
+        let mut lines = self.end_of_the_last_step().to_vec();
+        lines.extend([EventKind::StepPassed, closed_as(TaskOutcome::Done)]);
+        lines
     }
 
     pub async fn assert_the_step_still_waits_for_the_human(&self, client: &mut OperatorClient) {

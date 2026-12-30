@@ -315,7 +315,10 @@ impl ProjectCopies {
         task: u64,
         directory: &Path,
     ) -> Result<bool, CopyError> {
-        let is_on_the_disk = directory.try_exists().map_err(CopyError::io(directory))?;
+        let is_on_the_disk = directory.try_exists().map_err(CopyError::io(directory))?
+            || self
+                .of_task(task)?
+                .map_or(Ok(false), |copy| copy.is_on_the_disk())?;
         Ok(!is_on_the_disk
             && self
                 .git()
