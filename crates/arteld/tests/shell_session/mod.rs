@@ -2,11 +2,14 @@
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use artel_agents::{SessionLeader, StartsASession};
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::daemon_stage::LONGEST_WAIT;
 use crate::task_stage::TaskStage;
 
 pub struct ShellInItsOwnSession {
@@ -42,6 +45,18 @@ impl ShellInItsOwnSession {
 
     pub fn has_ended(&mut self) -> bool {
         self.shell.try_wait().unwrap().is_some()
+    }
+
+    pub fn wait_for_its_end(&mut self) {
+        let waiting_since = Instant::now();
+        while !self.has_ended() {
+            assert!(
+                waiting_since.elapsed() < LONGEST_WAIT,
+                "process {} keeps running",
+                self.pid()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 

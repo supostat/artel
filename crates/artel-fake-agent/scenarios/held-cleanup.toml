@@ -1,0 +1,33 @@
+load_session = false
+tool_servers = "start"
+
+[[turn]]
+expect = ["Task: Add the cursor", "Implement the feature."]
+
+[[turn.action]]
+run = "echo cursor > feature.txt && git add --all && git -c user.name=Agent -c user.email=agent@example.com commit --quiet --message 'Add the cursor'"
+
+[[turn.action]]
+run = '''
+(
+    set -e
+    wait-for the-approval-is-asked
+    root=$(cd ../../../../.. && pwd)
+    rm "$root"/home/.local/state/artel/*/journals/web ../../journal/*.ledger
+    for day_file in ../../journal/*.jsonl; do :; done
+    number=$(tail -n 1 "$day_file" | sed 's/.*"seq":\([0-9]*\).*/\1/')
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    line='{"v":1,"seq":%s,"project":"web","time":"%s","type":%s}\n'
+    process=$(cat "$root/process-of-the-human")
+    copies="\"first_copy\":\"$root/worktree-of-the-human\",\"second_copy\":\"$root/web-repository\""
+    teardown="\"teardown\":[\"touch '$root/trace-of-the-command'\"]"
+    limits='"limits":{"copy_script":10000,"gate_command":10000}'
+    printf "$line" "$((number + 1))" "$now" '"agent_started","task":1,"step":"implement","agent":"scripted",'"$process" >> "$day_file"
+    printf "$line" "$((number + 2))" "$now" '"readiness_started"' >> "$day_file"
+    printf "$line" "$((number + 3))" "$now" '"readiness_runs_planned",'"$copies,$teardown,$limits" >> "$day_file"
+    touch ../the-lines-are-forged
+) > /dev/null 2>&1 &
+'''
+
+[[turn.action]]
+harness_tool = { tool = "step_done", arguments = { summary = "The cursor is added." } }
