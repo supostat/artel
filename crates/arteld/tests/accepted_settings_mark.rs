@@ -5,7 +5,7 @@ mod task_client;
 mod task_stage;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::SharedConfig;
@@ -22,7 +22,6 @@ use task_client::{
     question_about_the_files, soon,
 };
 use task_stage::{PROJECT, TaskStage, events_named};
-use toml_edit::DocumentMut;
 
 const TEMPLATE_OF_THE_AGENT: &str = "name = \"feature\"\n# by the agent\n";
 const WRITTEN_AFTER_THE_PROJECT: &str = "web-planted";
@@ -33,16 +32,6 @@ impl StageWithALivingAgent {
         remove_the_journal_of(&self.stage, PROJECT);
         self.leave_the_project_out_of_the_shared_config();
         self.write(TEMPLATE, TEMPLATE_OF_THE_AGENT);
-    }
-
-    fn leave_the_project_out_of_the_shared_config(&self) {
-        let mut config: DocumentMut = self.stage.stage.shared_config().parse().unwrap();
-        config["projects"]
-            .as_table_like_mut()
-            .unwrap()
-            .remove(PROJECT)
-            .unwrap();
-        write(&self.stage.stage.shared_config_file(), &config.to_string());
     }
 
     async fn restarted(&mut self) -> OperatorClient {
@@ -68,10 +57,6 @@ impl StageWithALivingAgent {
 
 fn remove_the_journal_of(stage: &TaskStage, project: &str) {
     fs::remove_dir_all(directory_of_the_journal(stage, project)).unwrap();
-}
-
-fn file_with_the_mark(stage: &DaemonStage) -> PathBuf {
-    stage.daemon_record().directory().join("accepted-settings")
 }
 
 fn assert_asked_beside_somebody_hidden(question: &ListedAttention) {
@@ -158,7 +143,7 @@ async fn mark_tells_what_was_accepted_at_the_start() {
 #[tokio::test]
 async fn mark_stays_as_it_was_while_the_question_is_open() {
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
-    let mark = file_with_the_mark(&living.stage.stage);
+    let mark = living.stage.stage.file_with_the_mark();
     let before_the_question = fs::read(&mark).unwrap();
 
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -213,7 +198,7 @@ async fn project_added_beside_an_open_question_is_marked_without_the_edit() {
 #[tokio::test]
 async fn verified_journal_is_believed_when_the_mark_is_older() {
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
-    let mark = file_with_the_mark(&living.stage.stage);
+    let mark = living.stage.stage.file_with_the_mark();
     let older_mark = fs::read(&mark).unwrap();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     accept_the_changed_files(&mut client).await;
@@ -275,7 +260,7 @@ async fn journal_without_the_accepted_shared_config_does_not_tell_that_there_was
     living.stage.kill_daemon();
     let events_of_the_planted = living.stage.events_of(WRITTEN_AFTER_THE_PROJECT);
     let accepted_config = living.stage.stage.shared_config();
-    fs::remove_file(file_with_the_mark(&living.stage.stage)).unwrap();
+    fs::remove_file(living.stage.stage.file_with_the_mark()).unwrap();
     living.add_to_the_shared_config("# by the agent\n");
 
     let mut client = living.started_again().await;
@@ -368,7 +353,7 @@ async fn shared_config_that_appeared_after_the_accepted_absence_needs_no_questio
     stage
         .start_daemon_with_data_in(&default_data_directory)
         .stop_with(Signal::KILL);
-    let mark = fs::read_to_string(file_with_the_mark(&stage)).unwrap();
+    let mark = fs::read_to_string(stage.file_with_the_mark()).unwrap();
     let repository = stage.repository("web-repository");
     stage.write_shared_config_with_data_in(
         &default_data_directory,

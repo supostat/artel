@@ -267,7 +267,7 @@ async fn a_second_daemon_on_the_same_data_directory_refuses_to_start() {
 
 #[test]
 fn a_socket_path_longer_than_the_system_allows_stops_the_start() {
-    let stage = stage();
+    let stage = DaemonStage::where_nobody_accepted_the_settings(env!("CARGO_BIN_EXE_arteld"));
     let data_directory_with_a_long_name = stage.root().join("d".repeat(100));
     stage.write_shared_config_with_data_in(&data_directory_with_a_long_name, "");
 

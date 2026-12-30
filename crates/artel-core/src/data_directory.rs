@@ -29,6 +29,7 @@ const IGNORED_BY_GIT: &str = "\
 ";
 
 const GIT_DIRECTORY: &str = ".git";
+const FILE_WITH_GIT_RULES: &str = ".gitignore";
 const PROJECTS_DIRECTORY: &str = "projects";
 const RUN_DIRECTORY: &str = "run";
 
@@ -51,7 +52,7 @@ impl DataDirectory {
                 .repository()
                 .answer(&["init", "--quiet", "--initial-branch=main"])?;
         }
-        let gitignore = data_directory.root.join(".gitignore");
+        let gitignore = data_directory.root.join(FILE_WITH_GIT_RULES);
         if !exists(&gitignore)? {
             fs::write(&gitignore, IGNORED_BY_GIT).map_err(DataDirectoryError::io(&gitignore))?;
         }

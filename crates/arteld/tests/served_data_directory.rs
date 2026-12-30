@@ -160,7 +160,8 @@ async fn another_spelling_of_the_data_directory_is_the_same_directory() {
 }
 
 #[tokio::test]
-async fn new_data_directory_is_served_after_the_record_is_removed_with_a_question_per_project() {
+async fn new_data_directory_is_served_after_the_record_is_removed_with_questions_about_everything()
+{
     let served = StageWithProjects::served_and_killed().await;
     let journals_before = PROJECTS.map(|project| served.stage.events_of(project));
     let other_data = served.other_data();
@@ -170,7 +171,18 @@ async fn new_data_directory_is_served_after_the_record_is_removed_with_a_questio
     let _daemon = served.stage.start_daemon_with_data_in(&other_data);
 
     let mut client = client_of(&other_data.join("run/operator.sock")).await;
-    let questions = soon(client.list_attention()).await.unwrap();
+    let mut questions = soon(client.list_attention()).await.unwrap();
+    let about_the_settings = questions.pop().unwrap();
+    assert_eq!(about_the_settings.subject, AttentionSubject::Settings);
+    assert!(
+        about_the_settings.question.starts_with(&format!(
+            "arteld has no record of the settings you accepted, so the shared config \
+             and the files with settings in the data directory {} are shown whole. ",
+            other_data.display()
+        )),
+        "{}",
+        about_the_settings.question
+    );
     assert_eq!(
         questions
             .iter()

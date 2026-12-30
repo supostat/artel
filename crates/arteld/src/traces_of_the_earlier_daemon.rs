@@ -21,7 +21,6 @@ pub enum LastSignOfTheDaemon {
 pub struct TracesOfTheEarlierDaemon {
     pub last_sign: Option<(Timestamp, LastSignOfTheDaemon)>,
     pub accepted: Option<(Timestamp, AcceptedOnRecord)>,
-    pub accepted_in_unverified_lines: Option<(Timestamp, AcceptedOnRecord)>,
     pub files_question: Option<(Timestamp, Option<RecordedFilesQuestion>)>,
     pub launched: BTreeSet<String>,
     pub may_hide_somebody: bool,
@@ -72,13 +71,10 @@ impl TracesOfTheEarlierDaemon {
                 }
             }
             EventKind::UnacceptedFilesFound { at_work, .. } => {
-                if let Some(accepted_revision) = event.occurrence.config_revision.clone() {
-                    let question = RecordedFilesQuestion {
-                        at_work: at_work.iter().cloned().collect(),
-                        accepted_revision,
-                    };
-                    self.files_question = Some((time, Some(question)));
-                }
+                let question = RecordedFilesQuestion {
+                    at_work: at_work.iter().cloned().collect(),
+                };
+                self.files_question = Some((time, Some(question)));
             }
             EventKind::UnacceptedFilesDecided { .. } => self.files_question = Some((time, None)),
             _ => self
@@ -95,9 +91,6 @@ impl TracesOfTheEarlierDaemon {
             .map(|question| question.at_work)
             .unwrap_or_default();
         *self = Self {
-            accepted_in_unverified_lines: unverified
-                .accepted
-                .or(unverified.accepted_in_unverified_lines),
             launched: &unverified.launched | &at_work_at_the_question,
             may_hide_somebody: true,
             journal_is_in_question: true,

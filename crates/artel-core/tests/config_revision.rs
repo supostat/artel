@@ -10,7 +10,7 @@ use artel_proto::{EventKind, Occurrence};
 use data_on_disk::DataOnDisk;
 
 fn revision_of(data: &DataOnDisk) -> ConfigRevision {
-    data.accepted_files().revision().clone()
+    data.accepted_files().revision().unwrap().clone()
 }
 
 fn commit_count(data: &DataOnDisk) -> String {
@@ -166,7 +166,7 @@ fn next_commit_lies_over_a_foreign_one_and_matches_the_accepted_files() {
     let data = DataOnDisk::initialize();
     data.write("workflows/feature.toml", "accepted");
     let mut accepted_files = data.accepted_files();
-    let revision_before = accepted_files.revision().clone();
+    let revision_before = accepted_files.revision().cloned();
     data.write("workflows/feature.toml", "foreign");
     data.write("workflows/foreign.toml", "foreign");
     data.git(&["add", "--all"]);
@@ -182,9 +182,9 @@ fn next_commit_lies_over_a_foreign_one_and_matches_the_accepted_files() {
     accepted_files.accept(found_files).unwrap();
 
     assert_eq!(changes_after_the_foreign_commit, 0);
-    assert_ne!(accepted_files.revision(), &revision_before);
+    assert_ne!(accepted_files.revision(), revision_before.as_ref());
     assert_eq!(
-        accepted_files.revision().commit(),
+        accepted_files.revision().unwrap().commit(),
         data.git(&["rev-parse", "HEAD"])
     );
     assert_eq!(data.git(&["rev-parse", "HEAD^"]), foreign_commit);
@@ -216,7 +216,7 @@ fn change_committed_by_the_human_is_the_revision_itself() {
 
     assert_eq!(commit_count(&data), "2");
     assert_eq!(
-        accepted_files.revision().commit(),
+        accepted_files.revision().unwrap().commit(),
         data.git(&["rev-parse", "HEAD"])
     );
 }
@@ -268,7 +268,7 @@ fn programs_links_and_large_files_are_committed_and_what_was_not_opened_is_not()
 fn large_file_that_changed_after_the_look_is_not_committed() {
     let data = DataOnDisk::initialize();
     let mut accepted_files = data.accepted_files();
-    let revision_before = accepted_files.revision().clone();
+    let revision_before = accepted_files.revision().cloned();
     data.write("large.txt", vec![b'#'; 2 * 1024 * 1024]);
     let found_files = accepted_files.found_on_the_disk().unwrap();
 
@@ -280,7 +280,7 @@ fn large_file_that_changed_after_the_look_is_not_committed() {
             if *path == data.path("large.txt")),
         "{refusal}"
     );
-    assert_eq!(accepted_files.revision(), &revision_before);
+    assert_eq!(accepted_files.revision(), revision_before.as_ref());
     assert_eq!(commit_count(&data), "1");
 }
 

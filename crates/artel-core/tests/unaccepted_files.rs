@@ -367,6 +367,52 @@ fn trees_give_the_whole_difference_to_git() {
 }
 
 #[test]
+fn everything_on_the_disk_is_added_whole_when_nobody_recorded_what_was_accepted() {
+    let committed = AcceptedState::of(&[(TEMPLATE, "committed\n")]);
+    let state = AcceptedState {
+        shared_config: committed.shared_config.before_it_appeared(),
+        accepted_files: AcceptedFiles::not_recorded(&committed.data.data_directory),
+        data: committed.data,
+    };
+
+    let found = state.found();
+    let [accepted_tree, found_tree] = found.trees_to_compare(&state.accepted_files).unwrap();
+
+    assert_eq!(
+        found.summaries(),
+        [
+            format!("added {}", state.shared_config_file().display()),
+            "added .gitignore".to_owned(),
+            format!("added {TEMPLATE}"),
+        ]
+    );
+    assert_eq!(found.affected_projects(), AffectedProjects::Every);
+    assert_eq!(state.data.git(&["ls-tree", "-r", &accepted_tree]), "");
+    assert_eq!(
+        state
+            .data
+            .git(&["diff", "--name-status", &accepted_tree, &found_tree]),
+        "A\t.gitignore\nA\trun/shared-config.toml\nA\tworkflows/feature.toml"
+    );
+}
+
+#[test]
+fn files_nobody_recorded_wait_for_an_answer_even_when_they_are_removed() {
+    let state = AcceptedState::of(&[]);
+    fs::remove_file(state.shared_config_file()).unwrap();
+    fs::remove_file(state.data.path(".gitignore")).unwrap();
+
+    let found = UnacceptedFiles::found_beside(
+        &state.shared_config.before_it_appeared(),
+        &AcceptedFiles::not_recorded(&state.data.data_directory),
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(found.summaries(), Vec::<String>::new());
+}
+
+#[test]
 fn rejected_change_is_kept_under_a_reference_beside_the_branch() {
     let state = AcceptedState::of(&[(TEMPLATE, "accepted\n"), ("removed.md", "accepted\n")]);
     fs::write(state.shared_config_file(), "# changed\n").unwrap();
@@ -398,7 +444,7 @@ fn rejected_change_is_kept_under_a_reference_beside_the_branch() {
     );
     assert_eq!(
         state.data.git(&["rev-parse", "main"]),
-        state.accepted_files.revision().commit()
+        state.accepted_files.revision().unwrap().commit()
     );
     assert_eq!(state.data.git(&["status", "--porcelain"]), status_before);
 }

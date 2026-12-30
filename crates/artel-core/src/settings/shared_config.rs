@@ -61,7 +61,7 @@ impl SharedConfig {
         self.with_the_content(text.into_bytes())
     }
 
-    pub(super) fn before_it_appeared(&self) -> Self {
+    pub fn before_it_appeared(&self) -> Self {
         Self {
             file: self.file.clone(),
             found: None,

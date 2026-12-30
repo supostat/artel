@@ -675,7 +675,7 @@ impl Daemon {
         body: Option<&[u8]>,
     ) -> Result<Event, DaemonError> {
         let occurrence = Occurrence {
-            config_revision: Some(self.accepted_files.revision().commit().to_owned()),
+            config_revision: self.accepted_revision(),
             ..occurrence
         };
         let Some(journal) = self.journals.get_mut(project) else {

@@ -4,6 +4,8 @@ use artel_core::settings::SharedConfig;
 use artel_proto::EventKind;
 use jiff::Timestamp;
 
+use crate::daemon_error::DaemonError;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedOnRecord {
     pub revision: String,
@@ -12,12 +14,22 @@ pub struct AcceptedOnRecord {
 }
 
 impl AcceptedOnRecord {
-    pub fn of(shared_config: &SharedConfig, accepted_files: &AcceptedFiles) -> Self {
-        Self {
-            revision: accepted_files.revision().commit().to_owned(),
+    pub fn of(
+        shared_config: &SharedConfig,
+        accepted_files: &AcceptedFiles,
+    ) -> Result<Self, DaemonError> {
+        Ok(Self {
+            revision: Self::revision_of(accepted_files)?,
             files_sha256: accepted_files.sha256(),
             shared_config_sha256: shared_config.sha256(),
-        }
+        })
+    }
+
+    pub fn revision_of(accepted_files: &AcceptedFiles) -> Result<String, DaemonError> {
+        accepted_files
+            .revision()
+            .map(|revision| revision.commit().to_owned())
+            .ok_or(DaemonError::NothingIsAccepted)
     }
 
     pub fn told_by_the_mark(mark: AcceptedSettings) -> (Timestamp, Self) {

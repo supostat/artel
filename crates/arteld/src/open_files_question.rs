@@ -4,11 +4,12 @@ use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
 use artel_proto::{ChoiceAboutFiles, ChosenAnswer};
 
 use crate::answer_refusal::AnswerRefusal;
+use crate::what_was_accepted::WhatWasAccepted;
 
 pub struct OpenFilesQuestion {
     files: UnacceptedFiles,
     at_work: BTreeSet<String>,
-    loss_of_the_accepted: Option<String>,
+    what_was_accepted: WhatWasAccepted,
     was_shown: bool,
 }
 
@@ -16,19 +17,16 @@ impl OpenFilesQuestion {
     pub const ACCEPT: &'static str = "accept";
     pub const REVERT: &'static str = "revert";
 
-    pub fn about(files: UnacceptedFiles, at_work: BTreeSet<String>) -> Self {
+    pub fn about(
+        files: UnacceptedFiles,
+        at_work: BTreeSet<String>,
+        what_was_accepted: WhatWasAccepted,
+    ) -> Self {
         Self {
             files,
             at_work,
-            loss_of_the_accepted: None,
+            what_was_accepted,
             was_shown: false,
-        }
-    }
-
-    pub fn with_losses(self, losses: &[String]) -> Self {
-        Self {
-            loss_of_the_accepted: (!losses.is_empty()).then(|| losses.join(", ")),
-            ..self
         }
     }
 
@@ -53,19 +51,24 @@ impl OpenFilesQuestion {
         self.at_work.iter().cloned().collect()
     }
 
-    pub fn loss_of_the_accepted(&self) -> Option<&str> {
-        self.loss_of_the_accepted.as_deref()
+    pub fn what_was_accepted(&self) -> &WhatWasAccepted {
+        &self.what_was_accepted
+    }
+
+    pub fn has_the_accepted_to_put_back(&self) -> bool {
+        self.what_was_accepted == WhatWasAccepted::Known
     }
 
     pub fn affected_projects(&self) -> AffectedProjects {
-        if self.loss_of_the_accepted.is_some() {
-            return AffectedProjects::Every;
+        if self.has_the_accepted_to_put_back() {
+            self.files.affected_projects()
+        } else {
+            AffectedProjects::Every
         }
-        self.files.affected_projects()
     }
 
     pub fn is_about_the_shared_config(&self) -> bool {
-        self.loss_of_the_accepted.is_some() || self.files.change_the_shared_config()
+        !self.has_the_accepted_to_put_back() || self.files.change_the_shared_config()
     }
 
     pub fn choice(
@@ -86,7 +89,7 @@ impl OpenFilesQuestion {
         match answer {
             ChosenAnswer::Option(option) => match option.as_str() {
                 Self::ACCEPT => Ok(ChoiceAboutFiles::Accept),
-                Self::REVERT if self.loss_of_the_accepted.is_none() => Ok(ChoiceAboutFiles::Revert),
+                Self::REVERT if self.has_the_accepted_to_put_back() => Ok(ChoiceAboutFiles::Revert),
                 _ => Err(AnswerRefusal::NoSuchOption { attention, option }),
             },
             ChosenAnswer::Text(_) => Err(AnswerRefusal::AnswerInWords { attention }),

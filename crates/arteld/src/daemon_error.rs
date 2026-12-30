@@ -91,6 +91,8 @@ pub enum DaemonError {
     },
     #[error("the journal of project `{project}` is not open")]
     JournalNotOpen { project: String },
+    #[error("no settings are accepted yet")]
+    NothingIsAccepted,
     #[error("project `{project}` is not registered")]
     UnknownProject { project: String },
     #[error("there is no task {task}")]
@@ -110,10 +112,7 @@ pub enum DaemonError {
         #[source]
         refusal: AnswerRefusal,
     },
-    #[error(
-        "the shared config changed and the change waits for your answer: \
-         look at it with `artel attention list`"
-    )]
+    #[error("the shared config waits for your answer: look at it with `artel attention list`")]
     SharedConfigWaitsForAnAnswer,
     #[error(
         "project `{project}` starts no new work until you answer about the changed files with \

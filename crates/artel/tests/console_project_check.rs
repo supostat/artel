@@ -303,10 +303,8 @@ fn a_report_made_before_the_environment_was_looked_at_is_still_shown() {
     let questions_after_the_answer = printed_by(&stage, &ATTENTION);
 
     assert!(
-        questions.contains(
-            "\tunaccepted_files\tarteld cannot tell what changed in the files with settings: \
-             the journal does not tell which files were accepted. "
-        ),
+        questions
+            .contains("\tunaccepted_files\tarteld has no record of the settings you accepted, "),
         "{questions}"
     );
     assert!(!questions.contains("\toption revert\t"), "{questions}");

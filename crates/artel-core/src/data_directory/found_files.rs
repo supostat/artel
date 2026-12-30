@@ -6,12 +6,11 @@ use std::path::{Path, PathBuf};
 
 use super::composed_path::composed;
 use super::{
-    CommittedFile, DataDirectory, DataDirectoryError, DataRepository, FoundFile,
-    never_holds_accepted_files,
+    CommittedFile, DataDirectory, DataDirectoryError, DataRepository, FILE_WITH_GIT_RULES,
+    FoundFile, IGNORED_BY_GIT, never_holds_accepted_files,
 };
 use crate::fingerprint::Fingerprint;
 
-const FILE_WITH_GIT_RULES: &str = ".gitignore";
 const GIT_RULES_OUTSIDE_THE_FILES: &str = ".git/info/exclude";
 const END_OF_A_NAME_OR_A_DESCRIPTION: u8 = 0;
 
@@ -29,6 +28,11 @@ struct ListedPaths {
 impl FoundFiles {
     pub(crate) fn file_at(&self, path_in_the_data_directory: &Path) -> Option<&FoundFile> {
         self.files.get(path_in_the_data_directory)
+    }
+
+    pub fn are_only_what_arteld_wrote_itself(&self) -> bool {
+        let written_by_arteld = FoundFile::with_content(IGNORED_BY_GIT.into(), false);
+        self.files == BTreeMap::from([(PathBuf::from(FILE_WITH_GIT_RULES), written_by_arteld)])
     }
 
     pub(super) fn sha256(&self) -> String {

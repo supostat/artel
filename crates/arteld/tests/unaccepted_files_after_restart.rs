@@ -10,7 +10,7 @@ use artel_proto::{AnsweredAttention, ChoiceAboutFiles, EventKind, OperatorClient
 use daemon_stage::write;
 use living_agent::{
     AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, PLAN_WITH_A_SERVER, StageWithALivingAgent,
-    TEMPLATE, asked, options_of,
+    TEMPLATE, asked, asked_without_a_record, options_of,
 };
 use rustix::process::{Pid, Signal, kill_process};
 use task_client::{
@@ -193,10 +193,9 @@ async fn edit_beside_the_journal_of_an_arteld_without_a_ledger_can_only_be_accep
     accept_the_changed_files(&mut client).await;
 
     assert!(
-        question.question.starts_with(
-            "arteld cannot tell what changed in the files with settings: \
-             the journal does not tell which files were accepted. "
-        ),
+        question.question.starts_with(&asked_without_a_record(
+            &living.stage.stage.data_directory()
+        )),
         "{}",
         question.question
     );
@@ -309,9 +308,9 @@ async fn accepted_shared_config_is_put_back_after_a_restart() {
             .question
             .contains("Every project waits for the answer")
     );
-    assert!(
-        refusal.starts_with("the shared config changed and the change waits for your answer"),
-        "{refusal}"
+    assert_eq!(
+        refusal,
+        "the shared config waits for your answer: look at it with `artel attention list`"
     );
     assert_eq!(living.stage.stage.shared_config(), accepted_config);
 }

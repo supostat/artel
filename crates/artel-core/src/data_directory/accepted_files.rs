@@ -4,13 +4,17 @@ use std::path::{Path, PathBuf};
 
 use super::composed_path::composed;
 use super::found_files::sha256_of;
-use super::{ConfigRevision, DataDirectory, DataDirectoryError, FoundFile, FoundFiles};
+use super::{
+    CommittedFile, ConfigRevision, DataDirectory, DataDirectoryError, FoundFile, FoundFiles,
+};
+
+const NOT_RECORDED: &str = "arteld has no record of the settings you accepted";
 
 #[derive(Debug, Clone)]
 pub struct AcceptedFiles {
     data_directory: DataDirectory,
     files: BTreeMap<PathBuf, FoundFile>,
-    revision: ConfigRevision,
+    revision: Option<ConfigRevision>,
     loss: Option<String>,
 }
 
@@ -55,7 +59,7 @@ impl AcceptedFiles {
         Ok(Self {
             data_directory: data_directory.clone(),
             files: kept_files.files,
-            revision: ConfigRevision::recorded_as(revision),
+            revision: Some(ConfigRevision::recorded_as(revision)),
             loss: None,
         })
     }
@@ -64,8 +68,17 @@ impl AcceptedFiles {
         Self {
             data_directory: data_directory.clone(),
             files: BTreeMap::new(),
-            revision: ConfigRevision::recorded_as(revision),
+            revision: Some(ConfigRevision::recorded_as(revision)),
             loss: Some(reason),
+        }
+    }
+
+    pub fn not_recorded(data_directory: &DataDirectory) -> Self {
+        Self {
+            data_directory: data_directory.clone(),
+            files: BTreeMap::new(),
+            revision: None,
+            loss: Some(NOT_RECORDED.to_owned()),
         }
     }
 
@@ -79,7 +92,7 @@ impl AcceptedFiles {
     ) -> Result<Self, DataDirectoryError> {
         Ok(Self {
             data_directory: data_directory.clone(),
-            revision: ConfigRevision::of(&found_files, data_directory)?,
+            revision: Some(ConfigRevision::of(&found_files, data_directory)?),
             files: found_files.files,
             loss: None,
         })
@@ -121,8 +134,15 @@ impl AcceptedFiles {
         sha256_of(&self.files)
     }
 
-    pub fn revision(&self) -> &ConfigRevision {
-        &self.revision
+    pub fn revision(&self) -> Option<&ConfigRevision> {
+        self.revision.as_ref()
+    }
+
+    pub(crate) fn committed(&self) -> Result<BTreeMap<PathBuf, CommittedFile>, DataDirectoryError> {
+        self.revision()
+            .map(|revision| self.data_directory.repository().files_of(revision.commit()))
+            .transpose()
+            .map(Option::unwrap_or_default)
     }
 
     pub fn data_directory(&self) -> &DataDirectory {

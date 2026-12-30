@@ -182,7 +182,7 @@ impl<'path> DataRepository<'path> {
     ) -> Result<String, DataDirectoryError> {
         self.fill_the_index(files)?;
         let tree = text_of(&self.answer(&["write-tree"])?);
-        let commit = text_of(&self.answer(&["commit-tree", &tree, "-m", message])?);
+        let commit = self.commit_of_the_tree(&tree, None, message)?;
         self.point_the_reference("HEAD", &commit)?;
         Ok(commit)
     }
@@ -207,11 +207,14 @@ impl<'path> DataRepository<'path> {
     pub(crate) fn commit_of_the_tree(
         &self,
         tree: &str,
-        parent: &str,
+        parent: Option<&str>,
         message: &str,
     ) -> Result<String, DataDirectoryError> {
-        self.answer(&["commit-tree", tree, "-p", parent, "-m", message])
-            .map(|answer| text_of(&answer))
+        let mut arguments = vec!["commit-tree", tree, "-m", message];
+        if let Some(parent) = parent {
+            arguments.extend(["-p", parent]);
+        }
+        self.answer(&arguments).map(|answer| text_of(&answer))
     }
 
     pub(crate) fn point_the_reference(

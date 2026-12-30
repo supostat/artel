@@ -415,6 +415,87 @@ fn changed_files_are_shown_with_their_difference_and_accepted_by_the_human() {
 }
 
 #[test]
+fn settings_nobody_recorded_as_accepted_are_shown_whole_and_accepted_by_the_human() {
+    let mut stage = stage_with_the_project();
+    stage.stop_daemon();
+    stage.stage.forget_the_daemon_record();
+    stage.start_daemon_again();
+    let number = events_named(&stage.events(), "unverified_journal_found")[0].sequence_number;
+    printed_by(
+        &stage,
+        &[
+            "attention",
+            "answer",
+            JOURNAL,
+            &number.to_string(),
+            "--option",
+            "accept",
+        ],
+    );
+
+    stage.stage.repository("docs-repository");
+    let item = item_about_the_settings(&stage);
+    let listed = printed_by(&stage, &["attention", "list"]);
+    let new_project = refusal_printed_for(
+        &stage,
+        &["project", "add", "docs", "docs-repository", "--no-check"].map(str::to_owned),
+    );
+    let answered = answer_about_the_settings(&stage, &item, "accept");
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+
+    let data_directory = stage.stage.data_directory();
+    let shared_config = stage.stage.shared_config_file();
+    let files = [
+        (shared_config.to_str().unwrap(), shared_config.clone()),
+        (".gitignore", data_directory.join(".gitignore")),
+        (
+            "workflows/feature.toml",
+            data_directory.join("workflows/feature.toml"),
+        ),
+    ];
+    let names: String = files
+        .iter()
+        .map(|(name, _)| format!("\toutput\tadded {name}\n"))
+        .collect();
+    let contents: String = files
+        .iter()
+        .map(|(name, file)| {
+            let content = fs::read_to_string(file).unwrap();
+            let lines: String = content
+                .lines()
+                .map(|line| format!("\toutput\t+{line}\n"))
+                .collect();
+            let count = content.lines().count();
+            format!("\toutput\t{name}\n\toutput\t@@ -0,0 +1,{count} @@\n{lines}")
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        format!(
+            "settings\titem {item}\tunaccepted_files\t\
+             arteld has no record of the settings you accepted, so the shared config and the \
+             files with settings in the data directory {} are shown whole. \
+             They have no force until you answer. Every project waits for the answer. \
+             Do you accept the files as they are now?\n\
+             \toption accept\tAccept the settings\n\
+             {names}{contents}",
+            data_directory.display()
+        )
+    );
+    assert_eq!(
+        new_project,
+        (
+            Some(1),
+            "artel: arteld refused: the shared config waits for your answer: \
+             look at it with `artel attention list`\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(answered, format!("settings\titem {item}\tanswered\n"));
+    assert_eq!(listed_after_the_answer, "");
+}
+
+#[test]
 fn human_who_puts_the_accepted_files_back_is_told_where_the_rejected_ones_are() {
     let stage = stage_with_the_project();
     let_the_agent_run(&stage, "");

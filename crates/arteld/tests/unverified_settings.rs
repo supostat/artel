@@ -7,19 +7,17 @@ mod task_stage;
 
 use std::fs;
 
-use artel_core::data_directory::{AcceptedFiles, DataDirectory};
-use artel_core::settings::SharedConfig;
+use artel_core::data_directory::DataDirectory;
 use artel_proto::{
     AttentionSubject, EventKind, ListedAttention, Occurrence, OperatorClient,
     UnverifiedJournalReason,
 };
 use daemon_stage::{DaemonStage, write};
 use forged_lines::{directory_of_the_journal, forge, remove_the_record_of_the_end};
-use jiff::Timestamp;
 use journal_stage::{accept_the_journal, items_about, the_journal};
 use living_agent::{
     AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, NEIGHBOUR, SOMEBODY_HIDDEN,
-    StageWithALivingAgent, TEMPLATE, asked, options_of,
+    StageWithALivingAgent, TEMPLATE, asked, asked_without_a_record, options_of,
 };
 use task_client::{
     accept_the_changed_files, answer_about_the_files, client_after_a_restart, created_task,
@@ -40,23 +38,6 @@ impl StageWithALivingAgent {
         remove_the_record_of_the_end(&living.stage);
         let client = living.started_again().await;
         (living, client)
-    }
-
-    fn occurrence_of(&self, kind: EventKind) -> Occurrence {
-        Occurrence {
-            config_revision: Some(self.stage.stage.data_revision()),
-            ..Occurrence::new(Timestamp::now(), kind)
-        }
-    }
-
-    fn acceptance_of_the_files_on_the_disk(&self) -> Occurrence {
-        let data_directory = DataDirectory::at(self.stage.stage.data_directory());
-        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
-        self.occurrence_of(EventKind::SettingsChanged {
-            shared_config_sha256: SharedConfig::on_the_disk(&self.stage.stage.config_directory())
-                .sha256(),
-            accepted_files_sha256: Some(accepted_files.sha256()),
-        })
     }
 
     async fn question_after_an_edit_hidden_by(
@@ -158,7 +139,7 @@ async fn forged_answer_does_not_close_the_question_about_the_files() {
         .question_after_an_edit_hidden_by([
             EventKind::UnacceptedFilesDecided {
                 choice: None,
-                revision_before: revision.clone(),
+                revision_before: Some(revision.clone()),
                 revision_after: revision,
                 rejected: None,
             },
@@ -420,8 +401,8 @@ async fn journal_of_a_project_left_out_of_the_config_holds_no_edit() {
 }
 
 #[tokio::test]
-async fn first_start_with_projects_in_the_config_accepts_the_settings() {
-    let stage = DaemonStage::new(env!("CARGO_BIN_EXE_arteld"));
+async fn first_start_with_projects_in_the_config_asks_about_the_settings() {
+    let stage = DaemonStage::where_nobody_accepted_the_settings(env!("CARGO_BIN_EXE_arteld"));
     let repository = stage.repository("web-repository");
     stage.write_shared_config(&format!("[projects.{PROJECT}]\npath = {repository:?}\n"));
     stage.write_into_data_directory(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -431,13 +412,25 @@ async fn first_start_with_projects_in_the_config_accepts_the_settings() {
         .await
         .unwrap();
 
-    assert_eq!(question_about_the_files(&mut client).await, None);
+    let question = asked(&mut client).await;
     assert_eq!(items_about(&mut client, &the_journal()).await.len(), 1);
+    accept_the_changed_files(&mut client).await;
+
+    assert!(
+        question
+            .question
+            .starts_with(&asked_without_a_record(&stage.data_directory())),
+        "{}",
+        question.question
+    );
+    assert_eq!(question_about_the_files(&mut client).await, None);
     assert_eq!(
         names_of(&stage.events_of(PROJECT)),
         [
             "unverified_journal_found",
             "daemon_started",
+            "unaccepted_files_found",
+            "unaccepted_files_decided",
             "settings_changed"
         ]
     );
@@ -554,12 +547,19 @@ async fn data_directory_moved_by_hand_goes_on_after_both_questions_are_accepted(
     accept_the_journal(&mut client).await;
     let created = created_task(&mut client, "feature").await;
 
-    assert_eq!(options_of(&question), ["accept", "revert"]);
+    assert!(
+        question
+            .question
+            .starts_with(&asked_without_a_record(&moved_data)),
+        "{}",
+        question.question
+    );
+    assert_eq!(options_of(&question), ["accept"]);
     assert!(
         question
             .output
             .unwrap()
-            .starts_with(&format!("changed {}\n", living.name_of_the_shared_config()))
+            .starts_with(&format!("added {}\n", living.name_of_the_shared_config()))
     );
     assert_eq!(living.stage.stage.shared_config(), config);
     assert_eq!(created.task.to_string(), "2");

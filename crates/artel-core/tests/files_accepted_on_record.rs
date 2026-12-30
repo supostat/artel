@@ -17,7 +17,7 @@ struct Record {
 impl Record {
     fn of(accepted_files: &AcceptedFiles) -> Self {
         Self {
-            revision: accepted_files.revision().commit().to_owned(),
+            revision: accepted_files.revision().unwrap().commit().to_owned(),
             sha256: accepted_files.sha256(),
         }
     }
@@ -59,7 +59,7 @@ fn files_that_stayed_as_they_were_accepted_have_no_change() {
     let accepted_files = record.read(&data).unwrap();
 
     assert!(paths_changed_since(&accepted_files).is_empty());
-    assert_eq!(accepted_files.revision().commit(), record.revision);
+    assert_eq!(accepted_files.revision().unwrap().commit(), record.revision);
     assert_eq!(accepted_files.sha256(), record.sha256);
 }
 
@@ -87,7 +87,7 @@ fn files_changed_since_then_are_read_as_they_were_accepted() {
             TEMPLATE
         ]
     );
-    assert_eq!(accepted_files.revision().commit(), record.revision);
+    assert_eq!(accepted_files.revision().unwrap().commit(), record.revision);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn history_that_is_gone_begins_anew_with_the_files_that_stayed_as_they_were_acce
     assert_eq!(accepted_files.sha256(), record.sha256);
     assert_eq!(
         data.git(&["log", "--format=%H"]),
-        accepted_files.revision().commit()
+        accepted_files.revision().unwrap().commit()
     );
     assert_eq!(data.git(&["status", "--porcelain"]), "");
 }
@@ -185,10 +185,48 @@ fn object_replaced_by_somebody_else_does_not_pass_for_the_accepted_one() {
 }
 
 #[test]
+fn files_nobody_recorded_are_refused_to_every_reader_and_have_no_revision_until_they_are_accepted()
+{
+    let data = DataOnDisk::initialize();
+    data.write(TEMPLATE, "on the disk");
+    data.accepted_files();
+    let mut accepted_files = AcceptedFiles::not_recorded(&data.data_directory);
+    let refusal_of_the_file = accepted_files.text_of(&data.path(TEMPLATE)).unwrap_err();
+    let refusal_of_the_directory = accepted_files
+        .names_in(&data.data_directory.workflows_directory())
+        .unwrap_err();
+    let revision_before_the_acceptance = accepted_files.revision().cloned();
+
+    let found_files = accepted_files.found_on_the_disk().unwrap();
+    accepted_files.accept(found_files).unwrap();
+
+    for refusal in [refusal_of_the_file, refusal_of_the_directory] {
+        assert_eq!(
+            refusal.to_string(),
+            "arteld has no record of the settings you accepted"
+        );
+    }
+    assert_eq!(revision_before_the_acceptance, None);
+    assert_eq!(
+        accepted_files.revision().unwrap().commit(),
+        data.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        accepted_files.text_of(&data.path(TEMPLATE)).unwrap(),
+        Some("on the disk")
+    );
+}
+
+#[test]
 fn lost_files_are_refused_to_every_reader_until_the_files_on_the_disk_are_accepted() {
     let data = DataOnDisk::initialize();
     data.write(TEMPLATE, "on the disk");
-    let revision = data.accepted_files().revision().commit().to_owned();
+    let revision = data
+        .accepted_files()
+        .revision()
+        .unwrap()
+        .commit()
+        .to_owned();
     remove_every_object(&data);
     let mut accepted_files =
         AcceptedFiles::lost(&data.data_directory, &revision, "the reason".to_owned());

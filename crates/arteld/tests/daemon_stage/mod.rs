@@ -11,12 +11,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use artel_core::daemon_record::DaemonRecord;
-use artel_core::data_directory::{DataDirectory, ProjectDirectory};
+use artel_core::daemon_record::{AcceptedSettings, DaemonRecord};
+use artel_core::data_directory::{AcceptedFiles, DataDirectory, ProjectDirectory};
 use artel_core::journal::Journal;
+use artel_core::settings::{SharedConfig, SharedSettings};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
@@ -30,6 +32,7 @@ const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 pub struct DaemonStage {
     arteld: PathBuf,
     temporary_directory: TempDir,
+    acceptance_before_the_first_start: Once,
 }
 
 pub struct RunningDaemon {
@@ -49,9 +52,33 @@ impl DaemonStage {
                 .prefix("artel-")
                 .tempdir_in(DIRECTORY_WITH_A_SHORT_PATH)
                 .unwrap(),
+            acceptance_before_the_first_start: Once::new(),
         };
         stage.write_shared_config("");
         stage
+    }
+
+    pub fn where_nobody_accepted_the_settings(arteld: impl Into<PathBuf>) -> Self {
+        let stage = Self::new(arteld);
+        stage.acceptance_before_the_first_start.call_once(|| {});
+        stage
+    }
+
+    fn accept_the_settings_on_the_disk(&self) {
+        let shared_config = SharedConfig::on_the_disk(&self.config_directory());
+        let Ok(settings) = SharedSettings::of(&shared_config, &self.home_directory()) else {
+            return;
+        };
+        let data_directory = DataDirectory::initialize(settings.data_directory()).unwrap();
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        self.daemon_record()
+            .keep_the_accepted_settings(&AcceptedSettings {
+                accepted_at: Timestamp::now(),
+                revision: accepted_files.revision().unwrap().commit().to_owned(),
+                files_sha256: accepted_files.sha256(),
+                shared_config_sha256: shared_config.sha256(),
+            })
+            .unwrap();
     }
 
     pub fn root(&self) -> PathBuf {
@@ -197,6 +224,10 @@ impl DaemonStage {
         DaemonRecord::read(&self.config_directory(), &self.home_directory()).unwrap()
     }
 
+    pub fn file_with_the_mark(&self) -> PathBuf {
+        self.daemon_record().directory().join("accepted-settings")
+    }
+
     pub fn forget_the_daemon_record(&self) {
         fs::remove_dir_all(self.daemon_record().directory()).unwrap();
     }
@@ -229,8 +260,11 @@ impl DaemonStage {
     }
 
     pub fn events_of(&self, project: &str) -> Vec<Event> {
-        let journal_directory = self
-            .data_directory()
+        Self::events_kept_in(&self.data_directory(), project)
+    }
+
+    pub fn events_kept_in(data_directory: &Path, project: &str) -> Vec<Event> {
+        let journal_directory = data_directory
             .join("projects")
             .join(project)
             .join("journal");
@@ -276,6 +310,8 @@ impl DaemonStage {
     }
 
     fn daemon_process_with_only(&self, variables: &[(&str, OsString)]) -> Child {
+        self.acceptance_before_the_first_start
+            .call_once(|| self.accept_the_settings_on_the_disk());
         Command::new(&self.arteld)
             .arg("--config-dir")
             .arg(self.config_directory())

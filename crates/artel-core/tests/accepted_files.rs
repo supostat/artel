@@ -375,3 +375,28 @@ fn shared_config_that_is_a_fifo_is_refused_and_does_not_hang_the_reader() {
         format!("settings path {}: it is not a regular file", file.display())
     );
 }
+
+#[test]
+fn new_data_directory_holds_only_what_arteld_wrote_itself_until_a_file_is_added_or_changed() {
+    let holds_only_the_written_by_arteld = |data: &DataOnDisk| {
+        AcceptedFiles::not_recorded(&data.data_directory)
+            .found_on_the_disk()
+            .unwrap()
+            .are_only_what_arteld_wrote_itself()
+    };
+    let untouched = DataOnDisk::initialize();
+    let with_a_journal = DataOnDisk::initialize();
+    with_a_journal.write("projects/web/journal/2026-12-30.jsonl", "{}\n");
+    let with_a_template = DataOnDisk::initialize();
+    with_a_template.write("workflows/feature.toml", "name = \"feature\"\n");
+    let with_other_rules = DataOnDisk::initialize();
+    with_other_rules.write(".gitignore", "/run/\n/workflows/\n");
+    let without_the_rules = DataOnDisk::initialize();
+    fs::remove_file(without_the_rules.path(".gitignore")).unwrap();
+
+    assert!(holds_only_the_written_by_arteld(&untouched));
+    assert!(holds_only_the_written_by_arteld(&with_a_journal));
+    assert!(!holds_only_the_written_by_arteld(&with_a_template));
+    assert!(!holds_only_the_written_by_arteld(&with_other_rules));
+    assert!(!holds_only_the_written_by_arteld(&without_the_rules));
+}

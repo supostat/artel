@@ -1,13 +1,19 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::path::Path;
 
-use artel_proto::{Event, ListedAttention, OperatorClient, TaskAddress};
+use artel_core::data_directory::{AcceptedFiles, DataDirectory};
+use artel_core::settings::SharedConfig;
+use artel_proto::{Event, EventKind, ListedAttention, Occurrence, OperatorClient, TaskAddress};
+use jiff::Timestamp;
+use toml_edit::DocumentMut;
 
+use crate::daemon_stage::write;
 use crate::task_client::{
     client_after_a_restart, client_with_the_project, created_task, question_about_the_files, soon,
 };
-use crate::task_stage::{TaskStage, events_named};
+use crate::task_stage::{PROJECT, TaskStage, events_named};
 
 pub const CONFIG_OF_THE_PROJECT: &str = "projects/web/config.toml";
 pub const TEMPLATE: &str = "workflows/feature.toml";
@@ -99,12 +105,48 @@ impl StageWithALivingAgent {
             .to_owned()
     }
 
+    pub fn leave_the_project_out_of_the_shared_config(&self) {
+        let mut config: DocumentMut = self.stage.stage.shared_config().parse().unwrap();
+        config["projects"]
+            .as_table_like_mut()
+            .unwrap()
+            .remove(PROJECT)
+            .unwrap();
+        write(&self.stage.stage.shared_config_file(), &config.to_string());
+    }
+
+    pub fn occurrence_of(&self, kind: EventKind) -> Occurrence {
+        Occurrence {
+            config_revision: Some(self.stage.stage.data_revision()),
+            ..Occurrence::new(Timestamp::now(), kind)
+        }
+    }
+
+    pub fn acceptance_of_the_files_on_the_disk(&self) -> Occurrence {
+        let data_directory = DataDirectory::at(self.stage.stage.data_directory());
+        let accepted_files = AcceptedFiles::taken_from_the_disk(&data_directory).unwrap();
+        self.occurrence_of(EventKind::SettingsChanged {
+            shared_config_sha256: SharedConfig::on_the_disk(&self.stage.stage.config_directory())
+                .sha256(),
+            accepted_files_sha256: Some(accepted_files.sha256()),
+        })
+    }
+
     pub fn events_named(&self, kind_name: &str) -> Vec<Event> {
         events_named(&self.stage.events(), kind_name)
             .into_iter()
             .cloned()
             .collect()
     }
+}
+
+pub fn asked_without_a_record(data_directory: &Path) -> String {
+    format!(
+        "arteld has no record of the settings you accepted, so the shared config and the files \
+         with settings in the data directory {} are shown whole. \
+         They have no force until you answer. ",
+        data_directory.display()
+    )
 }
 
 pub async fn asked(client: &mut OperatorClient) -> ListedAttention {

@@ -92,6 +92,7 @@ mod traces_of_the_earlier_daemon;
 mod unfinished_readiness_check;
 mod unfinished_sync;
 mod unverified_journal;
+mod what_was_accepted;
 mod work_report;
 
 use std::path::PathBuf;

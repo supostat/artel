@@ -39,14 +39,7 @@ impl EarlierDaemon {
         let accepted_by_the_mark = accepted_settings.map(AcceptedOnRecord::told_by_the_mark);
         let accepted_in_the_journals = || traces.values().map(|traces| &traces.accepted);
         Self {
-            accepted: latest(accepted_in_the_journals().chain(iter::once(&accepted_by_the_mark)))
-                .or_else(|| {
-                    latest(
-                        traces
-                            .values()
-                            .map(|traces| &traces.accepted_in_unverified_lines),
-                    )
-                }),
+            accepted: latest(accepted_in_the_journals().chain(iter::once(&accepted_by_the_mark))),
             accepted_in_the_journals: latest(accepted_in_the_journals()),
             files_question: latest(traces.values().map(|traces| &traces.files_question)).flatten(),
             stopped_after_its_processes: latest(traces.values().map(|traces| &traces.last_sign))
@@ -118,7 +111,7 @@ impl EarlierDaemon {
         self.at_work().is_empty()
     }
 
-    pub fn left_an_unverified_journal(&self) -> bool {
+    fn left_an_unverified_journal(&self) -> bool {
         !self.projects_with_an_unverified_journal.is_empty()
             || !self.projects_without_a_journal.is_empty()
     }

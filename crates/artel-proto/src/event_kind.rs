@@ -58,7 +58,8 @@ pub enum EventKind {
     UnacceptedFilesDecided {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         choice: Option<ChoiceAboutFiles>,
-        revision_before: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision_before: Option<String>,
         revision_after: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rejected: Option<String>,

@@ -19,8 +19,8 @@ pub use affected_projects::AffectedProjects;
 pub use shown_difference::ShownDifference;
 
 use crate::data_directory::{
-    AcceptedFiles, CommittedFile, DataDirectory, DataDirectoryError, DataRepository, FoundFile,
-    FoundFiles,
+    AcceptedFiles, CommittedFile, ConfigRevision, DataDirectory, DataDirectoryError,
+    DataRepository, FoundFile, FoundFiles,
 };
 use crate::fingerprint::Fingerprint;
 use crate::settings::SharedConfig;
@@ -155,11 +155,14 @@ impl UnacceptedFiles {
         let [accepted_tree, found_tree] = self.trees_to_compare(accepted_files)?;
         let accepted_commit = repository.commit_of_the_tree(
             &accepted_tree,
-            accepted_files.revision().commit(),
+            accepted_files.revision().map(ConfigRevision::commit),
             "Record the accepted files before a rejected change",
         )?;
-        let rejected_commit =
-            repository.commit_of_the_tree(&found_tree, &accepted_commit, "Rejected change")?;
+        let rejected_commit = repository.commit_of_the_tree(
+            &found_tree,
+            Some(&accepted_commit),
+            "Rejected change",
+        )?;
         let reference = format!("{REJECTED_CHANGES}/{}", self.item());
         repository.point_the_reference(&reference, &rejected_commit)?;
         Ok(reference)
@@ -219,7 +222,7 @@ impl UnacceptedFiles {
         repository: &DataRepository<'_>,
     ) -> Result<[FilesOfASnapshot; 2], DataDirectoryError> {
         let data_directory = accepted_files.data_directory();
-        let mut accepted = repository.files_of(accepted_files.revision().commit())?;
+        let mut accepted = accepted_files.committed()?;
         let mut found = accepted.clone();
         for change in &self.changes {
             let place = change.place.in_a_snapshot();
@@ -286,12 +289,13 @@ fn kept_content(
     accepted_files: &AcceptedFiles,
     path_in_the_revision: &Path,
 ) -> Result<Option<Vec<u8>>, DataDirectoryError> {
-    let repository = accepted_files.data_directory().repository();
-    let files = repository.files_of(accepted_files.revision().commit())?;
+    let files = accepted_files.committed()?;
     let Some(file) = files.get(path_in_the_revision) else {
         return Ok(None);
     };
-    Ok(repository
+    Ok(accepted_files
+        .data_directory()
+        .repository()
         .contents_of(&BTreeSet::from([file.object.as_str()]))?
         .remove(&file.object))
 }

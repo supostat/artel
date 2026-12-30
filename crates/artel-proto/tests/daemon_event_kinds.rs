@@ -155,13 +155,13 @@ fn unaccepted_files_found_names_the_files_and_whose_processes_were_at_work() {
 fn unaccepted_files_decided_carries_the_choice_and_both_revisions() {
     let accepted = written_and_read_back(EventKind::UnacceptedFilesDecided {
         choice: Some(ChoiceAboutFiles::Accept),
-        revision_before: "0a1b2c3".to_owned(),
+        revision_before: Some("0a1b2c3".to_owned()),
         revision_after: "4d5e6f7".to_owned(),
         rejected: None,
     });
     let reverted = written_and_read_back(EventKind::UnacceptedFilesDecided {
         choice: Some(ChoiceAboutFiles::Revert),
-        revision_before: "0a1b2c3".to_owned(),
+        revision_before: Some("0a1b2c3".to_owned()),
         revision_after: "0a1b2c3".to_owned(),
         rejected: Some("refs/artel/rejected/4096".to_owned()),
     });
@@ -188,10 +188,29 @@ fn unaccepted_files_decided_carries_the_choice_and_both_revisions() {
 }
 
 #[test]
+fn unaccepted_files_decided_without_anything_accepted_before_have_no_revision_before() {
+    let json = written_and_read_back(EventKind::UnacceptedFilesDecided {
+        choice: Some(ChoiceAboutFiles::Accept),
+        revision_before: None,
+        revision_after: "4d5e6f7".to_owned(),
+        rejected: None,
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "unaccepted_files_decided",
+            "choice": "accept",
+            "revision_after": "4d5e6f7",
+        })
+    );
+}
+
+#[test]
 fn unaccepted_files_that_came_back_by_themselves_are_decided_without_a_choice() {
     let json = written_and_read_back(EventKind::UnacceptedFilesDecided {
         choice: None,
-        revision_before: "0a1b2c3".to_owned(),
+        revision_before: Some("0a1b2c3".to_owned()),
         revision_after: "0a1b2c3".to_owned(),
         rejected: None,
     });

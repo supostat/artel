@@ -147,7 +147,7 @@ async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_the
         decided.occurrence.kind,
         EventKind::UnacceptedFilesDecided {
             choice: Some(ChoiceAboutFiles::Accept),
-            revision_before: revision_before.clone(),
+            revision_before: Some(revision_before.clone()),
             revision_after: revision_after.clone(),
             rejected: None,
         }
@@ -266,7 +266,7 @@ async fn rejected_changes_are_kept_in_git_and_the_accepted_files_come_back() {
         decided.occurrence.kind,
         EventKind::UnacceptedFilesDecided {
             choice: Some(ChoiceAboutFiles::Revert),
-            revision_before: revision.clone(),
+            revision_before: Some(revision.clone()),
             revision_after: revision,
             rejected: Some(reference),
         }
@@ -568,7 +568,7 @@ async fn files_that_came_back_by_themselves_close_the_question_without_a_choice(
         decided.occurrence.kind,
         EventKind::UnacceptedFilesDecided {
             choice: None,
-            revision_before: revision.clone(),
+            revision_before: Some(revision.clone()),
             revision_after: revision,
             rejected: None,
         }
@@ -622,8 +622,7 @@ async fn project_is_not_written_over_a_change_of_the_shared_config_that_waits() 
 
     assert_eq!(
         refusal,
-        "the shared config changed and the change waits for your answer: \
-         look at it with `artel attention list`"
+        "the shared config waits for your answer: look at it with `artel attention list`"
     );
     assert_eq!(config_after_the_refusal, changed_config);
     assert!(living.stage.stage.shared_config().contains("# waits\n"));

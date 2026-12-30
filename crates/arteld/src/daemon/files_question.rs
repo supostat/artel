@@ -6,7 +6,7 @@ use std::time::Duration;
 use artel_agents::LaunchOwner;
 use artel_core::settings::KeptSharedConfig;
 use artel_core::unaccepted_files::{AffectedProjects, UnacceptedFiles};
-use artel_core::visible_line::visible_line;
+use artel_core::visible_line::{visible_line, visible_path};
 use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
     ChosenAnswer, EventKind, ListedAttention, ResponseError,
@@ -20,6 +20,7 @@ use crate::answer_refusal::AnswerRefusal;
 use crate::daemon_error::DaemonError;
 use crate::open_files_question::OpenFilesQuestion;
 use crate::unverified_journal::UnverifiedJournal;
+use crate::what_was_accepted::WhatWasAccepted;
 
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_secs(5);
 const MOST_FILES_SHOWN: usize = 200;
@@ -77,7 +78,7 @@ impl Daemon {
             self.go_on_with_the_accepted(&settings_changed)?;
             return Ok(true);
         }
-        let question = OpenFilesQuestion::about(files, at_work);
+        let question = OpenFilesQuestion::about(files, at_work, WhatWasAccepted::Known);
         let found = EventKind::UnacceptedFilesFound {
             files: question.files().names(),
             at_work: question.at_work(),
@@ -102,28 +103,45 @@ impl Daemon {
     pub(super) fn question_about_the_files(&self) -> Option<ListedAttention> {
         let question = self.files_question.as_ref()?;
         let waiting = self.projects_that_wait(question);
+        let (asked, label_of_the_acceptance) = match question.what_was_accepted() {
+            WhatWasAccepted::Known => (
+                format!(
+                    "Files with settings changed while processes of artel worked: {}. \
+                     The changes have no force until you answer. {waiting}. \
+                     Do you accept the changes?",
+                    visible_line(question.at_work().join(", ").as_bytes())
+                ),
+                "Accept the changes",
+            ),
+            WhatWasAccepted::Lost { reason } => (
+                format!(
+                    "arteld cannot tell what changed in the files with settings: {reason}. \
+                     The files have no force until you answer. {waiting}. \
+                     Do you accept the files as they are now?"
+                ),
+                "Accept the changes",
+            ),
+            WhatWasAccepted::NotRecorded => (
+                format!(
+                    "arteld has no record of the settings you accepted, so the shared config \
+                     and the files with settings in the data directory {} are shown whole. \
+                     They have no force until you answer. {waiting}. \
+                     Do you accept the files as they are now?",
+                    visible_path(self.data_directory.root())
+                ),
+                "Accept the settings",
+            ),
+        };
         let mut options = vec![AttentionOption {
             id: OpenFilesQuestion::ACCEPT.to_owned(),
-            label: "Accept the changes".to_owned(),
+            label: label_of_the_acceptance.to_owned(),
         }];
-        let asked = if let Some(loss) = question.loss_of_the_accepted() {
-            format!(
-                "arteld cannot tell what changed in the files with settings: {loss}. \
-                 The files have no force until you answer. {waiting}. \
-                 Do you accept the files as they are now?"
-            )
-        } else {
+        if question.has_the_accepted_to_put_back() {
             options.push(AttentionOption {
                 id: OpenFilesQuestion::REVERT.to_owned(),
                 label: "Put the accepted files back".to_owned(),
             });
-            format!(
-                "Files with settings changed while processes of artel worked: {}. \
-                 The changes have no force until you answer. {waiting}. \
-                 Do you accept the changes?",
-                visible_line(question.at_work().join(", ").as_bytes())
-            )
-        };
+        }
         Some(ListedAttention {
             subject: AttentionSubject::Settings,
             number: question.files().item(),
@@ -194,15 +212,9 @@ impl Daemon {
         let revision_before = self.accepted_revision();
         let settings_changed = self.accept(files)?;
         self.files_question = None;
-        self.record_in_every_journal(
-            &EventKind::UnacceptedFilesDecided {
-                choice: Some(ChoiceAboutFiles::Accept),
-                revision_before,
-                revision_after: self.accepted_revision(),
-                rejected: None,
-            },
-            Some(shown.as_bytes()),
-        )?;
+        let decided =
+            self.decided_about_the_files(Some(ChoiceAboutFiles::Accept), revision_before, None)?;
+        self.record_in_every_journal(&decided, Some(shown.as_bytes()))?;
         self.go_on_with_the_accepted(&settings_changed)?;
         Ok(AnsweredAttention::Recorded)
     }
@@ -216,15 +228,12 @@ impl Daemon {
         let rejected = files.save_as_rejected(&self.accepted_files)?;
         files.put_the_accepted_back(&self.accepted_files)?;
         self.files_question = None;
-        self.record_in_every_journal(
-            &EventKind::UnacceptedFilesDecided {
-                choice: Some(ChoiceAboutFiles::Revert),
-                revision_before: self.accepted_revision(),
-                revision_after: self.accepted_revision(),
-                rejected: Some(rejected.clone()),
-            },
-            Some(shown.as_bytes()),
+        let decided = self.decided_about_the_files(
+            Some(ChoiceAboutFiles::Revert),
+            self.accepted_revision(),
+            Some(rejected.clone()),
         )?;
+        self.record_in_every_journal(&decided, Some(shown.as_bytes()))?;
         Ok(AnsweredAttention::WithRejectedFiles { rejected })
     }
 
@@ -232,29 +241,22 @@ impl Daemon {
         let files_are_back = self
             .files_question
             .as_ref()
-            .is_some_and(|question| question.loss_of_the_accepted().is_none());
+            .is_some_and(OpenFilesQuestion::has_the_accepted_to_put_back);
         if !files_are_back {
             return Ok(false);
         }
-        self.record_in_every_journal(
-            &EventKind::UnacceptedFilesDecided {
-                choice: None,
-                revision_before: self.accepted_revision(),
-                revision_after: self.accepted_revision(),
-                rejected: None,
-            },
-            None,
-        )?;
+        let decided = self.decided_about_the_files(None, self.accepted_revision(), None)?;
+        self.record_in_every_journal(&decided, None)?;
         self.files_question = None;
         Ok(true)
     }
 
     fn accept(&mut self, files: UnacceptedFiles) -> Result<EventKind, DaemonError> {
         let shared_config_changed = files.change_the_shared_config();
-        let the_accepted_was_lost = self
+        let the_accepted_was_unknown = self
             .files_question
             .as_ref()
-            .is_some_and(|question| question.loss_of_the_accepted().is_some());
+            .is_some_and(|question| !question.has_the_accepted_to_put_back());
         let (found_shared_config, found_files) = files.into_found();
         let opened_settings = if shared_config_changed {
             Some(self.open_the_settings_of(found_shared_config)?)
@@ -269,7 +271,7 @@ impl Daemon {
             shared_config_sha256: self
                 .shared_config
                 .sha256()
-                .filter(|_| shared_config_changed || the_accepted_was_lost),
+                .filter(|_| shared_config_changed || the_accepted_was_unknown),
             accepted_files_sha256: Some(self.accepted_files.sha256()),
         })
     }
@@ -286,14 +288,30 @@ impl Daemon {
     }
 
     pub(super) fn mark_the_accepted_settings(&self) -> Result<(), DaemonError> {
-        let accepted = AcceptedOnRecord::of(&self.shared_config, &self.accepted_files);
+        let accepted = AcceptedOnRecord::of(&self.shared_config, &self.accepted_files)?;
         Ok(self
             .daemon_record
             .keep_the_accepted_settings(&accepted.marked_at(Timestamp::now()))?)
     }
 
-    fn accepted_revision(&self) -> String {
-        self.accepted_files.revision().commit().to_owned()
+    fn decided_about_the_files(
+        &self,
+        choice: Option<ChoiceAboutFiles>,
+        revision_before: Option<String>,
+        rejected: Option<String>,
+    ) -> Result<EventKind, DaemonError> {
+        Ok(EventKind::UnacceptedFilesDecided {
+            choice,
+            revision_before,
+            revision_after: AcceptedOnRecord::revision_of(&self.accepted_files)?,
+            rejected,
+        })
+    }
+
+    pub(super) fn accepted_revision(&self) -> Option<String> {
+        self.accepted_files
+            .revision()
+            .map(|revision| revision.commit().to_owned())
     }
 
     fn projects_that_wait(&self, question: &OpenFilesQuestion) -> String {
