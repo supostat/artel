@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use artel_proto::{ChoiceAboutFiles, Event, EventKind};
-use daemon_stage::{git, write_whole};
+use daemon_stage::{Place, git, write_whole};
 use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
 use task_console::{
     TASK, answer_about_the_settings, artel, arteld, item_about_the_settings,
@@ -136,6 +136,7 @@ fn accepted_in_git(stage: &TaskStage, path: &str) -> String {
 
 #[test]
 fn agent_changes_everything_it_reaches_and_only_the_human_gives_the_changes_force() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with_the_project();
     let accepted_files = FilesWithSettings::on_the_disk_of(&stage);
     let main_before_the_task = git(&stage.repository(), &["rev-parse", "main"]);

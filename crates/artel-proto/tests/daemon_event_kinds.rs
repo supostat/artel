@@ -275,6 +275,21 @@ fn settings_changed_of_an_arteld_that_did_not_describe_the_accepted_files_is_rea
 }
 
 #[test]
+fn unknown_processes_found_name_the_processes() {
+    let json = written_and_read_back(EventKind::UnknownProcessesFound {
+        processes: vec!["unknown process 4242 (sleep)".to_owned()],
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "unknown_processes_found",
+            "processes": ["unknown process 4242 (sleep)"],
+        })
+    );
+}
+
+#[test]
 fn daemon_stopped_carries_nothing_but_its_name() {
     let json = written_and_read_back(EventKind::DaemonStopped);
 

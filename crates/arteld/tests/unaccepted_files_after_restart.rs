@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use artel_proto::{AnsweredAttention, ChoiceAboutFiles, EventKind, OperatorClient};
-use daemon_stage::write;
+use daemon_stage::{Place, write};
 use living_agent::{
     AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, PLAN_WITH_A_SERVER, StageWithALivingAgent,
     TEMPLATE, asked, asked_without_a_record, options_of,
@@ -76,6 +76,7 @@ fn leave_the_journal_of_an_arteld_without_a_ledger(stage: &TaskStage) {
 
 #[tokio::test]
 async fn edit_made_after_a_clean_stop_is_accepted_although_an_agent_had_worked() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.stop_daemon();
     let last_before_the_start = names_of(&living.stage.events()).pop().unwrap();
@@ -95,6 +96,7 @@ async fn edit_made_after_a_clean_stop_is_accepted_although_an_agent_had_worked()
 
 #[tokio::test]
 async fn edit_found_after_a_kill_beside_an_agent_has_no_force_until_the_human_accepts_it() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     let revision_before = living.stage.stage.data_revision();
     living.stage.kill_daemon();
@@ -167,6 +169,7 @@ async fn edit_committed_beside_an_agent_is_found_after_a_kill() {
 
 #[tokio::test]
 async fn edit_found_after_a_kill_is_accepted_when_arteld_had_started_nobody() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "single_turn");
     client_with_the_project(&stage).await;
     stage.kill_daemon();
@@ -183,6 +186,7 @@ async fn edit_found_after_a_kill_is_accepted_when_arteld_had_started_nobody() {
 
 #[tokio::test]
 async fn edit_beside_the_journal_of_an_arteld_without_a_ledger_can_only_be_accepted() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     leave_the_journal_of_an_arteld_without_a_ledger(&living.stage);
@@ -254,6 +258,7 @@ async fn answer_without_looking(
 
 #[tokio::test]
 async fn question_is_closed_at_the_start_when_the_files_came_back_meanwhile() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     asked(&mut client).await;

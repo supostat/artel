@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use artel_proto::{AttentionReason, AttentionSubject, OperatorClient};
-use daemon_stage::{DaemonStage, LONGEST_WAIT};
+use daemon_stage::{DaemonStage, LONGEST_WAIT, Place};
 use rustix::process::Signal;
 
 const PROJECTS: [&str; 2] = ["docs", "web"];
@@ -150,6 +150,7 @@ async fn control_characters_of_the_data_directory_are_shown_in_the_refusal() {
 
 #[tokio::test]
 async fn another_spelling_of_the_data_directory_is_the_same_directory() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let served = StageWithProjects::served_and_killed().await;
 
     served.move_the_data_to(&served.stage.root().join("./data/"));

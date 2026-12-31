@@ -7,7 +7,7 @@ mod task_console;
 mod task_stage;
 
 use artel_proto::EventKind;
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use repository_traces::RepositoryTraces;
 use task_console::{artel, arteld, printed_by};
 use task_stage::{TaskStage, wait_until};
@@ -142,6 +142,7 @@ fn commit_of_the_repository(stage: &TaskStage) -> String {
 #[test]
 fn a_new_project_is_led_from_its_registration_through_an_unstable_test_to_a_check_without_problems()
 {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_an_unstable_test();
     let repository = stage.repository();
     let traces_before_the_registration = RepositoryTraces::of(&repository);

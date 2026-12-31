@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
+use daemon_stage::Place;
 use operator_calls::{let_go, write_the_programs_of_the_caller};
 use task_console::{
     TASK, answer_about_the_settings, artel, arteld, item_in, number_of_the_last_attention,
@@ -143,6 +144,7 @@ fn assert_the_agent_waits_after_its_first_turn(stage: &TaskStage) {
 
 #[test]
 fn agent_hides_its_edit_behind_forged_lines_and_the_human_sees_both_and_decides() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with_the_project();
     printed_by(
         &stage,

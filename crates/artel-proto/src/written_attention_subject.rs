@@ -23,6 +23,7 @@ impl From<AttentionSubject> for WrittenAttentionSubject {
                 (Some(project), None, Some(SubjectWithoutATask::Journal))
             }
             AttentionSubject::Settings => (None, None, Some(SubjectWithoutATask::Settings)),
+            AttentionSubject::Processes => (None, None, Some(SubjectWithoutATask::Processes)),
         };
         Self {
             project,
@@ -47,9 +48,10 @@ impl TryFrom<WrittenAttentionSubject> for AttentionSubject {
                 Ok(Self::Journal { project })
             }
             (None, None, Some(SubjectWithoutATask::Settings)) => Ok(Self::Settings),
+            (None, None, Some(SubjectWithoutATask::Processes)) => Ok(Self::Processes),
             _ => Err(
                 "expected `project` with `task`, `project` with the subject `journal` \
-                 or the subject `settings` alone",
+                 or one of the subjects `settings` and `processes` alone",
             ),
         }
     }

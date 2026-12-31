@@ -12,7 +12,7 @@ use artel_proto::{
     AttentionSubject, EventKind, ListedAttention, Occurrence, OperatorClient,
     UnverifiedJournalReason,
 };
-use daemon_stage::{DaemonStage, write};
+use daemon_stage::{DaemonStage, Place, write};
 use forged_lines::{directory_of_the_journal, forge, remove_the_record_of_the_end};
 use journal_stage::{accept_the_journal, items_about, the_journal};
 use living_agent::{
@@ -83,6 +83,7 @@ fn assert_asked_about_the_edit_made_beside(question: &ListedAttention, at_work: 
 
 #[tokio::test]
 async fn forged_stop_does_not_hide_the_edit_of_an_agent() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
 
     let question = living
@@ -105,6 +106,7 @@ async fn forged_stop_does_not_hide_the_edit_of_an_agent() {
 
 #[tokio::test]
 async fn forged_start_does_not_hide_the_edit_of_an_agent() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
 
     let question = living
@@ -116,6 +118,7 @@ async fn forged_start_does_not_hide_the_edit_of_an_agent() {
 
 #[tokio::test]
 async fn forged_border_does_not_make_the_stop_after_it_a_clean_one() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
 
     let question = living
@@ -130,6 +133,7 @@ async fn forged_border_does_not_make_the_stop_after_it_a_clean_one() {
 
 #[tokio::test]
 async fn forged_answer_does_not_close_the_question_about_the_files() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     asked(&mut client).await;
@@ -155,6 +159,7 @@ async fn forged_answer_does_not_close_the_question_about_the_files() {
 
 #[tokio::test]
 async fn open_question_of_an_unverified_journal_still_names_who_worked() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
     asked(&mut client).await;
@@ -193,6 +198,7 @@ async fn forged_name_of_an_agent_is_shown_with_its_control_characters() {
 
 #[tokio::test]
 async fn kill_right_after_the_start_does_not_take_the_question_away() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -212,6 +218,7 @@ async fn kill_right_after_the_start_does_not_take_the_question_away() {
 
 #[tokio::test]
 async fn clean_stop_in_the_verified_journal_of_a_neighbour_is_enough() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.stop_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -230,6 +237,7 @@ async fn clean_stop_in_the_verified_journal_of_a_neighbour_is_enough() {
 
 #[tokio::test]
 async fn settings_nobody_changed_are_recorded_anew_without_a_question() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     let revision = living.stage.stage.data_revision();
     living.stage.kill_daemon();
@@ -255,6 +263,7 @@ async fn settings_nobody_changed_are_recorded_anew_without_a_question() {
 
 #[tokio::test]
 async fn forged_records_without_fingerprints_do_not_hide_what_was_accepted() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
 
     let question = living
@@ -277,6 +286,7 @@ async fn forged_records_without_fingerprints_do_not_hide_what_was_accepted() {
 
 #[tokio::test]
 async fn verified_journal_of_a_neighbour_is_stronger_than_a_line_from_the_future() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -303,6 +313,7 @@ async fn verified_journal_of_a_neighbour_is_stronger_than_a_line_from_the_future
 
 #[tokio::test]
 async fn edit_beside_an_open_question_about_the_journal_is_noticed_and_waits() {
+    let _place = Place::on_its_own();
     let (living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
 
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -318,6 +329,7 @@ async fn edit_beside_an_open_question_about_the_journal_is_noticed_and_waits() {
 
 #[tokio::test]
 async fn edit_made_while_arteld_was_down_waits_as_long_as_the_question_about_the_journal() {
+    let _place = Place::on_its_own();
     for take_down in [
         |stage: &mut TaskStage| stage.kill_daemon(),
         |stage: &mut TaskStage| {
@@ -337,6 +349,7 @@ async fn edit_made_while_arteld_was_down_waits_as_long_as_the_question_about_the
 
 #[tokio::test]
 async fn clean_stop_beside_an_open_question_about_the_journal_leaves_only_the_hidden() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.kill_daemon();
     remove_the_record_of_the_end(&living.stage);
@@ -357,6 +370,7 @@ async fn clean_stop_beside_an_open_question_about_the_journal_leaves_only_the_hi
 
 #[tokio::test]
 async fn edit_made_after_the_answer_about_the_journal_needs_no_question() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
     accept_the_journal(&mut client).await;
 
@@ -373,6 +387,7 @@ async fn edit_made_after_the_answer_about_the_journal_needs_no_question() {
 
 #[tokio::test]
 async fn journal_of_a_project_left_out_of_the_config_holds_no_edit() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::with_a_question_about_the_journal().await;
     let config = living.stage.stage.shared_config();
     let (config_without_the_project, _) = config.split_once("[projects.web]").unwrap();
@@ -439,6 +454,7 @@ async fn first_start_with_projects_in_the_config_asks_about_the_settings() {
 
 #[tokio::test]
 async fn removed_journal_of_the_only_project_leaves_the_edit_to_be_answered() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -464,6 +480,7 @@ async fn removed_journal_of_the_only_project_leaves_the_edit_to_be_answered() {
 
 #[tokio::test]
 async fn removed_journal_is_noticed_beside_the_verified_one_of_a_neighbour() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.kill_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);

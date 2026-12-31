@@ -15,8 +15,8 @@ use artel_proto::{
     ListedAttention, ListedTask, Occurrence, OperatorClient, ReadinessCancellation, ReviewRemark,
     SyncMethod, TaskAddress, TaskOutcome,
 };
-use daemon_stage::DaemonStage;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
+use daemon_stage::{DaemonStage, Place};
 use forged_lines::{
     about_the_project, about_the_step, agent_started, last_file_of_the_journal, remove_the_ledger,
     remove_the_record_of_the_end,
@@ -474,6 +474,7 @@ async fn shown_line_keeps_what_arteld_does_not_know_and_shows_its_hidden_charact
 
 #[tokio::test]
 async fn journal_unverified_twice_shows_the_lines_once_and_from_its_beginning() {
+    let _place = Place::on_its_own();
     let (mut approval, _client) = StageWithAnApproval::reached().await;
     let written = approval.stage.events().len();
     approval.killed_and_started_with_forged(&[]).await;

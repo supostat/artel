@@ -3,6 +3,8 @@ use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
+pub(crate) const FIRST_PROCESS: u32 = 1;
+
 pub(crate) fn running_processes() -> System {
     let mut system = System::new();
     system.refresh_processes_specifics(

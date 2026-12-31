@@ -776,6 +776,8 @@ impl TaskState {
             }
             | EventKind::AgentStarted { .. }
             | EventKind::AgentKeeperLost { .. }
+            | EventKind::UnknownProcessesFound { .. }
+            | EventKind::LeftProcessesDecided { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::PermissionModeSet { .. }
             | EventKind::PermissionModeChanged { .. }

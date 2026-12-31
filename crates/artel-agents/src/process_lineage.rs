@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
@@ -104,6 +105,14 @@ fn leaders_and_keepers_of(processes: &[Pid]) -> Vec<u32> {
 fn pid_of_the_keeper_of(process: Pid) -> Option<u32> {
     let keeper = keeper_of_one_left_behind(process_id(process)?)?;
     Some(keeper.as_raw_pid().unsigned_abs())
+}
+
+pub(crate) fn ancestors_of(system: &System, process: Pid) -> HashSet<Pid> {
+    process_and_its_ancestors(system, process)
+        .into_iter()
+        .flatten()
+        .filter(|ancestor| *ancestor != process)
+        .collect()
 }
 
 fn process_and_its_ancestors(system: &System, process: Pid) -> Option<Vec<Pid>> {

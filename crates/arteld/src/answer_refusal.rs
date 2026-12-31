@@ -14,6 +14,11 @@ pub enum AnswerRefusal {
          look at what was found with `artel attention list`"
     )]
     NotShown { attention: u64 },
+    #[error(
+        "item {attention} was not shown since the processes changed last: \
+         look at what was found with `artel attention list`"
+    )]
+    ProcessesNotShown { attention: u64 },
     #[error("item {attention} has no option `{option}`")]
     NoSuchOption { attention: u64, option: String },
     #[error("item {attention} takes one of its options, not an answer in words")]

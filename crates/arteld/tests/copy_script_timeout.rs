@@ -5,6 +5,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::{AttentionReason, ChosenAnswer, CopyScript, Event, EventKind, TaskOutcome};
+use daemon_stage::Place;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
 };
@@ -56,6 +57,7 @@ fn scripts_of(events: &[Event]) -> Vec<&EventKind> {
 
 #[tokio::test]
 async fn setup_over_its_limit_is_shown_to_the_human_and_retry_prepares_the_copy_again() {
+    let _place = Place::on_its_own();
     let stage = stage();
     let hanging_command = command_that_hangs_with_its_child(&stage);
     stage.write_project_config(&format!(

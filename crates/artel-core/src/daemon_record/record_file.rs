@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -8,18 +9,18 @@ use crate::regular_file::regular_file_at;
 use crate::replaced_file::replace_the_file;
 
 const PERMISSIONS: u32 = 0o600;
-const FOREIGN: &str = "foreign";
+pub(super) const FOREIGN: &str = "foreign";
 
 pub(crate) struct RecordFile {
     directory: PathBuf,
-    name: String,
+    name: OsString,
 }
 
 impl RecordFile {
-    pub(super) fn new(directory: &Path, name: &str) -> Self {
+    pub(super) fn new(directory: &Path, name: impl Into<OsString>) -> Self {
         Self {
             directory: directory.to_owned(),
-            name: name.to_owned(),
+            name: name.into(),
         }
     }
 
@@ -51,6 +52,11 @@ impl RecordFile {
         fs::remove_file(self.path())
     }
 
+    pub(super) fn put_aside(&self) -> io::Result<()> {
+        let path = self.path();
+        put_aside(&path, &path.with_added_extension(FOREIGN))
+    }
+
     fn replace(&self, content: &[u8]) -> io::Result<()> {
         replace_the_file(&self.directory, &self.name, content, PERMISSIONS)?;
         Ok(())
@@ -58,9 +64,8 @@ impl RecordFile {
 
     fn clear_the_place(&self) -> io::Result<()> {
         create_private_directory(&self.directory)?;
-        let path = self.path();
-        if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
-            put_aside(&path, &path.with_added_extension(FOREIGN))?;
+        if fs::symlink_metadata(self.path()).is_ok_and(|metadata| metadata.is_dir()) {
+            self.put_aside()?;
         }
         Ok(())
     }

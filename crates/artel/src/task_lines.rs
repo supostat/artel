@@ -14,6 +14,10 @@ const WAIT_FOR_AN_ANSWER_ABOUT_THE_JOURNAL: &str = "waits\tno new work starts an
                                                     not close until you answer about the journal \
                                                     of the project, which arteld cannot verify: \
                                                     look at it with `artel attention list`";
+const WAIT_FOR_AN_ANSWER_ABOUT_PROCESSES: &str = "waits\tno new work starts until you answer about \
+                                                  the processes of an agent whose keeper was \
+                                                  killed: look at them with \
+                                                  `artel attention list`";
 
 pub fn listed_task_line(task: &ListedTask) -> Result<String, serde_json::Error> {
     let mut line = format!(
@@ -80,6 +84,9 @@ pub fn shown_task_lines(task: &ShownTask) -> Result<Vec<String>, serde_json::Err
     }
     if task.waits_for_an_answer_about_the_journal {
         lines.push(WAIT_FOR_AN_ANSWER_ABOUT_THE_JOURNAL.to_owned());
+    }
+    if task.waits_for_an_answer_about_processes {
+        lines.push(WAIT_FOR_AN_ANSWER_ABOUT_PROCESSES.to_owned());
     }
     for step in &task.steps {
         lines.push(step_line(step)?);

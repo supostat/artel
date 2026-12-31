@@ -14,7 +14,7 @@ use artel_proto::{
     AnsweredAttention, AttentionSubject, ChoiceAboutFiles, ChosenAnswer, ClientError, Event,
     EventKind, ListedAttention, Occurrence, OperatorClient,
 };
-use daemon_stage::{DaemonStage, RunningDaemon, git, write};
+use daemon_stage::{DaemonStage, Place, RunningDaemon, git, write};
 use forged_lines::{about_the_project, forge};
 use jiff::Timestamp;
 use journal_stage::accept_the_journal;
@@ -360,6 +360,7 @@ async fn file_removed_before_the_answer_changes_the_question_and_its_number() {
 
 #[tokio::test]
 async fn question_outlives_restarts_and_is_recorded_once_without_a_revision() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.kill_daemon();
     living.stage.stage.forget_the_daemon_record();

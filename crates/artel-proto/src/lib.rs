@@ -16,6 +16,7 @@ mod checked_branch;
 mod checked_copy;
 mod checked_project;
 mod choice_about_files;
+mod choice_about_processes;
 mod chosen_answer;
 #[cfg(feature = "client")]
 mod client_error;
@@ -151,6 +152,7 @@ pub use checked_branch::CheckedBranch;
 pub use checked_copy::CheckedCopy;
 pub use checked_project::CheckedProject;
 pub use choice_about_files::ChoiceAboutFiles;
+pub use choice_about_processes::ChoiceAboutProcesses;
 pub use chosen_answer::ChosenAnswer;
 #[cfg(feature = "client")]
 pub use client_error::ClientError;

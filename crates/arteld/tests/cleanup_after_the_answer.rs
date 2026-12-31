@@ -17,7 +17,7 @@ use artel_proto::{
     ReadinessCancellation, RunLimits, TaskOutcome, UnverifiedJournalReason,
 };
 use client_after_a_while::client_after_seconds_without_the_daemon;
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use forged_lines::{
     about_the_project, about_the_step, agent_started, all_at, closed_as, forge,
     save_the_copy_as_if_right_before_its_removal, teardown_that_passed,
@@ -108,6 +108,7 @@ async fn removal_dates(client: &mut OperatorClient) -> Vec<(u64, Option<Timestam
 
 #[tokio::test]
 async fn interrupted_check_is_cleared_away_by_the_settings_and_not_by_the_journal() {
+    let _place = Place::on_its_own();
     let stage_of_the_folders = tempfile::tempdir().unwrap();
     let folders = stage_of_the_folders.path().canonicalize().unwrap();
     let copies = folders.join("copies");
@@ -181,6 +182,7 @@ async fn interrupted_check_is_cleared_away_by_the_settings_and_not_by_the_journa
 
 #[tokio::test]
 async fn cleanup_cut_by_a_kill_is_done_by_the_next_start_without_another_question() {
+    let _place = Place::on_its_own();
     let mut check = check_cut_by_a_kill(
         "[worktree]\nteardown = ['hold \"teardown $STACK_OF_THE_COPIES\"']\n\n\
          [safety]\nenv = [\"STACK_OF_THE_COPIES\"]\n",

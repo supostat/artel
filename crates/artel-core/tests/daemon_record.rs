@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use artel_core::daemon_record::{AcceptedSettings, DaemonRecord, KeeperNote};
+use artel_core::daemon_record::{AcceptedSettings, DaemonRecord, KeeperNote, LostKeeperNotes};
+use artel_core::unaccepted_files::AffectedProjects;
 use artel_proto::TaskAddress;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -66,6 +69,10 @@ fn keeper_note() -> KeeperNote {
         },
         agent: "scripted".to_owned(),
     }
+}
+
+fn names<const COUNT: usize>(names: [&str; COUNT]) -> BTreeSet<OsString> {
+    names.map(OsString::from).into()
 }
 
 fn file_with_the_keeper_note(record: &DaemonRecord) -> PathBuf {
@@ -474,7 +481,105 @@ fn spoiled_keeper_note_is_not_read_and_stays_in_its_place() {
         fs::write(&file, &spoiled).unwrap();
         assert_eq!(notes.read().unwrap(), [], "{spoiled:?}");
         assert!(notes.hold(&keeper_note()), "{spoiled:?}");
+        assert_eq!(
+            notes.unreadable().unwrap(),
+            names(["4242-1798701970"]),
+            "{spoiled:?}"
+        );
     }
+}
+
+#[test]
+fn everything_beside_the_keeper_notes_is_unreadable_until_it_is_put_aside() {
+    let home = Home::create();
+    let notes = home.record_for("/etc/artel").keeper_notes();
+    assert_eq!(notes.unreadable().unwrap(), BTreeSet::new());
+    notes.write(&keeper_note()).unwrap();
+    let place = notes.directory();
+    let name_that_is_not_a_text = OsStr::from_bytes(b"not-\xff-a-text");
+    fs::write(place.join("4243-1798701970"), "{").unwrap();
+    fs::create_dir(place.join("directory")).unwrap();
+    symlink(place.join("4242-1798701970"), place.join("link")).unwrap();
+    fs::write(place.join(".half-written"), "{").unwrap();
+    let mut unreadable = names(["4243-1798701970", "directory", "link"]);
+    if fs::write(place.join(name_that_is_not_a_text), "").is_ok() {
+        unreadable.insert(name_that_is_not_a_text.to_owned());
+    }
+
+    assert_eq!(notes.unreadable().unwrap(), unreadable);
+
+    for name in &unreadable {
+        notes.put_aside_the_unreadable(name).unwrap();
+        notes.put_aside_the_unreadable(name).unwrap();
+    }
+    assert_eq!(notes.unreadable().unwrap(), BTreeSet::new());
+    assert_eq!(notes.read().unwrap(), [keeper_note()]);
+    assert_eq!(
+        fs::read_to_string(place.join("4243-1798701970.foreign")).unwrap(),
+        "{"
+    );
+
+    fs::write(place.join("4243-1798701970"), "[").unwrap();
+    assert_eq!(notes.unreadable().unwrap(), names(["4243-1798701970"]));
+}
+
+#[test]
+fn item_of_the_lost_keepers_names_them_and_not_the_order_they_were_found_in() {
+    let first = keeper_note();
+    let second = KeeperNote {
+        pid: 4243,
+        ..keeper_note()
+    };
+    let both = LostKeeperNotes::found(vec![first.clone(), second.clone()], BTreeSet::new());
+    let mut added_one_by_one = LostKeeperNotes::default();
+    assert!(added_one_by_one.is_empty());
+    for note in [&second, &first, &second] {
+        added_one_by_one.add(note.clone());
+    }
+
+    assert_eq!(added_one_by_one.readable(), [second, first.clone()]);
+    assert_eq!(added_one_by_one.item(), both.item());
+    for others in [
+        LostKeeperNotes::found(vec![first.clone()], BTreeSet::new()),
+        LostKeeperNotes::found(vec![first], names(["4243-1798701970.json"])),
+        LostKeeperNotes::found(Vec::new(), names(["4243-1798701970.json"])),
+    ] {
+        assert!(!others.is_empty());
+        assert_ne!(others.item(), both.item());
+    }
+}
+
+#[test]
+fn lost_keepers_affect_their_projects_and_the_processes_started_after_them() {
+    let of_another_project = KeeperNote {
+        started_at: "2026-12-31T08:00:00Z".parse().unwrap(),
+        task: TaskAddress {
+            project: "docs".to_owned(),
+            task: 7,
+        },
+        ..keeper_note()
+    };
+    let before_both = "2026-12-31T07:26:09Z".parse().unwrap();
+    let with_the_first = keeper_note().started_at;
+
+    let readable = LostKeeperNotes::found(
+        vec![of_another_project.clone(), keeper_note()],
+        BTreeSet::new(),
+    );
+    assert_eq!(
+        readable.affected_projects(),
+        AffectedProjects::Only(["docs", "web"].map(str::to_owned).into())
+    );
+    assert!(!readable.may_have_left_a_process_started_at(before_both));
+    assert!(readable.may_have_left_a_process_started_at(with_the_first));
+
+    let one_is_unreadable =
+        LostKeeperNotes::found(vec![of_another_project], names(["4243-1798701970"]));
+    assert_eq!(
+        one_is_unreadable.affected_projects(),
+        AffectedProjects::Every
+    );
+    assert!(one_is_unreadable.may_have_left_a_process_started_at(before_both));
 }
 
 #[test]

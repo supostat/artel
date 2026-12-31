@@ -561,7 +561,7 @@ impl Daemon {
             WorkNews::FromSession { session, event } => {
                 self.take_session_event(task, session, event)
             }
-            WorkNews::KeeperLost(note) => self.record_the_lost_keeper(&note),
+            WorkNews::KeeperLost(note) => self.take_in_the_lost_keeper(note),
         }
     }
 

@@ -27,4 +27,5 @@ pub enum AttentionReason {
     ForeignLines,
     UnverifiedJournal,
     UnacceptedFiles,
+    AgentKeeperLost,
 }

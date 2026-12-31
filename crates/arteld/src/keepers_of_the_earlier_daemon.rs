@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
-use artel_agents::{LaunchOwner, end_those_left_in_the_session, start_time_of_the_system};
-use artel_core::daemon_record::{DaemonRecordError, KeeperNote, KeeperNotes};
+use artel_agents::{end_those_left_in_the_session, start_time_of_the_system};
+use artel_core::daemon_record::{DaemonRecordError, KeeperNote, KeeperNotes, LostKeeperNotes};
 
+use crate::agents_told_by_notes::{agent_told_by, agents_told_by};
 use crate::process_on_record::ProcessOnRecord;
 
 pub struct KeepersOfTheEarlierDaemon {
     pub agents: BTreeSet<String>,
-    pub lost: Vec<KeeperNote>,
+    pub lost: LostKeeperNotes,
     pub ended: Vec<KeeperNote>,
 }
 
@@ -17,7 +18,7 @@ impl KeepersOfTheEarlierDaemon {
         niceness_threshold: i32,
     ) -> Result<Self, DaemonRecordError> {
         let left_notes = notes.read()?;
-        let agents = left_notes.iter().map(name_of_the_agent).collect();
+        let mut agents: BTreeSet<String> = left_notes.iter().map(agent_told_by).collect();
         let mut lost = Vec::new();
         let mut ended = Vec::new();
         for note in left_notes {
@@ -34,20 +35,14 @@ impl KeepersOfTheEarlierDaemon {
                 lost.push(note);
             }
         }
+        let lost = LostKeeperNotes::found(lost, notes.unreadable()?);
+        agents.extend(agents_told_by(&lost));
         Ok(Self {
             agents,
             lost,
             ended,
         })
     }
-}
-
-fn name_of_the_agent(note: &KeeperNote) -> String {
-    LaunchOwner::AgentOfTheTask {
-        task: note.task.clone(),
-        agent: note.agent.clone(),
-    }
-    .to_string()
 }
 
 fn was_written_before_the_system_started(note: &KeeperNote) -> bool {

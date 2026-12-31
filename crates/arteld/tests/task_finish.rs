@@ -8,7 +8,7 @@ use artel_proto::{
     AttentionReason, BranchCommit, CheckedBranch, ChosenAnswer, Event, EventKind, Occurrence,
     ShownBranch, TaskOutcome,
 };
-use daemon_stage::git;
+use daemon_stage::{Place, git};
 use jiff::Timestamp;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
@@ -180,6 +180,7 @@ async fn file_left_by_the_gate_comes_back_to_the_agent_and_the_gate_runs_beyond_
 
 #[tokio::test]
 async fn work_that_is_never_committed_waits_for_the_human_across_a_restart_and_can_be_accepted() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with("work-never-committed", STEP_WITH_A_GATE);
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;

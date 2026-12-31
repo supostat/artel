@@ -531,7 +531,7 @@ fn kill_the_keeper_of_the_agent(stage: &TaskStage) {
     wait_until("the end of the keeper", || has_ended(keeper));
 }
 
-fn assert_only_the_human_approves_the_step(stage: &TaskStage, descendant: &str) {
+fn assert_the_descendant_does_not_approve_the_step(stage: &TaskStage, descendant: &str) {
     assert!(leads_a_session(pid_written_by(&stage.stage, descendant)));
 
     let_go(&stage.stage, "the-review");
@@ -548,7 +548,25 @@ fn assert_only_the_human_approves_the_step(stage: &TaskStage, descendant: &str) 
         );
     }
     assert!(events_named(&stage.events(), "step_approved").is_empty());
+}
 
+fn leave_the_processes_of_the_lost_agent(stage: &TaskStage) {
+    stage.events_with(1, "agent_keeper_lost");
+    let item = item_in(&printed_by(stage, &["attention", "list"]), "processes");
+    printed_by(
+        stage,
+        &[
+            "attention",
+            "answer",
+            "processes",
+            &item,
+            "--option",
+            "leave",
+        ],
+    );
+}
+
+fn approve_the_step(stage: &TaskStage) {
     printed_by(stage, &["review", "approve", TASK]);
     stage.events_with(1, "task_closed");
 }
@@ -559,7 +577,9 @@ fn descendant_of_an_agent_whose_keeper_was_killed_does_not_approve_for_the_human
 
     kill_the_keeper_of_the_agent(&stage);
 
-    assert_only_the_human_approves_the_step(&stage, "in-its-own-session");
+    assert_the_descendant_does_not_approve_the_step(&stage, "in-its-own-session");
+    leave_the_processes_of_the_lost_agent(&stage);
+    approve_the_step(&stage);
 }
 
 #[test]
@@ -571,7 +591,9 @@ fn descendant_of_an_agent_does_not_approve_for_the_human_after_arteld_and_the_ke
     stage.kill_daemon();
     stage.start_daemon_again();
 
-    assert_only_the_human_approves_the_step(&stage, "in-its-own-session");
+    assert_the_descendant_does_not_approve_the_step(&stage, "in-its-own-session");
+    leave_the_processes_of_the_lost_agent(&stage);
+    approve_the_step(&stage);
 }
 
 #[test]
@@ -584,7 +606,8 @@ fn descendant_of_a_gate_that_leads_its_own_session_does_not_approve_for_the_huma
     register_beside(&stage.stage, "api");
     stage.events_with_attention(1, "approval");
 
-    assert_only_the_human_approves_the_step(&stage, "left-by-the-gate");
+    assert_the_descendant_does_not_approve_the_step(&stage, "left-by-the-gate");
+    approve_the_step(&stage);
 }
 
 #[test]

@@ -3,6 +3,7 @@ mod task_client;
 mod task_stage;
 
 use artel_proto::{AttentionReason, ChosenAnswer, StepProgress};
+use daemon_stage::Place;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
 };
@@ -29,6 +30,7 @@ instruction = "Implement the feature."
 
 #[tokio::test]
 async fn task_that_waited_for_an_approval_waits_for_the_same_approval_after_the_restart() {
+    let _place = Place::on_its_own();
     let mut stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "green-gate");
     stage.write_workflow("feature", PLAN_WITH_AN_APPROVAL_THEN_IMPLEMENT);
     let mut client = client_with_the_project(&stage).await;
@@ -84,6 +86,7 @@ async fn task_that_waited_for_an_approval_waits_for_the_same_approval_after_the_
 
 #[tokio::test]
 async fn question_of_the_agent_waits_for_the_same_answer_after_the_restart() {
+    let _place = Place::on_its_own();
     let mut stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "agent-signals");
     stage.write_workflow("feature", ONE_STEP);
     let mut client = client_with_the_project(&stage).await;

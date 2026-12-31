@@ -12,7 +12,7 @@ use artel_proto::{
     MentionedVariable, NeedOfAFile, NeededFile, OperatorClient, PointState, ReadinessCancellation,
     ReasonNotChecked, StackNamePlace,
 };
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use held_repository::HeldRepository;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, refusal_of, soon,
@@ -257,6 +257,7 @@ async fn a_fixed_stack_name_is_a_problem_only_when_a_teardown_would_reach_the_ma
 
 #[tokio::test]
 async fn a_stack_name_of_the_daemon_counts_only_when_the_commands_get_it() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     stage.stop_daemon();
     let variables = [
@@ -290,6 +291,7 @@ async fn a_stack_name_of_the_daemon_counts_only_when_the_commands_get_it() {
 
 #[tokio::test]
 async fn variables_that_the_commit_names_but_the_commands_do_not_get_are_remarks_and_a_draft() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     stage.stop_daemon();
     let variables = [
@@ -568,6 +570,7 @@ async fn a_stopped_check_leaves_the_earlier_report_the_last_one_and_its_own_resu
 
 #[tokio::test]
 async fn the_last_report_outlives_the_daemon_and_a_check_it_left_is_cancelled() {
+    let _place = Place::on_its_own();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     finished_check(&stage, &mut client).await;

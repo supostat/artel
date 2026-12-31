@@ -231,6 +231,8 @@ impl Daemon {
                 && self.waits_for_an_answer_about_files(&task.project),
             waits_for_an_answer_about_the_journal: is_open
                 && self.waits_for_an_answer_about_the_journal(&task.project),
+            waits_for_an_answer_about_processes: is_open
+                && self.waits_for_an_answer_about_processes(&task.project),
         })
     }
 
@@ -275,6 +277,9 @@ impl Daemon {
                 return self.answer_about_the_journal(&project, attention, answer);
             }
             AttentionSubject::Settings => return self.answer_about_the_files(attention, answer),
+            AttentionSubject::Processes => {
+                return self.answer_about_the_processes(attention, answer);
+            }
         };
         self.command_of_the_human(
             &task,
@@ -312,12 +317,15 @@ impl Daemon {
     pub(super) fn list_attention(&mut self) -> Result<Answer, ResponseError> {
         let mut listed_attention = self.questions_about_the_journals()?;
         listed_attention.extend(self.question_about_the_files());
+        let left = self.processes_left_by_the_lost_agents();
+        listed_attention.extend(self.question_about_the_processes(&left));
         for (task, run) in &self.tasks {
             for attention_item in run.state.attention_items() {
                 listed_attention.push(self.listed_attention_item(task, attention_item)?);
             }
         }
         self.the_question_about_the_files_is_shown();
+        self.the_question_about_the_processes_is_shown_with(left);
         Answer::of(listed_attention)
     }
 

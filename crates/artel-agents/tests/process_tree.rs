@@ -9,7 +9,8 @@ use std::thread;
 use std::time::Duration;
 
 use artel_agents::{
-    StartsASession, end_process_tree, end_those_left_in_the_session, start_time_of_process,
+    LeftProcess, StartsASession, end_process_tree, end_the_processes_with_their_descendants,
+    end_those_left_in_the_session, start_time_of_process,
 };
 use jiff::{SignedDuration, Timestamp};
 use kept_agent::{KeptAgent, is_alive, session_of, wait_until};
@@ -169,6 +170,20 @@ fn leader_of_a_group(mut command: Command) -> Child {
     command.process_group(0).spawn().unwrap()
 }
 
+fn sleep_for_long() -> Command {
+    let mut sleep = Command::new("sleep");
+    sleep.arg("600");
+    sleep
+}
+
+fn left_process(pid: u32) -> LeftProcess {
+    LeftProcess {
+        pid,
+        name: "shown".to_owned(),
+        started_at: start_time_of_process(pid).unwrap(),
+    }
+}
+
 fn process_id(number: u32) -> Pid {
     Pid::from_raw(i32::try_from(number).unwrap()).unwrap()
 }
@@ -246,9 +261,7 @@ fn only_marked_processes_of_the_session_of_an_ended_leader_are_ended() {
 
 #[test]
 fn session_of_another_leader_under_the_same_number_is_left_alone() {
-    let mut sleep = Command::new("sleep");
-    sleep.arg("600");
-    let mut leader = leader_of_a_session(sleep);
+    let mut leader = leader_of_a_session(sleep_for_long());
     let started_at = start_time_of_process(leader.id()).unwrap();
     let niceness = getpriority_process(Some(process_id(leader.id()))).unwrap();
     let start_of_the_earlier_leader = started_at - SignedDuration::from_secs(1);
@@ -263,10 +276,52 @@ fn session_of_another_leader_under_the_same_number_is_left_alone() {
 }
 
 #[test]
+fn shown_process_ends_with_all_its_descendants_and_every_one_is_named() {
+    let mut tree =
+        TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own(leader_of_a_session);
+    let first_shell = tree.first_shell.id();
+    let mut stranger = leader_of_a_session(sleep_for_long());
+    let mut expected: Vec<Pid> = tree.started_processes();
+    expected.push(process_id(first_shell));
+
+    let ended = end_the_processes_with_their_descendants(&[left_process(first_shell)]);
+
+    tree.first_shell.wait().unwrap();
+    for process in expected {
+        assert!(ended.contains(&process.as_raw_pid().unsigned_abs()));
+        wait_until("a process of the tree to end", || !is_alive(process));
+    }
+    assert!(!ended.contains(&stranger.id()));
+    let end_of_the_stranger = stranger.try_wait().unwrap();
+    end_process_tree(process_id(stranger.id()));
+    stranger.wait().unwrap();
+    assert_eq!(end_of_the_stranger, None);
+}
+
+#[test]
+fn pid_given_to_another_process_since_it_was_shown_is_left_alone() {
+    let mut process = leader_of_a_session(sleep_for_long());
+    let shown = left_process(process.id());
+    let shown_before_the_pid_was_given_again = LeftProcess {
+        started_at: shown.started_at - SignedDuration::from_secs(1),
+        ..shown.clone()
+    };
+
+    let ended_first =
+        end_the_processes_with_their_descendants(&[shown_before_the_pid_was_given_again]);
+    thread::sleep(LONG_ENOUGH_FOR_A_KILLED_PROCESS_TO_END);
+    let end_for_the_sake_of_the_earlier_one = process.try_wait().unwrap();
+    let ended_then = end_the_processes_with_their_descendants(&[shown]);
+
+    process.wait().unwrap();
+    assert!(ended_first.is_empty(), "{ended_first:?}");
+    assert_eq!(end_for_the_sake_of_the_earlier_one, None);
+    assert_eq!(ended_then, [process.id()]);
+}
+
+#[test]
 fn process_in_the_session_that_the_first_shell_does_not_lead_lives_on() {
-    let mut sleep = Command::new("sleep");
-    sleep.arg("600");
-    let mut stranger = leader_of_a_group(sleep);
+    let mut stranger = leader_of_a_group(sleep_for_long());
     let mut tree =
         TreeOfShells::with_every_shell_and_command_in_a_group_of_its_own(leader_of_a_group);
     assert_eq!(

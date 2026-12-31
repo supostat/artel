@@ -80,6 +80,29 @@ pub async fn answer_about_the_files(
     .await
 }
 
+pub async fn question_about_the_processes(client: &mut OperatorClient) -> Option<ListedAttention> {
+    soon(client.list_attention())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.subject == AttentionSubject::Processes)
+}
+
+pub async fn answer_about_the_processes(
+    client: &mut OperatorClient,
+    option: &str,
+) -> Result<AnsweredAttention, ClientError> {
+    let question = question_about_the_processes(client)
+        .await
+        .expect("arteld asks about the processes of an agent");
+    soon(client.answer_attention(
+        AttentionSubject::Processes,
+        question.number,
+        ChosenAnswer::Option(option.to_owned()),
+    ))
+    .await
+}
+
 pub async fn accept_the_changed_files(client: &mut OperatorClient) {
     assert_eq!(
         answer_about_the_files(client, "accept").await.unwrap(),

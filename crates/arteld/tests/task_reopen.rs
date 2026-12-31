@@ -14,7 +14,7 @@ use artel_proto::{
 };
 use client_after_a_while::client_after_seconds_without_the_daemon;
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use serde_json::json;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, created_task_on,
@@ -445,6 +445,7 @@ async fn three_tasks_in_a_row_work_on_one_branch_and_every_session_learns_what_c
 
 #[tokio::test]
 async fn remarks_an_abandoned_task_did_not_work_off_go_on_together_with_the_new_ones() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_one_agent();
     let mut client = client_with_the_project(&stage).await;
     let first = done_task_with_a_remark(&stage, &mut client).await;
@@ -493,6 +494,7 @@ async fn remarks_an_abandoned_task_did_not_work_off_go_on_together_with_the_new_
 
 #[tokio::test]
 async fn done_task_whose_branch_or_copy_is_not_ready_is_refused_and_nothing_is_changed() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_one_agent();
     let repository = stage.repository();
     let own_directory = stage.root().join("own-copy");
@@ -644,6 +646,7 @@ async fn copy_that_is_gone_before_the_reopening_is_no_obstacle() {
 
 #[tokio::test]
 async fn replacement_of_the_copy_cut_by_a_restart_is_finished_and_recorded_once() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with_one_agent();
     let mut client = client_with_the_project(&stage).await;
     let task = done_task_with_a_remark(&stage, &mut client).await;

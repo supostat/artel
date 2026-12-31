@@ -19,6 +19,7 @@ pub struct EarlierDaemon {
     accepted_in_the_journals: Option<AcceptedOnRecord>,
     launched: BTreeSet<String>,
     noted_by_their_keepers: BTreeSet<String>,
+    unknown_processes: BTreeSet<String>,
     projects_with_a_journal: BTreeSet<String>,
     projects_with_an_unverified_journal: BTreeSet<String>,
     projects_without_a_journal: BTreeSet<String>,
@@ -33,6 +34,7 @@ impl EarlierDaemon {
         accepted_settings: Option<AcceptedSettings>,
         projects_without_a_journal: Vec<String>,
         agents_noted_by_their_keepers: BTreeSet<String>,
+        unknown_processes_that_run_now: BTreeSet<String>,
     ) -> Self {
         let traces: BTreeMap<&String, TracesOfTheEarlierDaemon> = events_of_the_journals
             .iter()
@@ -58,6 +60,11 @@ impl EarlierDaemon {
                 .iter()
                 .filter(|(_, traces)| traces.show_work_beside_an_unverified_journal())
                 .map(|(project, _)| (*project).clone())
+                .collect(),
+            unknown_processes: traces
+                .values()
+                .flat_map(|traces| traces.unknown_processes.iter().cloned())
+                .chain(unknown_processes_that_run_now)
                 .collect(),
             launched: traces
                 .into_values()
@@ -96,7 +103,8 @@ impl EarlierDaemon {
 
     pub fn at_work(&self) -> BTreeSet<String> {
         let outlived_any_stop = hidden_in(&self.projects_it_served_beside_an_unverified_journal)
-            .chain(self.noted_by_their_keepers.iter().cloned());
+            .chain(self.noted_by_their_keepers.iter().cloned())
+            .chain(self.unknown_processes.iter().cloned());
         if self.stopped_after_its_processes {
             return outlived_any_stop.collect();
         }

@@ -1,22 +1,23 @@
 mod daemon_stage;
+mod killed_keeper;
 mod living_agent;
 mod long_process;
 mod task_client;
 mod task_stage;
 
 use std::fs;
-use std::process::Command;
 
 use artel_agents::start_time_of_the_system;
-use artel_core::daemon_record::{KeeperNote, KeeperNotes};
+use artel_core::daemon_record::KeeperNote;
 use artel_proto::{Event, EventKind, OperatorClient, TaskAddress};
+use daemon_stage::Place;
 use jiff::{SignedDuration, Timestamp};
+use killed_keeper::{has_ended, keeper_notes_of, kill_the_keeper, only_note_on};
 use living_agent::{
     AGENT_AT_WORK, NEIGHBOUR, StageWithALivingAgent, TEMPLATE, asked,
     leave_the_project_out_of_the_shared_config,
 };
 use long_process::LongProcess;
-use rustix::process::{Pid, Signal, kill_process};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item,
     question_about_the_files, soon,
@@ -92,18 +93,6 @@ fn stage_whose_agent_is_started_by(script: &str) -> TaskStage {
     stage
 }
 
-fn keeper_notes_of(stage: &TaskStage) -> KeeperNotes {
-    stage.stage.daemon_record().keeper_notes()
-}
-
-fn only_note_on(stage: &TaskStage) -> KeeperNote {
-    let notes = keeper_notes_of(stage).read().unwrap();
-    let [note] = &notes[..] else {
-        panic!("one keeper is noted: {notes:#?}");
-    };
-    note.clone()
-}
-
 fn wait_until_no_keeper_is_noted_on(stage: &TaskStage) {
     let notes = keeper_notes_of(stage);
     wait_until("the end of the notes of the keepers", || {
@@ -121,20 +110,6 @@ fn note_of_a_keeper_that_ran_as(pid: u32, started_at: Timestamp) -> KeeperNote {
         },
         agent: SCRIPTED_AGENT.to_owned(),
     }
-}
-
-fn kill_the_keeper(note: &KeeperNote) {
-    let keeper = Pid::from_raw(i32::try_from(note.pid).unwrap()).unwrap();
-    kill_process(keeper, Signal::KILL).unwrap();
-}
-
-fn has_ended(pid: u32) -> bool {
-    let state = Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .unwrap()
-        .stdout;
-    state.is_empty() || state.starts_with(b"Z")
 }
 
 fn assert_one_loss_is_told_in(events: &[Event], note: &KeeperNote) {
@@ -161,6 +136,7 @@ fn assert_no_loss_is_told_in(events: &[Event]) {
 
 #[tokio::test]
 async fn agent_that_ended_by_itself_leaves_no_note_and_no_loss() {
+    let _place = Place::on_its_own();
     let stage = stage_whose_agent_is_started_by(AGENT_THAT_ENDS_RIGHT_AFTER_IT_OPENED_A_SESSION);
     let mut client = client_with_the_project(&stage).await;
 
@@ -173,6 +149,7 @@ async fn agent_that_ended_by_itself_leaves_no_note_and_no_loss() {
 
 #[tokio::test]
 async fn closed_task_leaves_no_note_and_no_loss() {
+    let _place = Place::on_its_own();
     let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
     let note = only_note_on(&living.stage);
 
@@ -187,6 +164,7 @@ async fn closed_task_leaves_no_note_and_no_loss() {
 
 #[tokio::test]
 async fn stopped_daemon_leaves_no_note_and_no_loss() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     let note = only_note_on(&living.stage);
 
@@ -199,6 +177,7 @@ async fn stopped_daemon_leaves_no_note_and_no_loss() {
 
 #[tokio::test]
 async fn agent_whose_keeper_cannot_note_itself_is_not_started() {
+    let _place = Place::on_its_own();
     let stage = stage_whose_agent_is_started_by("touch ../started; exec sleep 600");
     let mut client = client_with_the_project(&stage).await;
     fs::write(keeper_notes_of(&stage).directory(), "not a directory").unwrap();
@@ -217,6 +196,7 @@ async fn agent_whose_keeper_cannot_note_itself_is_not_started() {
 
 #[tokio::test]
 async fn keeper_killed_while_the_session_opens_is_told_and_its_agent_is_ended() {
+    let _place = Place::on_its_own();
     let stage = stage_whose_agent_is_started_by(AGENT_THAT_NEVER_OPENS_ITS_SESSION);
     let mut client = client_with_the_project(&stage).await;
     created_task(&mut client, "feature").await;
@@ -241,11 +221,12 @@ async fn keeper_killed_while_the_session_opens_is_told_and_its_agent_is_ended() 
         "{reason}"
     );
     wait_until("the agent to end", || has_ended(agent));
-    assert!(!keeper_notes_of(&stage).hold(&note));
+    assert!(keeper_notes_of(&stage).hold(&note));
 }
 
 #[tokio::test]
 async fn keeper_killed_in_the_middle_of_a_turn_is_told_before_the_interruption() {
+    let _place = Place::on_its_own();
     let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "command-in-its-own-group");
     stage.write_workflow("feature", ONE_STEP);
     let mut client = client_with_the_project(&stage).await;
@@ -283,6 +264,7 @@ async fn keeper_killed_in_the_middle_of_a_turn_is_told_before_the_interruption()
 
 #[tokio::test]
 async fn keeper_killed_between_the_turns_is_told_and_the_question_to_the_human_stays() {
+    let _place = Place::on_its_own();
     let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
     let note = only_note_on(&living.stage);
     let agent = pid_of_the_agent_kept_by(note.pid);
@@ -294,12 +276,14 @@ async fn keeper_killed_between_the_turns_is_told_and_the_question_to_the_human_s
     assert_one_loss_is_told_in(&events, &note);
     assert_eq!(events_named(&events, "turn_interrupted"), Vec::<&_>::new());
     wait_until("the agent to end", || has_ended(agent));
-    wait_until_no_keeper_is_noted_on(&living.stage);
-    assert_eq!(only_attention_item(&mut client).await, question);
+    assert!(keeper_notes_of(&living.stage).hold(&note));
+    let items = soon(client.list_attention()).await.unwrap();
+    assert!(items.contains(&question), "{items:#?}");
 }
 
 #[tokio::test]
 async fn living_keeper_of_a_killed_daemon_is_ended_at_the_next_start_and_is_not_lost() {
+    let _place = Place::on_its_own();
     let (mut hung, _client) = HungAgent::in_the_middle_of_its_turn().await;
 
     hung.stage.kill_daemon();
@@ -316,6 +300,7 @@ async fn living_keeper_of_a_killed_daemon_is_ended_at_the_next_start_and_is_not_
 
 #[tokio::test]
 async fn living_keeper_beside_an_unverified_journal_is_ended_without_a_wait_for_the_answer() {
+    let _place = Place::on_its_own();
     let (mut hung, _client) = HungAgent::in_the_middle_of_its_turn().await;
 
     hung.stage.kill_daemon();
@@ -336,6 +321,7 @@ async fn living_keeper_beside_an_unverified_journal_is_ended_without_a_wait_for_
 
 #[tokio::test]
 async fn keeper_killed_with_the_daemon_is_told_at_the_next_start_and_its_agent_is_ended() {
+    let _place = Place::on_its_own();
     let (mut hung, _client) = HungAgent::in_the_middle_of_its_turn().await;
 
     let agent_outlived_both = hung.outlives_the_killed_daemon_and_its_killed_keeper();
@@ -347,11 +333,12 @@ async fn keeper_killed_with_the_daemon_is_told_at_the_next_start_and_its_agent_i
     let lost = events_named(&events, "agent_keeper_lost")[0];
     assert_eq!(lost.occurrence.task, Some(hung.task.task));
     wait_until("the agent to end", || has_ended(hung.agent));
-    assert!(!keeper_notes_of(&hung.stage).hold(&hung.note));
+    assert!(keeper_notes_of(&hung.stage).hold(&hung.note));
 }
 
 #[tokio::test]
 async fn keeper_of_a_project_whose_removal_waits_for_an_answer_is_told_in_its_journal() {
+    let _place = Place::on_its_own();
     let (mut hung, _client) = HungAgent::in_the_middle_of_its_turn().await;
 
     let agent_outlived_both = hung.outlives_the_killed_daemon_and_its_killed_keeper();
@@ -361,7 +348,7 @@ async fn keeper_of_a_project_whose_removal_waits_for_an_answer_is_told_in_its_jo
     assert!(agent_outlived_both);
     let events = hung.stage.events_with(1, "agent_keeper_lost");
     assert_one_loss_is_told_in(&events, &hung.note);
-    let question = only_attention_item(&mut client_after_a_restart(&hung.stage).await).await;
+    let question = asked(&mut client_after_a_restart(&hung.stage).await).await;
     assert!(
         question.question.contains(AGENT_AT_WORK),
         "{}",
@@ -372,6 +359,7 @@ async fn keeper_of_a_project_whose_removal_waits_for_an_answer_is_told_in_its_jo
 
 #[tokio::test]
 async fn keeper_of_a_project_that_is_gone_is_told_in_every_journal() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     let notes = keeper_notes_of(&living.stage);
     living.stage.stop_daemon();
@@ -394,11 +382,12 @@ async fn keeper_of_a_project_that_is_gone_is_told_in_every_journal() {
         let lost = events_named(&events, "agent_keeper_lost")[0];
         assert_eq!(lost.occurrence.task, None);
     }
-    assert_eq!(notes.read().unwrap(), []);
+    assert_eq!(notes.read().unwrap(), [note]);
 }
 
 #[tokio::test]
 async fn process_under_the_number_of_a_lost_keeper_is_left_alone() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     soon(client.abandon_task(&living.task)).await.unwrap();
     living.stage.stop_daemon();
@@ -418,6 +407,7 @@ async fn process_under_the_number_of_a_lost_keeper_is_left_alone() {
 
 #[tokio::test]
 async fn note_from_before_the_start_of_the_system_tells_of_an_agent_at_work_and_of_no_loss() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     soon(client.abandon_task(&living.task)).await.unwrap();
     living.stage.stop_daemon();
@@ -441,6 +431,7 @@ async fn note_from_before_the_start_of_the_system_tells_of_an_agent_at_work_and_
 
 #[tokio::test]
 async fn template_changed_after_a_stop_without_notes_brings_no_question() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     soon(client.abandon_task(&living.task)).await.unwrap();
     living.stage.stop_daemon();

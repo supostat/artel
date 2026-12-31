@@ -45,4 +45,6 @@ pub struct ShownTask {
     pub waits_for_an_answer_about_files: bool,
     #[serde(default, skip_serializing_if = "Not::not")]
     pub waits_for_an_answer_about_the_journal: bool,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub waits_for_an_answer_about_processes: bool,
 }

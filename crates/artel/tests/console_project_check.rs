@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use held_repository::HeldRepository;
 use serde_json::Value;
 use task_console::{accept_the_changed_files, artel, arteld, printed_by};
@@ -323,6 +323,7 @@ fn a_report_made_before_the_environment_was_looked_at_is_still_shown() {
 
 #[test]
 fn an_installation_that_only_the_draft_brought_is_named_until_the_config_names_it() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage();
     stage.commit_into_repository("package.json", "{\"scripts\": {\"test\": \"vitest\"}}\n");
     stage.commit_into_repository("package-lock.json", "{}\n");
@@ -369,6 +370,7 @@ fn a_problem_gives_the_code_three_to_the_check_and_to_its_last_report() {
 
 #[test]
 fn the_draft_is_printed_as_it_is_so_that_it_can_become_the_config() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_a_prepared_repository();
     printed_by(&stage, &REGISTER_WITHOUT_THE_CHECK);
     printed_by(&stage, &CHECK);
@@ -574,6 +576,7 @@ repeatability\tproblem
 
 #[test]
 fn a_conflict_of_two_copies_is_told_from_a_setup_that_cannot_be_repeated() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage();
     let passes_only_alone = "[ ! -e ../web-check-first ] || [ ${PWD##*-check-} = first ]";
     let passes_only_once = "[ ${PWD##*-check-} = first ]";

@@ -1,7 +1,8 @@
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, getpriority_process, kill_process};
 
-use super::process_family::ProcessFamily;
+use super::LeftProcess;
+use super::process_family::{ProcessFamily, those_seen_with_their_descendants_parents_first};
 use super::process_start_time::{process_runs_since, start_time_of_process};
 use super::running_processes::{process_id, running_processes, session_of};
 use super::suspended_tree::SuspendedTree;
@@ -56,7 +57,22 @@ pub fn end_those_left_in_the_session(
     });
 }
 
-fn end_everyone_in(family: impl Fn() -> Vec<Pid>) {
+pub fn end_the_processes_with_their_descendants(processes: &[LeftProcess]) -> Vec<u32> {
+    let ended = end_everyone_in(|| {
+        let those_that_still_run: Vec<Pid> = processes
+            .iter()
+            .filter(|process| process.still_runs())
+            .filter_map(|process| process_id(sysinfo::Pid::from_u32(process.pid)))
+            .collect();
+        those_seen_with_their_descendants_parents_first(&those_that_still_run)
+    });
+    ended
+        .into_iter()
+        .map(|process| process.as_raw_pid().unsigned_abs())
+        .collect()
+}
+
+fn end_everyone_in(family: impl Fn() -> Vec<Pid>) -> Vec<Pid> {
     let mut suspended_parents_first = Vec::new();
     loop {
         let still_running: Vec<Pid> = family()
@@ -71,9 +87,10 @@ fn end_everyone_in(family: impl Fn() -> Vec<Pid>) {
         }
         suspended_parents_first.extend(still_running);
     }
-    for process in suspended_parents_first.into_iter().rev() {
-        signal_process(process, Signal::KILL);
+    for process in suspended_parents_first.iter().rev() {
+        signal_process(*process, Signal::KILL);
     }
+    suspended_parents_first
 }
 
 fn signal_process(process: Pid, signal: Signal) {

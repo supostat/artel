@@ -18,6 +18,8 @@ impl Daemon {
         self.put_every_day_of_the_journals_in_order();
         let recorded = last_look.and_then(|()| {
             self.begin_the_journals_that_appeared_by_themselves()?;
+            let unknown_processes = self.unknown_processes();
+            self.record_the_unknown_processes(unknown_processes)?;
             if nobody_is_left {
                 self.record_in_every_journal(&EventKind::DaemonStopped, None)?;
             }

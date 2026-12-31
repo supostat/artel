@@ -5,6 +5,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::{AttentionOption, AttentionReason, ChosenAnswer, EventKind, TaskOutcome};
+use daemon_stage::Place;
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
     task_of,
@@ -174,6 +175,7 @@ implement = ["nowhere"]
 
 #[tokio::test]
 async fn answer_retry_engages_the_agent_whose_description_was_corrected() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_agents_described_wrongly();
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;
@@ -217,6 +219,7 @@ async fn answer_retry_without_a_correction_asks_the_human_again() {
 
 #[tokio::test]
 async fn step_without_an_agent_survives_a_restart_and_can_be_abandoned() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with_agents_described_wrongly();
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;

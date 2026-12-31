@@ -23,6 +23,7 @@ pub struct TracesOfTheEarlierDaemon {
     pub accepted: Option<(Timestamp, AcceptedOnRecord)>,
     pub files_question: Option<(Timestamp, Option<RecordedFilesQuestion>)>,
     pub launched: BTreeSet<String>,
+    pub unknown_processes: BTreeSet<String>,
     pub may_hide_somebody: bool,
     journal_is_in_question: bool,
     survivors_may_have_outlived_the_answer: bool,
@@ -53,9 +54,13 @@ impl TracesOfTheEarlierDaemon {
             EventKind::DaemonStarted { .. } => {
                 self.last_sign = Some((time, LastSignOfTheDaemon::Started));
                 self.launched.clear();
+                self.unknown_processes.clear();
             }
             EventKind::DaemonStopped => {
                 self.last_sign = Some((time, LastSignOfTheDaemon::Stopped));
+            }
+            EventKind::UnknownProcessesFound { processes } => {
+                self.unknown_processes.extend(processes.iter().cloned());
             }
             EventKind::SettingsChanged {
                 shared_config_sha256,
@@ -92,6 +97,7 @@ impl TracesOfTheEarlierDaemon {
             .unwrap_or_default();
         *self = Self {
             launched: &unverified.launched | &at_work_at_the_question,
+            unknown_processes: unverified.unknown_processes,
             may_hide_somebody: true,
             journal_is_in_question: true,
             ..Self::default()

@@ -5,4 +5,5 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum SubjectWithoutATask {
     Journal,
     Settings,
+    Processes,
 }

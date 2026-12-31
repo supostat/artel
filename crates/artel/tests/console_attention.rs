@@ -2,6 +2,8 @@
 mod daemon_stage;
 #[path = "../../arteld/tests/forged_lines/mod.rs"]
 mod forged_lines;
+#[path = "../../arteld/tests/killed_keeper/mod.rs"]
+mod killed_keeper;
 #[path = "../../arteld/tests/long_process/mod.rs"]
 mod long_process;
 mod operator_calls;
@@ -13,17 +15,19 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
+use artel_agents::start_time_of_process;
 use artel_proto::{EventKind, Occurrence};
-use daemon_stage::{git, write_whole};
+use daemon_stage::{Place, git, write_whole};
 use forged_lines::{about_the_project, agent_started, forge};
+use killed_keeper::{kill_the_keeper, only_note_on};
 use long_process::LongProcess;
-use operator_calls::{OperatorCall, write_the_programs_of_the_caller};
+use operator_calls::{OperatorCall, pid_written_by, write_the_programs_of_the_caller};
 use task_console::{
     TASK, accept_the_changed_files, answer_about_the_settings, artel, arteld,
-    item_about_the_settings, number_of_the_last_attention, printed_by,
+    item_about_the_settings, item_in, number_of_the_last_attention, printed_by,
     question_about_the_unrecorded_settings,
 };
-use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, wait_until};
+use task_stage::{PROJECT, SCRIPTED_AGENT, TaskStage, events_named, process_is_alive, wait_until};
 
 const JOURNAL: &str = "web/journal";
 const FOREIGN_LINE: &str = "{\"type\":\"step_approved\"}";
@@ -34,6 +38,10 @@ id = "implement"
 instruction = "Implement the feature."
 approve = true
 "#;
+
+const COMMAND_LEFT_IN_A_SESSION_OF_ITS_OWN: &str = "\
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 600 > /dev/null 2>&1 &
+echo $! > \"$(dirname \"$0\")/../left.pid\"";
 
 const CHANGED_CONFIG: &str = "[gate]\nquick = []\n";
 
@@ -181,6 +189,7 @@ fn question_about_the_journal_is_shown_beside_the_task_and_answered_by_its_addre
 
 #[test]
 fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with_the_project();
     let_the_agent_run(&stage, "");
     let approval = number_of_the_last_attention(&stage.events(), "approval");
@@ -251,6 +260,7 @@ fn journal_arteld_cannot_verify_is_shown_beside_the_task_that_waits_and_accepted
 
 #[test]
 fn what_the_answer_ends_and_clears_away_is_shown_above_the_lines_of_the_unverified_journal() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with_the_project();
     let_the_agent_run(&stage, "");
     let written = stage.events().len();
@@ -352,11 +362,86 @@ fn answer_that_the_queue_does_not_take_is_refused_with_the_reason() {
     assert!(
         about_a_wrong_address.contains(
             "`journal` is not an address of the attention queue: \
-             expected <project>/<number>, <project>/journal or settings"
+             expected <project>/<number>, <project>/journal, settings or processes"
         ),
         "{about_a_wrong_address}"
     );
     assert!(events_named(&stage.events(), "foreign_lines_seen").is_empty());
+}
+
+#[test]
+fn processes_left_by_an_agent_without_its_keeper_are_shown_and_ended_by_the_human() {
+    let _place = Place::on_its_own();
+    let stage = stage_with_the_project();
+    let_the_agent_run(&stage, COMMAND_LEFT_IN_A_SESSION_OF_ITS_OWN);
+    let approval = number_of_the_last_attention(&stage.events(), "approval");
+    let left = pid_written_by(&stage.stage, "left");
+    let started_at = start_time_of_process(left).unwrap();
+    kill_the_keeper(&only_note_on(&stage));
+    stage.events_with(1, "agent_keeper_lost");
+    let wait_of_the_task = "waits\tno new work starts until you answer about the processes of an \
+                            agent whose keeper was killed: look at them with \
+                            `artel attention list`\n";
+
+    let listed = printed_by(&stage, &["attention", "list"]);
+    let item = item_in(&listed, "processes");
+    let shown_before_the_answer = printed_by(&stage, &["task", "show", TASK]);
+    let new_task = refusal_printed_for(
+        &stage,
+        &["task", "create", PROJECT, "feature", "Add the cursor"].map(str::to_owned),
+    );
+    let without_a_choice = refusal_printed_for(
+        &stage,
+        &answer_about("processes", item.parse().unwrap(), ["--option", "continue"]),
+    );
+    let answered = printed_by(
+        &stage,
+        &["attention", "answer", "processes", &item, "--option", "end"],
+    );
+    let listed_after_the_answer = printed_by(&stage, &["attention", "list"]);
+    let shown_after_the_answer = printed_by(&stage, &["task", "show", TASK]);
+
+    assert!(
+        listed.starts_with(&format!(
+            "processes\titem {item}\tagent_keeper_lost\t\
+             The keeper of agent `scripted` of task web/1 was killed. \
+             Project `web` waits for the answer. \
+             The processes below may have been left by them. Do you want to end these processes?\n\
+             \toption end\tEnd the processes and go on\n\
+             \toption leave\tLeave the processes running and go on\n\
+             \toutput\tprocess {left} (sleep), started {started_at}\n\
+             web/1\titem {approval}\t"
+        )),
+        "{listed}"
+    );
+    assert!(
+        shown_before_the_answer.contains(wait_of_the_task),
+        "{shown_before_the_answer}"
+    );
+    assert_eq!(
+        new_task,
+        (
+            Some(1),
+            "artel: arteld refused: project `web` starts no new work until you answer about the \
+             processes of an agent whose keeper was killed: look at them with \
+             `artel attention list`\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        without_a_choice,
+        (
+            Some(1),
+            format!(
+                "artel: arteld refused: the processes: \
+                 item {item} has no option `continue`\n"
+            )
+        )
+    );
+    assert_eq!(answered, format!("processes\titem {item}\tanswered\n"));
+    assert!(listed_after_the_answer.starts_with(&format!("web/1\titem {approval}\t")));
+    assert!(!shown_after_the_answer.contains("waits\t"));
+    wait_until("the end of the left process", || !process_is_alive(left));
 }
 
 #[test]
@@ -383,6 +468,7 @@ fn agent_cannot_say_for_the_human_that_the_foreign_lines_are_seen() {
 
 #[test]
 fn changed_files_are_shown_with_their_difference_and_accepted_by_the_human() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with_the_project();
     let_the_agent_run(&stage, "");
     stage.write_project_config(CHANGED_CONFIG);

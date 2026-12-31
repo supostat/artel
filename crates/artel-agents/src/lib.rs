@@ -25,6 +25,7 @@ mod left_descendants;
 #[cfg(target_os = "macos")]
 #[path = "left_descendants_on_macos.rs"]
 mod left_descendants;
+mod left_process;
 mod lost_keepers;
 mod noted_keeper;
 mod opening_clock;
@@ -40,6 +41,7 @@ mod process_origin;
 mod process_responsibility;
 mod process_start_time;
 mod process_tree;
+mod processes_left_behind;
 mod push_guard;
 mod push_guard_error;
 mod router_error;
@@ -74,13 +76,14 @@ pub use keeper_command::KeeperCommand;
 pub use launch_failure::LaunchFailure;
 pub use launch_owner::LaunchOwner;
 pub use launched_processes::{LaunchedProcesses, Launcher};
+pub use left_process::LeftProcess;
 pub use lost_keepers::LostKeepers;
 pub use permission_boundary::PermissionBoundary;
 pub use process_origin::ProcessOrigin;
 pub use process_start_time::{process_runs_since, start_time_of_process, start_time_of_the_system};
 pub use process_tree::{
-    end_process_tree, end_the_tree_and_tell_whether_its_leader_was_there,
-    end_those_left_in_the_session,
+    end_process_tree, end_the_processes_with_their_descendants,
+    end_the_tree_and_tell_whether_its_leader_was_there, end_those_left_in_the_session,
 };
 pub use push_guard::PushGuard;
 pub use push_guard_error::PushGuardError;

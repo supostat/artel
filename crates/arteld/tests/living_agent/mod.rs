@@ -51,6 +51,10 @@ impl StageWithALivingAgent {
 
     pub async fn with_an_agent_that_runs(commands_of_the_agent: &str) -> (Self, OperatorClient) {
         let stage = TaskStage::with_one_agent(env!("CARGO_BIN_EXE_arteld"), "operator-channel");
+        Self::on(stage, commands_of_the_agent).await
+    }
+
+    pub async fn on(stage: TaskStage, commands_of_the_agent: &str) -> (Self, OperatorClient) {
         stage
             .stage
             .write_program("commands-of-the-agent", commands_of_the_agent);

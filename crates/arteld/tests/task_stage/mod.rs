@@ -59,15 +59,7 @@ impl TaskStage {
         agents_and_scenarios: &[(&str, &str)],
         roles: &str,
     ) -> Self {
-        let agents: Vec<ScriptedAgent<'_>> = agents_and_scenarios
-            .iter()
-            .map(|&(name, scenario)| ScriptedAgent {
-                name,
-                scenario,
-                permission_mode: None,
-            })
-            .collect();
-        Self::with_described_agents(arteld, &agents, roles)
+        Self::with_described_agents(arteld, &described(agents_and_scenarios), roles)
     }
 
     pub fn with_described_agents(
@@ -437,6 +429,19 @@ pub fn wait_until(awaited: &str, is_reached: impl Fn() -> bool) {
 }
 
 const REPOSITORY_DIRECTORY: &str = "web-repository";
+
+fn described<'names>(
+    agents_and_scenarios: &[(&'names str, &'names str)],
+) -> Vec<ScriptedAgent<'names>> {
+    agents_and_scenarios
+        .iter()
+        .map(|&(name, scenario)| ScriptedAgent {
+            name,
+            scenario,
+            permission_mode: None,
+        })
+        .collect()
+}
 
 fn state_directory_of(stage: &DaemonStage, agent: &str) -> PathBuf {
     stage.root().join("agent-states").join(agent)

@@ -8,6 +8,7 @@ mod files_question;
 mod journal_question;
 mod lost_keepers;
 mod operator_refusals;
+mod processes_question;
 mod readiness_operations;
 mod start_of_work;
 mod step_check;
@@ -52,8 +53,10 @@ use crate::hidden_command::HiddenCommand;
 use crate::keepers_of_the_earlier_daemon::KeepersOfTheEarlierDaemon;
 use crate::led_readiness_check::LedReadinessCheck;
 use crate::lowered_priority::LoweredPriority;
+use crate::names_of_unknown_processes::names_of_the_unknown;
 use crate::open_files_question::OpenFilesQuestion;
 use crate::open_journal_question::OpenJournalQuestion;
+use crate::open_processes_question::OpenProcessesQuestion;
 use crate::operator_socket::OperatorSocket;
 use crate::processes_of_the_earlier_daemon::ProcessesOfTheEarlierDaemon;
 use crate::project_repository::ProjectRepository;
@@ -75,6 +78,7 @@ pub struct Daemon {
     daemon_record: DaemonRecord,
     accepted_files: AcceptedFiles,
     files_question: Option<OpenFilesQuestion>,
+    processes_question: Option<OpenProcessesQuestion>,
     at_work_since_the_last_look: BTreeSet<String>,
     next_look_at_the_files: Instant,
     journals: BTreeMap<String, Journal>,
@@ -146,6 +150,7 @@ impl Daemon {
             std::env::current_exe().map_err(|source| DaemonError::OwnProgramUnknown { source })?;
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
+        let niceness_threshold_was_on_record = daemon_record.niceness_threshold().is_some();
         let niceness_threshold =
             daemon_record.keep_the_least_niceness_threshold(lowered_priority.niceness)?;
         let keepers_of_the_earlier_daemon = KeepersOfTheEarlierDaemon::ended_by_their_notes(
@@ -166,11 +171,19 @@ impl Daemon {
             OpenJournalQuestion::of(events).end_the_survivors_of_a_cleanup_cut_short();
             ProcessesOfTheEarlierDaemon::recorded_in(events).end_those_that_still_run();
         }
+        let launched_processes = LaunchedProcesses::with_the_niceness_threshold(niceness_threshold);
+        let an_earlier_daemon_worked_here =
+            niceness_threshold_was_on_record || !events_of_the_earlier_daemon.is_empty();
+        if an_earlier_daemon_worked_here {
+            launched_processes.go_on_after_an_earlier_daemon();
+        }
+        let unknown_processes = names_of_the_unknown(&launched_processes.left_processes());
         let earlier_daemon = EarlierDaemon::recorded_in(
             &events_of_the_earlier_daemon,
             daemon_record.accepted_settings(),
             projects_without_a_journal(&settings, &journals),
             keepers_of_the_earlier_daemon.agents,
+            unknown_processes.clone(),
         );
         let settings_on_the_disk = SettingsOnTheDisk {
             shared_config,
@@ -196,14 +209,15 @@ impl Daemon {
             shared_config,
             accepted_files,
             files_question,
-            at_work_since_the_last_look: BTreeSet::new(),
+            processes_question: None,
+            at_work_since_the_last_look: unknown_processes.clone(),
             next_look_at_the_files: Instant::now(),
             data_directory,
             daemon_record,
             journals,
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
-            launched_processes: LaunchedProcesses::with_the_niceness_threshold(niceness_threshold),
+            launched_processes,
             tasks: BTreeMap::new(),
             copy_term_watch: CopyTermWatch::default(),
             settings_histories: BTreeMap::new(),
@@ -221,9 +235,11 @@ impl Daemon {
         let every_project = daemon.projects_new_in(&daemon.settings)?;
         daemon.take_over(every_project);
         daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true }, None)?;
-        for note in &keepers_of_the_earlier_daemon.lost {
-            daemon.record_the_lost_keeper(note)?;
-        }
+        daemon.ask_about_the_lost_keepers(
+            keepers_of_the_earlier_daemon.lost,
+            &events_of_the_earlier_daemon,
+        )?;
+        daemon.record_the_unknown_processes(unknown_processes)?;
         for event in &events_about_the_settings {
             daemon.record_in_every_journal(event, None)?;
         }

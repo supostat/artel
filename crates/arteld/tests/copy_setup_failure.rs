@@ -8,6 +8,7 @@ use artel_proto::{
     AttentionOption, AttentionReason, ChosenAnswer, CopyScript, EventKind, StepProgress,
     TaskOutcome,
 };
+use daemon_stage::Place;
 use task_client::{
     client_with_the_project, created_task, only_attention_item, refusal_of, soon, task_of,
 };
@@ -92,6 +93,7 @@ async fn failed_setup_is_shown_to_the_human_with_its_output_and_no_turn_starts()
 
 #[tokio::test]
 async fn answer_retry_runs_setup_again_in_the_same_copy_and_the_first_turn_starts() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage();
     stage.write_project_config(FAILING_SETUP);
     let mut client = client_with_the_project(&stage).await;
@@ -302,6 +304,7 @@ async fn setup_does_not_outlive_the_daemon() {
 
 #[tokio::test]
 async fn task_whose_setup_the_restart_interrupted_goes_on_in_the_same_copy() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with_endless_setup();
     let mut client = client_with_the_project(&stage).await;
     created_task(&mut client, "feature").await;

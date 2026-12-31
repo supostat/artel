@@ -6,7 +6,7 @@ use artel_proto::{
     AttentionReason, BranchLag, ChosenAnswer, Event, EventKind, OperatorClient, ShownBranch,
     SyncMethod, TaskAddress, TaskOutcome,
 };
-use daemon_stage::git;
+use daemon_stage::{Place, git};
 use task_client::{
     client_after_a_restart, client_with_the_project, created_task, only_attention_item, soon,
 };
@@ -190,6 +190,7 @@ async fn approval_burnt_by_a_conflict_is_asked_for_again_and_the_accepted_lag_is
 
 #[tokio::test]
 async fn question_about_the_lag_survives_a_restart_and_the_sync_takes_in_the_main_branch_of_now() {
+    let _place = Place::on_its_own();
     let mut stage = stage_that_asks_about_the_lag();
     let mut client = client_with_the_project(&stage).await;
     let task = created_task(&mut client, "feature").await;

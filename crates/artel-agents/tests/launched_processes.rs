@@ -23,7 +23,8 @@ use jiff::SignedDuration;
 use kept_agent::{KeptAgent, is_alive};
 use nix::unistd::{getpgid, getsid};
 use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, getpriority_process, kill_process, waitid,
+    Pid, Signal, WaitId, WaitIdOptions, getpriority_process, kill_process, setpriority_process,
+    waitid,
 };
 use tempfile::TempDir;
 
@@ -58,6 +59,11 @@ perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 600 > /dev/null 2>&1 &
 echo $! > stranger.pid
 ";
 
+const STRANGER_IN_THE_SESSION_OF_THE_TEST: &str = "
+sleep 600 > /dev/null 2>&1 &
+echo $! > stranger.pid
+";
+
 const STRANGER_THAT_LEADS_A_SESSION_LATER: &str = "
 perl -MPOSIX -e '
   select(undef, undef, undef, 0.01) until -e \"lead-a-session\";
@@ -84,6 +90,14 @@ perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '
     wait
   ) &
   echo $! > server.pid
+' > /dev/null 2>&1 &
+";
+
+const STRANGER_BESIDE_AN_ENDED_PARENT: &str = "
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '
+  echo $$ > leader.pid
+  (sleep 600 & echo $! > stranger.pid)
+  exec sleep 600
 ' > /dev/null 2>&1 &
 ";
 
@@ -205,6 +219,15 @@ impl ProcessesOfTheTest {
 
     fn origin_of(&self, pid: u32) -> ProcessOrigin {
         self.launched_processes.origin_of(pid)
+    }
+
+    fn left_among(&self, pids: &[u32]) -> Vec<u32> {
+        self.launched_processes
+            .left_processes()
+            .into_iter()
+            .map(|process| process.pid)
+            .filter(|pid| pids.contains(pid))
+            .collect()
     }
 
     fn owners_at_work(&self) -> Vec<LaunchOwner> {
@@ -516,6 +539,121 @@ fn lowered_priority_tells_only_about_a_process_nothing_else_tells_about() {
     ] {
         assert_eq!(processes.origin_of(process), origin);
     }
+}
+
+#[test]
+fn only_a_process_as_nice_as_the_threshold_that_leads_its_session_is_left() {
+    let own_niceness = getpriority_process(None).unwrap();
+
+    for (niceness_threshold, is_left) in [
+        (own_niceness + 1, false),
+        (own_niceness, true),
+        (own_niceness - 1, true),
+    ] {
+        let processes = ProcessesOfTheTest::beside_the_niceness_threshold(niceness_threshold);
+        let stranger = processes.stranger(STRANGER_THAT_LEADS_A_SESSION);
+        wait_until("the stranger to lead its session", || {
+            session_of(stranger) == stranger
+        });
+        assert!(processes.left_among(&[stranger]).is_empty());
+
+        processes.launched_processes.go_on_after_an_earlier_daemon();
+
+        let expected = if is_left { vec![stranger] } else { Vec::new() };
+        assert_eq!(processes.left_among(&[stranger]), expected);
+    }
+}
+
+#[test]
+fn orphan_beside_a_living_leader_of_its_session_is_left_only_when_the_leader_is_as_nice() {
+    let own_niceness = getpriority_process(None).unwrap();
+    let processes = ProcessesOfTheTest::beside_the_niceness_threshold(own_niceness + 1);
+    processes.launched_processes.go_on_after_an_earlier_daemon();
+    let stranger = processes.stranger(STRANGER_BESIDE_AN_ENDED_PARENT);
+    let leader = processes.pid_in("leader.pid");
+    assert_eq!(session_of(stranger), leader);
+    let both = [stranger, leader];
+
+    setpriority_process(Some(process_id(stranger)), own_niceness + 1).unwrap();
+    assert!(processes.left_among(&both).is_empty());
+
+    setpriority_process(Some(process_id(leader)), own_niceness + 1).unwrap();
+    let mut left = processes.left_among(&both);
+    left.sort_unstable();
+    let mut expected = both;
+    expected.sort_unstable();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn orphan_that_outlived_the_leader_of_its_session_is_left_only_when_it_is_as_nice() {
+    let own_niceness = getpriority_process(None).unwrap();
+    let processes = ProcessesOfTheTest::beside_the_niceness_threshold(own_niceness + 1);
+    processes.launched_processes.go_on_after_an_earlier_daemon();
+    let (_, mut leader) = processes
+        .shell("sh", ORPHAN_IN_THE_GROUP_OF_ITS_PARENT)
+        .start_a_session()
+        .unwrap();
+    leader.wait().unwrap();
+    let orphan = processes.pid_in("orphan.pid");
+    assert!(processes.left_among(&[orphan]).is_empty());
+
+    setpriority_process(Some(process_id(orphan)), own_niceness + 1).unwrap();
+
+    assert_eq!(processes.left_among(&[orphan]), [orphan]);
+}
+
+#[test]
+fn orphan_in_the_session_arteld_itself_was_started_in_is_not_left() {
+    let processes =
+        ProcessesOfTheTest::beside_the_niceness_threshold(getpriority_process(None).unwrap());
+    processes.launched_processes.go_on_after_an_earlier_daemon();
+
+    let stranger = processes.stranger(STRANGER_IN_THE_SESSION_OF_THE_TEST);
+
+    assert_eq!(session_of(stranger), session_of(std::process::id()));
+    assert!(processes.left_among(&[stranger]).is_empty());
+}
+
+#[test]
+fn process_of_a_launch_is_left_only_when_the_launch_is_unknown() {
+    let own_niceness = getpriority_process(None).unwrap();
+    let processes = ProcessesOfTheTest::beside_the_niceness_threshold(own_niceness);
+    let stranger = processes.stranger(STRANGER_THAT_LEADS_A_SESSION);
+    wait_until("the stranger to lead its session", || {
+        session_of(stranger) == stranger
+    });
+
+    processes.launch_to_the_end(&gate_of_a_task(1), "sh", ORPHAN_IN_THE_GROUP_OF_ITS_PARENT);
+    let orphan = processes.pid_in("orphan.pid");
+    let both = [stranger, orphan];
+
+    assert_eq!(processes.left_among(&both), [stranger]);
+
+    processes.record(&gate_of_a_task(2), leader_with_its_start(stranger));
+    assert!(processes.left_among(&both).is_empty());
+
+    let another_arteld = ProcessesOfTheTest::beside_the_niceness_threshold(own_niceness);
+    another_arteld
+        .launched_processes
+        .go_on_after_an_earlier_daemon();
+    let mut left = another_arteld.left_among(&both);
+    left.sort_unstable();
+    let mut expected = both;
+    expected.sort_unstable();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn process_whose_parent_runs_is_not_left() {
+    let processes =
+        ProcessesOfTheTest::beside_the_niceness_threshold(getpriority_process(None).unwrap());
+    processes.launched_processes.go_on_after_an_earlier_daemon();
+
+    let stranger = processes.stranger(STRANGER_BESIDE_THE_LEADER_OF_ITS_SESSION);
+    let leader = processes.pid_in("leader.pid");
+
+    assert_eq!(processes.left_among(&[stranger, leader]), [leader]);
 }
 
 #[test]

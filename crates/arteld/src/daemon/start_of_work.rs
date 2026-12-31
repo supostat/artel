@@ -17,6 +17,8 @@ impl Daemon {
             }
         } else if self.waits_for_an_answer_about_files(project) {
             StartOfWork::WaitsForAnAnswerAboutFiles
+        } else if self.waits_for_an_answer_about_processes(project) {
+            StartOfWork::WaitsForAnAnswerAboutProcesses
         } else {
             StartOfWork::Allowed
         }
@@ -47,6 +49,11 @@ impl Daemon {
             }
             StartOfWork::WaitsForAnAnswerAboutTheJournal { .. } => {
                 Err(DaemonError::ProjectWaitsForAnAnswerAboutTheJournal {
+                    project: project.to_owned(),
+                })
+            }
+            StartOfWork::WaitsForAnAnswerAboutProcesses => {
+                Err(DaemonError::ProjectWaitsForAnAnswerAboutProcesses {
                     project: project.to_owned(),
                 })
             }

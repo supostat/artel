@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use sysinfo::Pid;
 
 use super::process_lineage::ProcessLineage;
+use super::processes_left_behind::ProcessesLeftBehind;
 use super::running_processes::{running_processes, session_of};
-use super::{LaunchOwner, ProcessOrigin, SessionLeader, StartsASession};
+use super::{LaunchOwner, LeftProcess, ProcessOrigin, SessionLeader, StartsASession};
 
 const LOOKS_THAT_CATCH_A_PROCESS_REPLACED_BY_ITS_CHILD: usize = 2;
 
@@ -28,6 +29,7 @@ struct Launches {
     by_session: HashMap<u32, Launch>,
     owners_of_the_ended: BTreeSet<LaunchOwner>,
     are_over: bool,
+    may_have_left_somebody: bool,
 }
 
 struct Launch {
@@ -42,6 +44,7 @@ impl Launcher {
             return Err(io::Error::other("arteld is stopping and starts no process"));
         }
         let (leader, child) = command.start_a_session()?;
+        launches.may_have_left_somebody = true;
         launches.by_session.insert(
             leader.pid,
             Launch {
@@ -59,6 +62,24 @@ impl LaunchedProcesses {
             launches: Arc::default(),
             niceness_threshold,
         }
+    }
+
+    pub fn go_on_after_an_earlier_daemon(&self) {
+        self.launches().may_have_left_somebody = true;
+    }
+
+    pub fn left_processes(&self) -> Vec<LeftProcess> {
+        let launches = self.launches_with_processes();
+        if !launches.may_have_left_somebody {
+            return Vec::new();
+        }
+        (0..LOOKS_THAT_CATCH_A_PROCESS_REPLACED_BY_ITS_CHILD)
+            .map(|_look| {
+                ProcessesLeftBehind::seen_now(self.niceness_threshold)
+                    .except_those_under(|leader| launches.by_session.contains_key(&leader))
+            })
+            .find(|left| !left.is_empty())
+            .unwrap_or_default()
     }
 
     pub fn launcher_for(&self, owner: LaunchOwner) -> Launcher {

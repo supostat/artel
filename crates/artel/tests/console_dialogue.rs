@@ -9,7 +9,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::Event;
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use jiff::{SignedDuration, Timestamp};
 use journal_in_the_past::leave_without_the_daemon_for;
 use task_console::{artel, arteld, printed_by};
@@ -263,6 +263,7 @@ fn listed_copies(stage: &TaskStage) -> String {
 
 #[test]
 fn list_of_the_copies_names_the_date_of_a_removal_and_what_keeps_a_copy() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with_a_closed_task("");
     let repository = stage.repository();
     let copy = stage.copy_directory();
@@ -322,6 +323,7 @@ fn list_of_the_copies_names_the_date_of_a_removal_and_what_keeps_a_copy() {
 
 #[test]
 fn date_of_a_removal_leaves_an_hour_after_the_term_was_written() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with_a_closed_task("");
     leave_without_the_daemon_for(3 * SECONDS_IN_A_DAY, &mut stage);
 

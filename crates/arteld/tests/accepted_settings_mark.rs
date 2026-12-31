@@ -10,7 +10,7 @@ use std::path::Path;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::settings::SharedConfig;
 use artel_proto::{Event, EventKind, ListedAttention, Occurrence, OperatorClient};
-use daemon_stage::{DaemonStage, git, write};
+use daemon_stage::{DaemonStage, Place, git, write};
 use forged_lines::directory_of_the_journal;
 use living_agent::{
     CONFIG_OF_THE_PROJECT, LONGER_GATE, NEIGHBOUR, SOMEBODY_HIDDEN, StageWithALivingAgent,
@@ -131,6 +131,7 @@ async fn mark_tells_about_an_added_project() {
 
 #[tokio::test]
 async fn mark_tells_what_was_accepted_at_the_start() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     living.stage.stop_daemon();
     living.write(CONFIG_OF_THE_PROJECT, LONGER_GATE);
@@ -213,6 +214,7 @@ async fn verified_journal_is_believed_when_the_mark_is_older() {
 
 #[tokio::test]
 async fn mark_is_believed_when_the_journal_of_a_removed_project_is_older() {
+    let _place = Place::on_its_own();
     let (mut living, mut client) = StageWithALivingAgent::between_its_turns().await;
     living.leave_the_project_out_of_the_shared_config();
     accept_the_changed_files(&mut client).await;
@@ -248,6 +250,7 @@ async fn mark_is_believed_when_the_journal_of_a_removed_project_is_older() {
 
 #[tokio::test]
 async fn journal_without_the_accepted_shared_config_does_not_tell_that_there_was_none() {
+    let _place = Place::on_its_own();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
     let journal_that_appeared = directory_of_the_journal(&living.stage, WRITTEN_AFTER_THE_PROJECT);
     write(&journal_that_appeared.join("2020-01-01.jsonl"), "");
@@ -286,6 +289,7 @@ async fn journal_without_the_accepted_shared_config_does_not_tell_that_there_was
 
 #[tokio::test]
 async fn project_hidden_beside_the_verified_journal_of_a_neighbour_is_put_back_by_revert() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
 
     living
@@ -295,6 +299,7 @@ async fn project_hidden_beside_the_verified_journal_of_a_neighbour_is_put_back_b
 
 #[tokio::test]
 async fn only_project_hidden_with_its_journal_is_put_back_by_revert() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (mut living, _client) = StageWithALivingAgent::between_its_turns().await;
 
     living
@@ -304,6 +309,7 @@ async fn only_project_hidden_with_its_journal_is_put_back_by_revert() {
 
 #[tokio::test]
 async fn hidden_project_can_only_be_accepted_when_git_lost_the_accepted_shared_config() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.kill_daemon();
     living.hide_the_project_and_change_the_template();
@@ -335,6 +341,7 @@ async fn hidden_project_can_only_be_accepted_when_git_lost_the_accepted_shared_c
 
 #[tokio::test]
 async fn clean_stop_in_the_verified_journal_of_a_neighbour_leaves_nobody_hidden() {
+    let _place = Place::on_its_own();
     let mut living = StageWithALivingAgent::beside_a_neighbour().await;
     living.stage.stop_daemon();
     living.hide_the_project_and_change_the_template();
@@ -347,6 +354,7 @@ async fn clean_stop_in_the_verified_journal_of_a_neighbour_leaves_nobody_hidden(
 
 #[tokio::test]
 async fn shared_config_that_appeared_after_the_accepted_absence_needs_no_question() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = DaemonStage::new(env!("CARGO_BIN_EXE_arteld"));
     let default_data_directory = stage.home_directory().join(".local/share/artel");
     fs::remove_file(stage.shared_config_file()).unwrap();

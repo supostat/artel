@@ -2,6 +2,7 @@ mod accepted_settings;
 mod daemon_record_error;
 mod keeper_note;
 mod keeper_notes;
+mod lost_keeper_notes;
 mod record_file;
 
 use std::ffi::OsString;
@@ -16,6 +17,7 @@ pub use accepted_settings::AcceptedSettings;
 pub use daemon_record_error::DaemonRecordError;
 pub use keeper_note::KeeperNote;
 pub use keeper_notes::KeeperNotes;
+pub use lost_keeper_notes::LostKeeperNotes;
 pub(crate) use record_file::RecordFile;
 
 pub const NICENESS_ADDED_BY_ARTELD: i32 = 6;

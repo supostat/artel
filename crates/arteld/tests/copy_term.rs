@@ -15,7 +15,7 @@ use artel_proto::{
 use client_after_a_while::{
     client_after_seconds_without_the_daemon, client_of_the_stopped_daemon_started_after,
 };
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use jiff::{SignedDuration, Timestamp};
 use task_client::{client_with_the_project, created_task, refusal_of, soon};
 use task_stage::{PROJECT, TASK_TITLE, TaskStage, events_named, wait_until};
@@ -259,6 +259,7 @@ fn wait_until_the_daemon_rests(stage: &TaskStage) {
 
 #[tokio::test]
 async fn copies_of_tasks_closed_before_the_key_was_written_go_when_their_days_are_over() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
@@ -298,6 +299,7 @@ async fn copies_of_tasks_closed_before_the_key_was_written_go_when_their_days_ar
 
 #[tokio::test]
 async fn copy_goes_at_its_date_without_a_restart_and_without_a_command() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
@@ -390,6 +392,7 @@ fn busy_with_the_removal_of(task: u64) -> String {
 
 #[tokio::test]
 async fn copies_go_one_by_one_and_the_daemon_answers_meanwhile() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     stage.write_project_config(ONE_DAY);
     let mut client = client_with_the_project(&stage).await;
@@ -477,6 +480,7 @@ async fn removal_cut_by_a_stop_of_the_daemon_is_recorded_at_the_next_start() {
 
 #[tokio::test]
 async fn removal_cut_by_a_stop_is_recorded_even_when_the_key_is_gone_by_the_next_start() {
+    let _place = Place::on_its_own();
     assert_eq!(
         removal_recorded_after_a_kill_and_a_start_with(NO_TERM).await,
         [RemovedCopy {
@@ -538,6 +542,7 @@ async fn copy_that_cannot_go_names_its_reason_once_until_the_reason_changes() {
 
 #[tokio::test]
 async fn copy_whose_teardown_failed_stays_until_the_human_deletes_it() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     stage.write_project_config("[worktree]\nteardown = [\"exit 3\"]\n");
     let mut client = client_with_the_project(&stage).await;
@@ -576,6 +581,7 @@ async fn copy_whose_teardown_failed_stays_until_the_human_deletes_it() {
 
 #[tokio::test]
 async fn broken_config_keeps_the_copies_of_its_own_project_only() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     const OTHER_PROJECT: &str = "api";
     let config_of_the_other_project = format!("projects/{OTHER_PROJECT}/config.toml");
     let mut stage = stage();
@@ -621,6 +627,7 @@ async fn broken_config_keeps_the_copies_of_its_own_project_only() {
 
 #[tokio::test]
 async fn key_written_into_a_running_daemon_leaves_an_hour_that_a_restart_does_not_prolong() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
@@ -647,6 +654,7 @@ async fn key_written_into_a_running_daemon_leaves_an_hour_that_a_restart_does_no
 
 #[tokio::test]
 async fn key_written_while_the_daemon_is_stopped_counts_its_hour_from_the_start() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;
@@ -669,6 +677,7 @@ async fn key_written_while_the_daemon_is_stopped_counts_its_hour_from_the_start(
 
 #[tokio::test]
 async fn key_written_while_the_daemon_looks_at_the_settings_leaves_its_hour_too() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage();
     let mut client = client_with_the_project(&stage).await;
     closed_task(&stage, &mut client).await;

@@ -13,7 +13,7 @@ use artel_proto::{
     AnsweredAttention, AttentionOption, AttentionReason, AttentionSubject, ChoiceAboutFiles,
     ChosenAnswer, EventKind, ListedAttention, OperatorClient,
 };
-use daemon_stage::git;
+use daemon_stage::{Place, git};
 use living_agent::{
     AGENT_AT_WORK, CONFIG_OF_THE_PROJECT, LONGER_GATE, PLAN_WITH_A_SERVER, StageWithALivingAgent,
     TEMPLATE, asked,
@@ -77,6 +77,7 @@ fn printed_by_the_shown(command: &str) -> String {
 
 #[tokio::test]
 async fn settings_changed_by_the_agent_have_no_force_until_the_human_accepts_them() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (living, mut client) = StageWithALivingAgent::with_an_agent_that_runs(
         "printf '[gate]\\ntimeout = \"5m\"\\n' > ../../config.toml",
     )
@@ -322,6 +323,7 @@ async fn removed_file_and_a_file_replaced_by_a_link_come_back_as_they_were_accep
 
 #[tokio::test]
 async fn server_left_by_a_gate_is_at_work_until_a_look_sees_its_end() {
+    let _place = Place::on_its_own();
     let (stage, mut client) = stage_with_a_turn_that_lasts_until_a_file(PLAN_WITH_A_SERVER).await;
     let file_with_the_pid = stage.copy_directory().with_file_name("server.pid");
     let_the_turn_end(&stage);
@@ -403,6 +405,7 @@ async fn change_is_found_before_the_events_of_the_report_that_follows_it() {
 
 #[tokio::test]
 async fn change_made_during_a_readiness_check_is_found_before_its_next_event() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = ReadinessStage::new();
     stage.describe_the_gate(&["hold gate"]);
     let mut client = client_with_the_project(&stage.tasks).await;
@@ -433,6 +436,7 @@ async fn change_made_during_a_readiness_check_is_found_before_its_next_event() {
 
 #[tokio::test]
 async fn change_made_right_before_the_stop_is_found() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (mut stage, _client) = stage_with_a_turn_that_lasts_until_a_file(PLAN).await;
 
     stage.write_project_config(LONGER_GATE);
@@ -683,6 +687,7 @@ async fn question_is_recorded_in_every_project_and_names_the_projects_that_wait(
 
 #[tokio::test]
 async fn only_an_option_of_the_open_question_is_an_answer() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let (living, mut client) = StageWithALivingAgent::between_its_turns().await;
     let nothing_is_asked = refusal_of(answered(&mut client, 1, accept()).await);
     living.add_to_the_shared_config("# waits\n");

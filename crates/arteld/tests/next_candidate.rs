@@ -10,6 +10,7 @@ use artel_proto::{ChosenAnswer, Event, EventKind, ProviderFailure};
 use client_after_a_while::{
     client_after_seconds_without_the_daemon, client_of_the_stopped_daemon_started_after,
 };
+use daemon_stage::Place;
 use task_client::{client_with_the_project, created_task, only_attention_item, soon};
 use task_stage::{ScriptedAgent, TaskStage, events_named};
 
@@ -178,6 +179,7 @@ async fn stand_in_that_does_not_start_is_followed_by_a_pause_and_the_first_candi
 
 #[tokio::test]
 async fn agent_of_a_begun_step_that_does_not_start_is_replaced_only_by_the_human() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = stage_with(
         agent_playing(FIRST_AGENT, "provider-unavailable-after-a-tool-call"),
         agent_playing(SECOND_AGENT, "step-done"),

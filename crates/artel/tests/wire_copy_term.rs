@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use artel_proto::Event;
-use daemon_stage::git;
+use daemon_stage::{Place, git};
 use jiff::{SignedDuration, Timestamp};
 use journal_in_the_past::leave_without_the_daemon_for;
 use task_console::{arteld, printed_by};
@@ -53,6 +53,7 @@ fn holds(file: &Path, contents: &str) -> bool {
 
 #[test]
 fn copies_go_by_their_term_and_the_changes_of_an_abandoned_task_come_back() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let mut stage = TaskStage::with_one_agent(arteld(), "copy-term");
     stage.write_workflow("feature", FEATURE);
     printed_by(

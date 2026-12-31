@@ -6,7 +6,7 @@ use std::fs;
 use std::future::Future;
 
 use artel_proto::{ClientError, EventKind, ListedProject, OperatorClient};
-use daemon_stage::{DaemonStage, LONGEST_WAIT, git};
+use daemon_stage::{DaemonStage, LONGEST_WAIT, Place, git};
 use sha2::{Digest, Sha256};
 use task_client::{
     accept_the_changed_files, answer_about_the_files, client_with_the_project, created_task, soon,
@@ -128,6 +128,7 @@ async fn an_edit_in_the_data_directory_is_committed_and_recorded_before_the_next
 
 #[tokio::test]
 async fn every_event_of_the_daemon_carries_the_revision_the_settings_had_when_it_was_written() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage();
     let daemon = stage.start_daemon();
     let revision_at_the_start = stage.data_revision();
@@ -182,6 +183,7 @@ async fn operations_between_which_nothing_changed_write_no_event_and_no_commit()
 
 #[tokio::test]
 async fn an_edit_left_while_the_daemon_was_down_is_committed_and_recorded_at_the_start() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage();
     let daemon = stage.start_daemon();
     register(&stage, "demo").await;

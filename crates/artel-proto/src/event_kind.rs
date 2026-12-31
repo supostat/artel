@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ChoiceAboutFiles,
-    ContinuedTask, CopyProblem, CopyScript, FinishedSync, MessageDelivery, PermissionOption,
-    PlannedRuns, ProviderFailure, QuickPoints, ReadinessCancellation, RestorePoint, RunPoints,
-    SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskAddress, TaskFinish,
-    TaskOutcome, TaskStep, UnverifiedJournalReason, WrittenRemark,
+    ChoiceAboutProcesses, ContinuedTask, CopyProblem, CopyScript, FinishedSync, MessageDelivery,
+    PermissionOption, PlannedRuns, ProviderFailure, QuickPoints, ReadinessCancellation,
+    RestorePoint, RunPoints, SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy,
+    TaskAddress, TaskFinish, TaskOutcome, TaskStep, UnverifiedJournalReason, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +158,14 @@ pub enum EventKind {
         pid: u32,
         started_at: Timestamp,
         kept_task: TaskAddress,
+    },
+    UnknownProcessesFound {
+        processes: Vec<String>,
+    },
+    LeftProcessesDecided {
+        choice: ChoiceAboutProcesses,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ended: Vec<u32>,
     },
     AgentCapabilities {
         load_session: bool,

@@ -3,6 +3,7 @@ pub enum StartOfWork {
     Allowed,
     WaitsForAnAnswerAboutFiles,
     WaitsForAnAnswerAboutTheJournal { found: u64 },
+    WaitsForAnAnswerAboutProcesses,
 }
 
 impl StartOfWork {

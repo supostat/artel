@@ -128,6 +128,11 @@ pub enum DaemonError {
         #[source]
         refusal: AnswerRefusal,
     },
+    #[error("the processes: {refusal}")]
+    ProcessesAnswer {
+        #[source]
+        refusal: AnswerRefusal,
+    },
     #[error("the shared config waits for your answer: look at it with `artel attention list`")]
     SharedConfigWaitsForAnAnswer,
     #[error(
@@ -140,6 +145,11 @@ pub enum DaemonError {
          cannot verify: look at it with `artel attention list`"
     )]
     ProjectWaitsForAnAnswerAboutTheJournal { project: String },
+    #[error(
+        "project `{project}` starts no new work until you answer about the processes of an agent \
+         whose keeper was killed: look at them with `artel attention list`"
+    )]
+    ProjectWaitsForAnAnswerAboutProcesses { project: String },
     #[error("config of the project: {0}")]
     CopySettings(#[from] CopySettingsError),
     #[error(transparent)]
@@ -280,9 +290,11 @@ impl DaemonError {
                 | Self::TaskCommand(_)
                 | Self::JournalAnswer { .. }
                 | Self::SettingsAnswer { .. }
+                | Self::ProcessesAnswer { .. }
                 | Self::SharedConfigWaitsForAnAnswer
                 | Self::ProjectWaitsForAnAnswerAboutFiles { .. }
                 | Self::ProjectWaitsForAnAnswerAboutTheJournal { .. }
+                | Self::ProjectWaitsForAnAnswerAboutProcesses { .. }
                 | Self::CopySettings(_)
                 | Self::Copy(
                     CopyError::CheckpointNotFound { .. }

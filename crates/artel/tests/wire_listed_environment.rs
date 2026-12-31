@@ -11,6 +11,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
+use daemon_stage::Place;
 use recorded_environments::{
     recorded_environments, write_the_program_that_records_its_environment,
 };
@@ -132,6 +133,7 @@ fn assert_no_value_in(place: &str, text: &str) {
 
 #[test]
 fn a_project_is_led_from_a_gate_without_its_variable_to_a_task_whose_every_command_has_it() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_whose_daemon_knows_both_variables();
     let registration = printed_by(&stage, &REGISTER);
 

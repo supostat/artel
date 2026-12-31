@@ -10,7 +10,7 @@ use artel_proto::{
     Event, EventKind, VARIABLE_WITH_THE_NAME_OF_THE_AGENT,
     VARIABLE_WITH_THE_PATH_OF_THE_STACK_STATE,
 };
-use daemon_stage::write;
+use daemon_stage::{Place, write};
 use recorded_environments::{
     recorded_environments, write_the_program_that_records_its_environment,
 };
@@ -189,6 +189,7 @@ fn recording_commands(stage: &TaskStage) -> Vec<String> {
 
 #[tokio::test]
 async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     stage.write_project_config(EVERY_COMMAND_RECORDS_ITS_ENVIRONMENT);
     stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
@@ -221,6 +222,7 @@ async fn every_command_of_a_task_gets_the_listed_environment_and_nothing_else() 
 
 #[tokio::test]
 async fn command_that_saves_the_stack_gets_the_listed_environment_and_the_place_of_the_state() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     stage.write_project_config(&EVERY_COMMAND_RECORDS_ITS_ENVIRONMENT.replace(
         "[worktree]\n",
@@ -265,6 +267,7 @@ async fn command_that_saves_the_stack_gets_the_listed_environment_and_the_place_
 
 #[tokio::test]
 async fn every_command_of_a_readiness_check_gets_the_listed_environment_and_nothing_else() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("hold");
     stage
         .stage
@@ -304,6 +307,7 @@ async fn every_command_of_a_readiness_check_gets_the_listed_environment_and_noth
 
 #[tokio::test]
 async fn variable_listed_after_a_red_gate_reaches_the_next_one() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     stage.write_workflow("feature", STEP_THAT_NEEDS_THE_LISTED_VARIABLE);
 
@@ -344,6 +348,7 @@ async fn variable_listed_after_a_red_gate_reaches_the_next_one() {
 
 #[tokio::test]
 async fn failed_setup_and_teardown_name_only_the_variables_of_their_failed_command() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("single_turn");
     stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
     stage.write_project_config(
@@ -380,6 +385,7 @@ async fn failed_setup_and_teardown_name_only_the_variables_of_their_failed_comma
 
 #[tokio::test]
 async fn command_and_setup_stopped_by_the_human_get_no_hint() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     let gate = long_command_that_names_the_listed_variable(&stage, "gate-runs");
     write_a_step_with_the_gate(&stage, &gate);
@@ -415,6 +421,7 @@ async fn command_and_setup_stopped_by_the_human_get_no_hint() {
 
 #[tokio::test]
 async fn command_stopped_at_its_time_limit_gets_the_hint() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     let gate = long_command_that_names_the_listed_variable(&stage, "gate-runs");
     write_a_step_with_the_gate(&stage, &gate);
@@ -434,6 +441,7 @@ async fn command_stopped_at_its_time_limit_gets_the_hint() {
 
 #[tokio::test]
 async fn hint_ends_the_output_in_a_readiness_report_and_changes_no_failed_test() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("hold");
     let prints_a_failed_test = "printf 'failures:\\n    adds\\n\\n\
          test result: FAILED. 0 passed; 1 failed;\\nno DATABASE_URL'; exit 1";
@@ -483,6 +491,7 @@ async fn hint_ends_the_output_in_a_readiness_report_and_changes_no_failed_test()
 
 #[tokio::test]
 async fn variable_listed_between_two_tasks_reaches_the_agent_of_the_second_one() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     let stage = stage_with("three_turns");
     stage.write_workflow("feature", STEP_THAT_RECORDS_ITS_ENVIRONMENT);
     let mut client = client_with_the_project(&stage).await;

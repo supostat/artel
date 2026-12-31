@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub(crate) fn replace_the_file(
     directory: &Path,
-    name: &str,
+    name: impl AsRef<Path>,
     content: &[u8],
     permissions: u32,
 ) -> io::Result<File> {

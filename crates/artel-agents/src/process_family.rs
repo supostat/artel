@@ -31,25 +31,7 @@ impl ProcessFamily {
             })
             .map(|(process, _)| *process)
             .collect();
-        let mut newest_generation: HashSet<Pid> = joined
-            .iter()
-            .copied()
-            .filter(|process| !seen_processes[process].is_a_child_of_any(&joined))
-            .collect();
-        let mut members: HashSet<Pid> = HashSet::new();
-        let mut parents_first = Vec::new();
-        while !newest_generation.is_empty() {
-            members.extend(&newest_generation);
-            parents_first.extend(&newest_generation);
-            newest_generation = seen_processes
-                .iter()
-                .filter(|(process, seen)| {
-                    seen.is_a_child_of_any(&newest_generation) && !members.contains(*process)
-                })
-                .map(|(process, _)| *process)
-                .collect();
-        }
-        parents_first
+        with_their_descendants_parents_first(&joined, &seen_processes)
     }
 
     fn leads_the_session_of(&self, process: &SeenProcess) -> bool {
@@ -62,6 +44,41 @@ impl SeenProcess {
         self.parent
             .is_some_and(|parent| processes.contains(&parent))
     }
+}
+
+pub(crate) fn those_seen_with_their_descendants_parents_first(processes: &[Pid]) -> Vec<Pid> {
+    let seen_processes = seen_processes();
+    let seen = processes
+        .iter()
+        .copied()
+        .filter(|process| seen_processes.contains_key(process))
+        .collect();
+    with_their_descendants_parents_first(&seen, &seen_processes)
+}
+
+fn with_their_descendants_parents_first(
+    processes: &HashSet<Pid>,
+    seen_processes: &HashMap<Pid, SeenProcess>,
+) -> Vec<Pid> {
+    let mut newest_generation: HashSet<Pid> = processes
+        .iter()
+        .copied()
+        .filter(|process| !seen_processes[process].is_a_child_of_any(processes))
+        .collect();
+    let mut members: HashSet<Pid> = HashSet::new();
+    let mut parents_first = Vec::new();
+    while !newest_generation.is_empty() {
+        members.extend(&newest_generation);
+        parents_first.extend(&newest_generation);
+        newest_generation = seen_processes
+            .iter()
+            .filter(|(process, seen)| {
+                seen.is_a_child_of_any(&newest_generation) && !members.contains(*process)
+            })
+            .map(|(process, _)| *process)
+            .collect();
+    }
+    parents_first
 }
 
 pub(crate) fn group_of(process: Pid) -> Option<Pid> {

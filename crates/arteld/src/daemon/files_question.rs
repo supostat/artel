@@ -19,6 +19,7 @@ use crate::accepted_on_record::AcceptedOnRecord;
 use crate::answer_refusal::AnswerRefusal;
 use crate::daemon_error::DaemonError;
 use crate::open_files_question::OpenFilesQuestion;
+use crate::open_processes_question::OpenProcessesQuestion;
 use crate::unverified_journal::UnverifiedJournal;
 use crate::what_was_accepted::WhatWasAccepted;
 
@@ -37,7 +38,8 @@ impl Daemon {
             || !self
                 .launched_processes
                 .nobody_worked_since_the_last_question()
-            || self.projects_with_an_unverified_journal().next().is_some();
+            || self.projects_with_an_unverified_journal().next().is_some()
+            || self.processes_question.is_some();
         if somebody_worked {
             self.look_at_the_files_and_go_on();
         }
@@ -59,10 +61,13 @@ impl Daemon {
 
     pub(super) fn take_in_the_changes_of_the_settings(&mut self) -> Result<bool, DaemonError> {
         let at_work_before_the_look = self.at_work_since_the_last_question();
+        let unknown_processes = self.unknown_processes();
         self.at_work_since_the_last_look
             .extend(at_work_before_the_look);
+        self.at_work_since_the_last_look
+            .extend(unknown_processes.iter().cloned());
         let found = UnacceptedFiles::found_beside(&self.shared_config, &self.accepted_files)?;
-        let mut at_work = mem::take(&mut self.at_work_since_the_last_look);
+        let mut at_work = mem::replace(&mut self.at_work_since_the_last_look, unknown_processes);
         let Some(files) = found else {
             return self.close_the_question_whose_files_came_back();
         };
@@ -72,6 +77,8 @@ impl Daemon {
             return Ok(question.affected_projects() != waited_before);
         }
         self.at_work_since_the_last_look = self.at_work_since_the_last_question();
+        let unknown_processes = self.unknown_processes();
+        self.at_work_since_the_last_look.extend(unknown_processes);
         at_work.extend(self.at_work_since_the_last_look.iter().cloned());
         if at_work.is_empty() {
             let settings_changed = self.accept(files)?;
@@ -93,16 +100,22 @@ impl Daemon {
             .launched_processes
             .owners_at_work_since_the_last_question();
         let hidden = self.projects_with_an_unverified_journal();
+        let without_their_keepers = self
+            .processes_question
+            .as_ref()
+            .map(OpenProcessesQuestion::agents)
+            .unwrap_or_default();
         launched
             .iter()
             .map(LaunchOwner::to_string)
             .chain(hidden.map(|project| UnverifiedJournal::somebody_it_may_hide(project)))
+            .chain(without_their_keepers)
             .collect()
     }
 
     pub(super) fn question_about_the_files(&self) -> Option<ListedAttention> {
         let question = self.files_question.as_ref()?;
-        let waiting = self.projects_that_wait(question);
+        let waiting = self.projects_that_wait(&question.affected_projects());
         let (asked, label_of_the_acceptance) = match question.what_was_accepted() {
             WhatWasAccepted::Known => (
                 format!(
@@ -314,9 +327,8 @@ impl Daemon {
             .map(|revision| revision.commit().to_owned())
     }
 
-    fn projects_that_wait(&self, question: &OpenFilesQuestion) -> String {
-        let affected = question.affected_projects();
-        if affected == AffectedProjects::Every {
+    pub(super) fn projects_that_wait(&self, affected: &AffectedProjects) -> String {
+        if *affected == AffectedProjects::Every {
             return "Every project waits for the answer".to_owned();
         }
         let waiting: Vec<String> = self

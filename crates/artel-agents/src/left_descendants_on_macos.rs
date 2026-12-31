@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 
 use rustix::process::{Pid, getpid};
 
 use super::process_responsibility::ProcessResponsibility;
+use super::running_processes::FIRST_PROCESS;
 
 pub(crate) fn keep_those_left_to_this_process(
     arguments_of_the_replacement: Option<&[OsString]>,
@@ -18,6 +20,13 @@ pub(crate) fn keep_those_left_to_this_process(
             "macOS did not make the keeper responsible for itself",
         )),
     }
+}
+
+pub(crate) fn may_have_adopted(
+    parent: sysinfo::Pid,
+    _only_the_first_process_adopts: &HashSet<sysinfo::Pid>,
+) -> bool {
+    parent.as_u32() == FIRST_PROCESS
 }
 
 pub(crate) fn keeper_of_one_left_behind(process: Pid) -> Option<Pid> {

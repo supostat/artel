@@ -10,7 +10,7 @@ use artel_proto::{
     AttentionReason, BranchLag, ChosenAnswer, Event, EventKind, FinishedSync, OperatorClient,
     SyncMethod, TaskAddress, TaskOutcome,
 };
-use daemon_stage::git;
+use daemon_stage::{Place, git};
 use held_sync::{
     STEP_WITH_A_GATE, let_the_sync_pass, stage_with_a_held_sync, wait_until_the_sync_is_held,
 };
@@ -333,6 +333,7 @@ async fn conflict_that_is_never_resolved_waits_for_the_human_who_can_accept_it()
 
 #[tokio::test]
 async fn sync_cut_short_by_the_restart_is_undone_and_starts_over_from_the_check() {
+    let _place = Place::on_its_own();
     let mut stage = stage_with_a_held_sync("");
     let mut client = client_with_the_project(&stage).await;
     created_task(&mut client, "feature").await;

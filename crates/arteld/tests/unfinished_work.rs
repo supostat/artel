@@ -10,7 +10,7 @@ use artel_proto::{
     OperatorClient, ReviewRemark, SavedWork, TaskAddress, TaskOutcome, UncommittedWork,
 };
 use daemon_stage::raw_connection::{REFUSED, RawConnection};
-use daemon_stage::{git, write};
+use daemon_stage::{Place, git, write};
 use jiff::Timestamp;
 use serde_json::json;
 use task_client::{
@@ -289,6 +289,7 @@ async fn abandoned_task_goes_on_with_its_files_and_its_edit_of_a_test_is_still_s
 
 #[tokio::test]
 async fn files_are_in_place_before_the_setup_unless_the_human_leaves_them_behind() {
+    let _place = Place::of_a_test_that_leaves_no_process();
     for (discard_changes, uncommitted, seen_by_the_setup) in [
         (false, UncommittedWork::CarriedOver, "half of the cursor\n"),
         (
@@ -476,6 +477,7 @@ async fn files_changed_after_the_reopening_keep_the_copy_and_go_on_with_the_next
 
 #[tokio::test]
 async fn files_laid_out_before_a_restart_reach_the_agent_after_it() {
+    let _place = Place::on_its_own();
     let mut stage = StageWithUnfinishedWork::new();
     let mut client = client_with_the_project(&stage.stage).await;
     let abandoned = stage.task_abandoned_half_way(&mut client).await;
@@ -509,6 +511,7 @@ async fn files_laid_out_before_a_restart_reach_the_agent_after_it() {
 
 #[tokio::test]
 async fn takeover_abandoned_right_before_a_stop_of_the_daemon_loses_neither_files_nor_records() {
+    let _place = Place::on_its_own();
     for own_copy_is_left in [true, false] {
         let mut stage = StageWithUnfinishedWork::new();
         let mut client = client_with_the_project(&stage.stage).await;

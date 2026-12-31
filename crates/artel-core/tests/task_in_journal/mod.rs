@@ -134,6 +134,10 @@ impl TaskInJournal {
         self.start_of_work = StartOfWork::WaitsForAnAnswerAboutFiles;
     }
 
+    pub fn ask_the_human_about_the_processes_of_a_lost_agent(&mut self) {
+        self.start_of_work = StartOfWork::WaitsForAnAnswerAboutProcesses;
+    }
+
     pub fn ask_the_human_about_the_journal_of_the_project(&mut self) {
         let found_at = self.next_moment();
         let found = self.record(
@@ -168,6 +172,14 @@ impl TaskInJournal {
     }
 
     pub fn answer_about_the_files_of_the_project(&mut self) -> Vec<Event> {
+        self.go_on_after_the_answer()
+    }
+
+    pub fn answer_about_the_processes_of_a_lost_agent(&mut self) -> Vec<Event> {
+        self.go_on_after_the_answer()
+    }
+
+    fn go_on_after_the_answer(&mut self) -> Vec<Event> {
         self.start_of_work = StartOfWork::Allowed;
         let answered_at = self.next_moment();
         let consequences = self.state.consequences(answered_at, self.start_of_work);

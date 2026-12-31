@@ -11,10 +11,3 @@ setup = "workspace-binaries"
 [[profile.default.overrides]]
 filter = "binary(=wire_provider_failures) | binary(=provider_pause)"
 priority = 100
-
-[test-groups.lost-keepers]
-max-threads = 1
-
-[[profile.default.overrides]]
-filter = "binary(=lost_keeper)"
-test-group = "lost-keepers"

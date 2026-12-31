@@ -1,5 +1,6 @@
 use artel_proto::{
-    AttentionReason, Event, EventKind, MessageDelivery, Occurrence, PermissionOption, StepMode,
+    AttentionReason, ChoiceAboutProcesses, Event, EventKind, MessageDelivery, Occurrence,
+    PermissionOption, StepMode,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -55,6 +56,7 @@ fn every_reason_of_attention_is_written_in_snake_case() {
         (AttentionReason::ForeignLines, "foreign_lines"),
         (AttentionReason::UnverifiedJournal, "unverified_journal"),
         (AttentionReason::UnacceptedFiles, "unaccepted_files"),
+        (AttentionReason::AgentKeeperLost, "agent_keeper_lost"),
     ] {
         let json = written_and_read_back(EventKind::AttentionRaised { reason });
 
@@ -90,6 +92,33 @@ fn answer_to_attention_carries_the_chosen_option_or_a_text() {
             "text": "Возьми курсор из заголовка.",
         })
     );
+}
+
+#[test]
+fn answer_about_the_left_processes_carries_the_choice_and_the_ended_ones() {
+    let ended = written_and_read_back(EventKind::LeftProcessesDecided {
+        choice: ChoiceAboutProcesses::End,
+        ended: vec![4242, 4243],
+    });
+
+    assert_eq!(
+        kind_fields(&ended),
+        json!({ "type": "left_processes_decided", "choice": "end", "ended": [4242, 4243] })
+    );
+    for (choice, written) in [
+        (ChoiceAboutProcesses::Leave, "leave"),
+        (ChoiceAboutProcesses::Continue, "continue"),
+    ] {
+        let json = written_and_read_back(EventKind::LeftProcessesDecided {
+            choice,
+            ended: Vec::new(),
+        });
+
+        assert_eq!(
+            kind_fields(&json),
+            json!({ "type": "left_processes_decided", "choice": written })
+        );
+    }
 }
 
 #[test]

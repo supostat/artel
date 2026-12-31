@@ -66,7 +66,39 @@ fn task_starts_neither_its_copy_nor_a_turn_nor_a_gate_until_the_answer() {
         assert!(task.holds_back_its_only_effect());
         task.accept_the_journal_of_the_project();
         assert!(!task.holds_back_its_only_effect());
+        task.ask_the_human_about_the_processes_of_a_lost_agent();
+        assert!(task.holds_back_its_only_effect());
+        task.answer_about_the_processes_of_a_lost_agent();
+        assert!(!task.holds_back_its_only_effect());
     }
+}
+
+#[test]
+fn agent_that_lost_its_keeper_in_a_turn_is_started_again_only_after_the_answer() {
+    let mut task = task_on_its_last_step();
+    let turn = task.start_the_due_turn();
+    task.ask_the_human_about_the_processes_of_a_lost_agent();
+
+    task.interrupt_turn(turn, "the keeper of the agent was killed");
+    let waits_before_the_answer = task.holds_back_its_only_effect();
+    task.answer_about_the_processes_of_a_lost_agent();
+
+    assert!(waits_before_the_answer);
+    assert!(!task.holds_back_its_only_effect());
+    assert!(matches!(task.only_effect(), Effect::OpenSession(_)));
+}
+
+#[test]
+fn task_closes_by_its_green_gate_before_the_answer_about_the_processes() {
+    let mut task = task_on_its_last_step();
+    task.run_a_turn_with_the_ready_signal_of_the_agent();
+    task.ask_the_human_about_the_processes_of_a_lost_agent();
+
+    task.finish_the_gate(true);
+
+    assert_eq!(task.state().outcome(), Some(TaskOutcome::Done));
+    assert_eq!(task.only_effect(), Effect::FoldCopy);
+    assert!(!task.holds_back_its_only_effect());
 }
 
 #[test]

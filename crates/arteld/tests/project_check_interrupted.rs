@@ -7,7 +7,7 @@ mod task_stage;
 use std::fs;
 
 use artel_proto::{CheckStage, CheckedCopy, EventKind, OperatorClient, ReadinessCancellation};
-use daemon_stage::write;
+use daemon_stage::{Place, write};
 use readiness_stage::{ReadinessStage, STACK_IN_THE_DAEMON};
 use task_client::{
     accept_the_changed_files, client_after_a_restart, client_with_the_project, refusal_of, soon,
@@ -79,6 +79,7 @@ fn assert_nothing_is_left_but_one_cancellation(
 
 #[tokio::test]
 async fn a_stop_in_the_middle_of_the_gate_ends_its_processes_and_tears_the_copy_down() {
+    let _place = Place::on_its_own();
     let stage = ReadinessStage::new();
     stage.tasks.write_project_config(SETUP_AND_TEARDOWN);
     stage.describe_the_gate(&["true"]);
@@ -143,6 +144,7 @@ async fn a_stop_in_the_middle_of_the_second_setup_tears_both_copies_down() {
 
 #[tokio::test]
 async fn while_a_stopped_check_is_torn_down_a_new_one_is_refused() {
+    let _place = Place::on_its_own();
     let stage = ReadinessStage::new();
     stage.tasks.write_project_config(TEARDOWN_THAT_WAITS);
     stage.describe_the_gate(&["hang"]);
@@ -228,6 +230,7 @@ async fn after_a_killed_daemon_the_next_one_ends_the_processes_and_removes_the_c
 
 #[tokio::test]
 async fn the_teardown_after_a_killed_daemon_gets_the_variables_listed_when_the_check_began() {
+    let _place = Place::on_its_own();
     let stage = stage_whose_config_changed_after_the_daemon_was_killed(
         &format!("{TEARDOWN_THAT_NAMES_THE_STACK}\n{LIST_WITH_THE_STACK}"),
         TEARDOWN_THAT_NAMES_THE_STACK,
@@ -257,6 +260,7 @@ async fn the_teardown_after_a_killed_daemon_gets_the_variables_listed_when_the_c
 
 #[tokio::test]
 async fn a_list_written_after_the_daemon_was_killed_does_not_reach_the_teardown() {
+    let _place = Place::on_its_own();
     let stage = stage_whose_config_changed_after_the_daemon_was_killed(
         TEARDOWN_THAT_NAMES_THE_STACK,
         &format!("{TEARDOWN_THAT_NAMES_THE_STACK}\n{LIST_WITH_THE_STACK}"),
@@ -353,6 +357,7 @@ async fn a_config_broken_since_then_does_not_keep_the_copies_from_being_removed(
 
 #[tokio::test]
 async fn a_project_taken_out_of_the_config_ends_its_check_and_loses_the_copies() {
+    let _place = Place::on_its_own();
     let stage = ReadinessStage::new();
     stage.tasks.write_project_config(SETUP_AND_TEARDOWN);
     stage.describe_the_gate(&["hang"]);

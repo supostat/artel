@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod place;
 pub mod raw_connection;
 
 use std::env;
@@ -24,6 +25,8 @@ use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
+pub use place::Place;
+
 pub const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 const DIRECTORY_WITH_A_SHORT_PATH: &str = "/tmp";
@@ -31,6 +34,7 @@ const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 
 pub struct DaemonStage {
     arteld: PathBuf,
+    added_niceness: i32,
     temporary_directory: TempDir,
     acceptance_before_the_first_start: Once,
 }
@@ -48,6 +52,7 @@ impl DaemonStage {
     pub fn new(arteld: impl Into<PathBuf>) -> Self {
         let stage = Self {
             arteld: arteld.into(),
+            added_niceness: Place::added_niceness(),
             temporary_directory: tempfile::Builder::new()
                 .prefix("artel-")
                 .tempdir_in(DIRECTORY_WITH_A_SHORT_PATH)
@@ -324,16 +329,11 @@ impl DaemonStage {
     }
 
     fn daemon_process_with_only(&self, variables: &[(&str, OsString)]) -> Child {
-        self.spawned(Command::new(&self.arteld), variables)
+        self.spawned(self.added_niceness, variables)
     }
 
     fn daemon_process_with_added_niceness(&self, added_niceness: i32) -> Child {
-        let mut command = Command::new("nice");
-        command
-            .arg("-n")
-            .arg(added_niceness.to_string())
-            .arg(&self.arteld);
-        self.spawned(command, &self.variables_of_the_daemon())
+        self.spawned(added_niceness, &self.variables_of_the_daemon())
     }
 
     fn variables_of_the_daemon(&self) -> [(&'static str, OsString); 2] {
@@ -343,10 +343,22 @@ impl DaemonStage {
         ]
     }
 
-    fn spawned(&self, mut arteld: Command, variables: &[(&str, OsString)]) -> Child {
+    fn command_with_added_niceness(&self, added_niceness: i32) -> Command {
+        if added_niceness == 0 {
+            return Command::new(&self.arteld);
+        }
+        let mut command = Command::new("nice");
+        command
+            .arg("-n")
+            .arg(added_niceness.to_string())
+            .arg(&self.arteld);
+        command
+    }
+
+    fn spawned(&self, added_niceness: i32, variables: &[(&str, OsString)]) -> Child {
         self.acceptance_before_the_first_start
             .call_once(|| self.accept_the_settings_on_the_disk());
-        arteld
+        self.command_with_added_niceness(added_niceness)
             .arg("--config-dir")
             .arg(self.config_directory())
             .env_clear()

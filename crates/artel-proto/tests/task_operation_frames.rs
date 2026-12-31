@@ -230,6 +230,15 @@ fn every_task_operation_is_one_json_rpc_line_and_reads_back() {
             json!({"subject": "settings", "attention": 9, "answer": {"option": "accept"}}),
         ),
         (
+            Operation::AttentionAnswer(AttentionAnswer {
+                subject: AttentionSubject::Processes,
+                attention: 11,
+                answer: ChosenAnswer::Option("end".to_owned()),
+            }),
+            "attention.answer",
+            json!({"subject": "processes", "attention": 11, "answer": {"option": "end"}}),
+        ),
+        (
             Operation::ReviewRemark(ReviewRemark {
                 project: "demo".to_owned(),
                 task: 1,
@@ -395,6 +404,8 @@ fn an_answer_about_no_subject_or_about_two_is_refused() {
         json!({"subject": "journal"}),
         json!({"project": "demo", "task": 1, "subject": "journal"}),
         json!({"project": "demo", "subject": "settings"}),
+        json!({"project": "demo", "subject": "processes"}),
+        json!({"task": 1, "subject": "processes"}),
         json!({"project": "demo", "subject": "branch"}),
     ] {
         let refusal = Request::from_line(&answer_about(&subject)).unwrap_err();
@@ -413,6 +424,7 @@ fn the_subject_of_an_item_is_written_as_an_address() {
         ("demo/1", AttentionSubject::Task(task_one_of_demo())),
         ("demo/journal", journal_of_demo()),
         ("settings", AttentionSubject::Settings),
+        ("processes", AttentionSubject::Processes),
     ];
 
     for (address, subject) in subjects {
@@ -424,13 +436,14 @@ fn the_subject_of_an_item_is_written_as_an_address() {
         "/journal",
         "journal",
         "demo/settings",
+        "demo/processes",
         "demo/twelve",
     ] {
         assert_eq!(
             not_an_address.parse::<AttentionSubject>().unwrap_err(),
             format!(
                 "`{not_an_address}` is not an address of the attention queue: \
-                 expected <project>/<number>, <project>/journal or settings"
+                 expected <project>/<number>, <project>/journal, settings or processes"
             )
         );
     }
@@ -645,6 +658,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
         stalled: None,
         waits_for_an_answer_about_files: true,
         waits_for_an_answer_about_the_journal: true,
+        waits_for_an_answer_about_processes: true,
     };
 
     let json = serde_json::to_value(&shown).unwrap();
@@ -660,6 +674,7 @@ fn a_shown_task_carries_its_copy_and_the_state_of_every_step_and_gate() {
             "skipped_after_the_pause": true,
             "waits_for_an_answer_about_files": true,
             "waits_for_an_answer_about_the_journal": true,
+            "waits_for_an_answer_about_processes": true,
             "last_turn": 3,
             "copy": {
                 "directory": "/copies/demo-1",
@@ -766,6 +781,7 @@ fn a_shown_task_carries_its_neighbours_in_the_chain_and_the_remarks_not_handed_o
         stalled: None,
         waits_for_an_answer_about_files: false,
         waits_for_an_answer_about_the_journal: false,
+        waits_for_an_answer_about_processes: false,
     };
 
     let json = serde_json::to_value(&shown).unwrap();
@@ -940,10 +956,11 @@ fn a_shown_task_names_who_was_refused_which_operation_and_how_many_times() {
 }
 
 #[test]
-fn a_shown_task_of_an_earlier_daemon_waits_for_no_answer_about_the_journal() {
+fn a_shown_task_of_an_earlier_daemon_waits_for_no_answer_about_the_journal_or_processes() {
     let shown: ShownTask = serde_json::from_value(frame_of_a_done_task()).unwrap();
 
     assert!(!shown.waits_for_an_answer_about_the_journal);
+    assert!(!shown.waits_for_an_answer_about_processes);
 }
 
 #[test]
@@ -1009,13 +1026,14 @@ fn a_listed_attention_item_carries_its_question_options_and_output() {
 }
 
 #[test]
-fn a_listed_item_without_a_task_names_the_journal_of_a_project_or_the_settings() {
+fn a_listed_item_without_a_task_names_the_journal_the_settings_or_the_processes() {
     let subjects_and_their_fields = [
         (
             journal_of_demo(),
             json!({"project": "demo", "subject": "journal"}),
         ),
         (AttentionSubject::Settings, json!({"subject": "settings"})),
+        (AttentionSubject::Processes, json!({"subject": "processes"})),
     ];
 
     for (subject, fields_of_the_subject) in subjects_and_their_fields {
