@@ -380,8 +380,12 @@ impl RunningDaemon {
         kill_process(Pid::from_child(&self.process), signal).unwrap();
     }
 
-    pub fn stop_with(mut self, signal: Signal) -> DaemonExit {
+    pub fn stop_with(self, signal: Signal) -> DaemonExit {
         self.send(signal);
+        self.exit_in_time()
+    }
+
+    pub fn exit_in_time(mut self) -> DaemonExit {
         let waiting_since = Instant::now();
         loop {
             if let Some(status) = self.process.try_wait().unwrap() {
@@ -392,7 +396,7 @@ impl RunningDaemon {
             }
             assert!(
                 waiting_since.elapsed() < LONGEST_WAIT,
-                "arteld keeps running after {signal:?}"
+                "arteld keeps running"
             );
             thread::sleep(PAUSE_BETWEEN_LOOKS);
         }

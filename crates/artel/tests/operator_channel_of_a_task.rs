@@ -25,7 +25,8 @@ use rustix::process::{
 use serde_json::{Value, json};
 use shell_session::ShellInItsOwnSession;
 use task_console::{
-    TASK, accept_the_changed_files, artel, artel_beside, arteld, item_in, printed_by,
+    TASK, accept_the_changed_files, answer_about, artel, artel_beside, arteld, item_in,
+    leave_the_project_out_of_the_config, printed_by,
 };
 use task_stage::{SCRIPTED_AGENT, TaskStage, events_named, name_of, process_is_alive, wait_until};
 
@@ -553,17 +554,7 @@ fn assert_the_descendant_does_not_approve_the_step(stage: &TaskStage, descendant
 fn leave_the_processes_of_the_lost_agent(stage: &TaskStage) {
     stage.events_with(1, "agent_keeper_lost");
     let item = item_in(&printed_by(stage, &["attention", "list"]), "processes");
-    printed_by(
-        stage,
-        &[
-            "attention",
-            "answer",
-            "processes",
-            &item,
-            "--option",
-            "leave",
-        ],
-    );
+    answer_about(stage, "processes", &item, "leave");
 }
 
 fn approve_the_step(stage: &TaskStage) {
@@ -991,10 +982,7 @@ fn item_about_the_journal(stage: &TaskStage) -> String {
 }
 
 fn accept_the_journal(stage: &TaskStage, item: &str) {
-    printed_by(
-        stage,
-        &["attention", "answer", JOURNAL, item, "--option", "accept"],
-    );
+    answer_about(stage, JOURNAL, item, "accept");
 }
 
 #[test]
@@ -1172,14 +1160,4 @@ fn connection_opened_before_the_question_is_refused_once_the_question_is_open() 
         refusals_among(&stage.events()),
         [json!(["task.list", null, null, null, null])]
     );
-}
-
-fn leave_the_project_out_of_the_config(stage: &TaskStage) {
-    let config = stage.stage.shared_config();
-    let (config_without_the_project, _) = config.split_once("[projects.web]").unwrap();
-    write(
-        &stage.stage.shared_config_file(),
-        config_without_the_project,
-    );
-    accept_the_changed_files(stage);
 }

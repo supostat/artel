@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -324,6 +325,11 @@ impl TaskStage {
             .take()
             .expect("arteld runs")
             .stop_with(Signal::KILL);
+    }
+
+    pub fn wait_until_somebody_kills_the_daemon(&mut self) {
+        let exit = self.daemon.take().expect("arteld runs").exit_in_time();
+        assert_eq!(exit.status.signal(), Some(Signal::KILL.as_raw()));
     }
 
     pub fn kill_daemon_and_wait_for_its_agents(&mut self) {

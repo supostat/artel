@@ -8,7 +8,7 @@ use std::{fs, iter};
 use artel_fake_agent::workspace_binary;
 use artel_proto::{Event, VARIABLE_WITH_THE_NAME_OF_THE_AGENT};
 
-use crate::daemon_stage::{DaemonStage, git};
+use crate::daemon_stage::{DaemonStage, git, write};
 use crate::task_stage::{TaskStage, attentions_raised};
 
 pub const TASK: &str = "web/1";
@@ -76,16 +76,13 @@ pub fn number_of_the_last_attention(events: &[Event], reason: &str) -> u64 {
 }
 
 pub fn answer(stage: &TaskStage, attention: u64, option: &str) -> String {
+    answer_about(stage, TASK, &attention.to_string(), option)
+}
+
+pub fn answer_about(stage: &TaskStage, subject: &str, item: &str, option: &str) -> String {
     printed_by(
         stage,
-        &[
-            "attention",
-            "answer",
-            TASK,
-            &attention.to_string(),
-            "--option",
-            option,
-        ],
+        &["attention", "answer", subject, item, "--option", option],
     )
 }
 
@@ -111,15 +108,22 @@ pub fn warning_about_another_data_directory(stage: &DaemonStage, configured: &st
 }
 
 pub fn answer_about_the_settings(stage: &TaskStage, item: &str, option: &str) -> String {
-    printed_by(
-        stage,
-        &["attention", "answer", "settings", item, "--option", option],
-    )
+    answer_about(stage, "settings", item, option)
 }
 
 pub fn accept_the_changed_files(stage: &TaskStage) {
     let item = item_about_the_settings(stage);
     answer_about_the_settings(stage, &item, "accept");
+}
+
+pub fn leave_the_project_out_of_the_config(stage: &TaskStage) {
+    let config = stage.stage.shared_config();
+    let (config_without_the_project, _) = config.split_once("[projects.web]").unwrap();
+    write(
+        &stage.stage.shared_config_file(),
+        config_without_the_project,
+    );
+    accept_the_changed_files(stage);
 }
 
 pub fn question_about_the_unrecorded_settings(
