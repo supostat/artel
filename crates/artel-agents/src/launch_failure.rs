@@ -23,7 +23,9 @@ impl From<SessionError> for LaunchFailure {
     fn from(failure: SessionError) -> Self {
         let reason = failure.to_string();
         let printed = match failure {
-            SessionError::NotOpened { printed, .. } => printed,
+            SessionError::NotOpened { printed, .. } | SessionError::KeeperLost { printed } => {
+                printed
+            }
             SessionError::KeeperGaveUp { .. }
             | SessionError::TurnInProgress { .. }
             | SessionError::ConnectionClosed { .. }

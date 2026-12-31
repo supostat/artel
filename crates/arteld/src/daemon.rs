@@ -6,6 +6,7 @@ mod copy_terms;
 mod dialogue_operations;
 mod files_question;
 mod journal_question;
+mod lost_keepers;
 mod operator_refusals;
 mod readiness_operations;
 mod start_of_work;
@@ -21,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::HarnessToolsSetup;
-use artel_agents::{KeeperCommand, LaunchedProcesses, ToolServer};
+use artel_agents::{KeeperCommand, LaunchedProcesses, LostKeepers, ToolServer};
 use artel_core::daemon_record::DaemonRecord;
 use artel_core::data_directory::{AcceptedFiles, DataDirectory};
 use artel_core::journal::{Journal, JournalError};
@@ -48,6 +49,7 @@ use crate::daemon_lock::DaemonLock;
 use crate::earlier_daemon::EarlierDaemon;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
+use crate::keepers_of_the_earlier_daemon::KeepersOfTheEarlierDaemon;
 use crate::led_readiness_check::LedReadinessCheck;
 use crate::lowered_priority::LoweredPriority;
 use crate::open_files_question::OpenFilesQuestion;
@@ -61,7 +63,7 @@ use crate::settings_at_the_start::{SettingsAtTheStart, SettingsOnTheDisk};
 use crate::settings_history::SettingsHistory;
 use crate::shared_config_file::SharedConfigFile;
 use crate::task_run::TaskRun;
-use crate::work_report::WorkReport;
+use crate::work_report::{WorkNews, WorkReport};
 
 const NAME_OF_THE_TOOL_SERVER: &str = "artel";
 
@@ -146,6 +148,10 @@ impl Daemon {
         let lock = lock_of_the_only_daemon(&data_directory)?;
         let niceness_threshold =
             daemon_record.keep_the_least_niceness_threshold(lowered_priority.niceness)?;
+        let keepers_of_the_earlier_daemon = KeepersOfTheEarlierDaemon::ended_by_their_notes(
+            &daemon_record.keeper_notes(),
+            niceness_threshold,
+        )?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
         let mut journals = opened_journals(
             data_directory.projects_with_a_journal()?,
@@ -164,6 +170,7 @@ impl Daemon {
             &events_of_the_earlier_daemon,
             daemon_record.accepted_settings(),
             projects_without_a_journal(&settings, &journals),
+            keepers_of_the_earlier_daemon.agents,
         );
         let settings_on_the_disk = SettingsOnTheDisk {
             shared_config,
@@ -214,8 +221,14 @@ impl Daemon {
         let every_project = daemon.projects_new_in(&daemon.settings)?;
         daemon.take_over(every_project);
         daemon.record_in_every_journal(&EventKind::DaemonStarted { keeps_ledger: true }, None)?;
+        for note in &keepers_of_the_earlier_daemon.lost {
+            daemon.record_the_lost_keeper(note)?;
+        }
         for event in &events_about_the_settings {
             daemon.record_in_every_journal(event, None)?;
+        }
+        for note in &keepers_of_the_earlier_daemon.ended {
+            daemon.daemon_record.keeper_notes().remove(note)?;
         }
         daemon.keep_the_accepted_shared_config()?;
         if daemon.files_question.is_none() {
@@ -257,9 +270,17 @@ impl Daemon {
     }
 
     fn keeper_of_an_agent(&self) -> KeeperCommand {
+        let reports = self.reports.clone();
         KeeperCommand {
             program: self.own_program.clone(),
             arguments: HiddenCommand::arguments_before_the_agent_to_keep(),
+            notes: self.daemon_record.keeper_notes(),
+            lost_keepers: LostKeepers::told_to(move |note| {
+                let _daemon_may_be_stopping = reports.send(WorkReport {
+                    task: note.task.clone(),
+                    news: WorkNews::KeeperLost(note),
+                });
+            }),
         }
     }
 

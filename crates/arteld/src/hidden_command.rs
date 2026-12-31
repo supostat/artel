@@ -1,6 +1,7 @@
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use artel_proto::TaskAddress;
 use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
@@ -20,6 +21,12 @@ pub enum HiddenCommand {
     AgentKeeper {
         #[arg(long, help = "This keeper has replaced the one that arteld started")]
         replaced: bool,
+        #[arg(value_name = "DIRECTORY")]
+        notes: PathBuf,
+        #[arg(value_name = "TASK")]
+        task: TaskAddress,
+        #[arg(value_name = "AGENT")]
+        agent: String,
         #[arg(value_name = "PROGRAM")]
         program: OsString,
         #[arg(value_name = "ARGUMENT")]
@@ -41,13 +48,21 @@ impl HiddenCommand {
     }
 
     pub fn arguments_of_the_replacement(
+        notes: &Path,
+        task: &TaskAddress,
+        agent: &str,
         program: &OsString,
         arguments: &[OsString],
     ) -> Vec<OsString> {
         ["agent-keeper", "--replaced", "--"]
             .into_iter()
             .map(OsString::from)
-            .chain([program.clone()])
+            .chain([
+                notes.as_os_str().to_owned(),
+                task.to_string().into(),
+                agent.into(),
+                program.clone(),
+            ])
             .chain(arguments.iter().cloned())
             .collect()
     }

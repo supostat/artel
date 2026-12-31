@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use agent_stage::{
-    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, keeper, message,
+    AgentStage, SCRIPTED_AGENT, Told, acp_agent, drafts_told_in, ended, message,
     pid_of_the_agent_kept_by, pid_of_the_keeper, rest_of_the_turn, task_of_the_stage,
 };
 use artel_agents::{AcpSession, AgentProcess, PushGuard, SessionEvent};
@@ -242,7 +242,7 @@ async fn the_agent_gets_the_listed_variables_and_the_push_guard_and_nothing_else
             .replace("\"PATH\"", &format!("{named_by_the_agent:?}")),
     );
     let process = AgentProcess::start(
-        &keeper(),
+        &stage.keeper(),
         &stage.launched_processes,
         &task_of_the_stage(),
         &acp_agent(&settings, SCRIPTED_AGENT),

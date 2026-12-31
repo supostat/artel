@@ -7,8 +7,8 @@ use crate::{
     AttentionReason, CheckKind, CheckStage, CheckedBranch, CheckedCopy, ChoiceAboutFiles,
     ContinuedTask, CopyProblem, CopyScript, FinishedSync, MessageDelivery, PermissionOption,
     PlannedRuns, ProviderFailure, QuickPoints, ReadinessCancellation, RestorePoint, RunPoints,
-    SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskFinish, TaskOutcome, TaskStep,
-    UnverifiedJournalReason, WrittenRemark,
+    SignalSource, StepLeave, StepMode, SyncMethod, SyncPolicy, TaskAddress, TaskFinish,
+    TaskOutcome, TaskStep, UnverifiedJournalReason, WrittenRemark,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +153,11 @@ pub enum EventKind {
     AgentStarted {
         pid: u32,
         started_at: Timestamp,
+    },
+    AgentKeeperLost {
+        pid: u32,
+        started_at: Timestamp,
+        kept_task: TaskAddress,
     },
     AgentCapabilities {
         load_session: bool,

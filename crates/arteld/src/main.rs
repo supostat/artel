@@ -39,6 +39,7 @@ mod finished_step;
 mod foreign_finding;
 mod hidden_command;
 mod journal_finding;
+mod keepers_of_the_earlier_daemon;
 mod launch_owner_on_record;
 mod led_readiness_check;
 mod lines_taken_without_a_check;
@@ -101,6 +102,7 @@ use std::process::ExitCode;
 
 use artel_agents::AgentKeeper;
 use artel_agents::harness_tools::ToolBridge;
+use artel_core::daemon_record::KeeperNotes;
 use artel_core::settings::DEFAULT_CONFIG_DIRECTORY_IN_HOME;
 use clap::Parser;
 use tokio::sync::mpsc;
@@ -118,12 +120,21 @@ fn main() -> ExitCode {
     let outcome = match command_line.hidden_command {
         Some(HiddenCommand::AgentKeeper {
             replaced,
+            notes,
+            task,
+            agent,
             program,
             arguments,
         }) => {
             return AgentKeeper {
-                arguments_of_the_replacement: (!replaced)
-                    .then(|| HiddenCommand::arguments_of_the_replacement(&program, &arguments)),
+                arguments_of_the_replacement: (!replaced).then(|| {
+                    HiddenCommand::arguments_of_the_replacement(
+                        &notes, &task, &agent, &program, &arguments,
+                    )
+                }),
+                notes: KeeperNotes::in_directory(notes),
+                task,
+                agent,
                 program,
                 arguments,
             }

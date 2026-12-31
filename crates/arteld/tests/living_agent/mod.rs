@@ -106,13 +106,7 @@ impl StageWithALivingAgent {
     }
 
     pub fn leave_the_project_out_of_the_shared_config(&self) {
-        let mut config: DocumentMut = self.stage.stage.shared_config().parse().unwrap();
-        config["projects"]
-            .as_table_like_mut()
-            .unwrap()
-            .remove(PROJECT)
-            .unwrap();
-        write(&self.stage.stage.shared_config_file(), &config.to_string());
+        leave_the_project_out_of_the_shared_config(&self.stage);
     }
 
     pub fn occurrence_of(&self, kind: EventKind) -> Occurrence {
@@ -138,6 +132,16 @@ impl StageWithALivingAgent {
             .cloned()
             .collect()
     }
+}
+
+pub fn leave_the_project_out_of_the_shared_config(task_stage: &TaskStage) {
+    let mut config: DocumentMut = task_stage.stage.shared_config().parse().unwrap();
+    config["projects"]
+        .as_table_like_mut()
+        .unwrap()
+        .remove(PROJECT)
+        .unwrap();
+    write(&task_stage.stage.shared_config_file(), &config.to_string());
 }
 
 pub fn asked_without_a_record(data_directory: &Path) -> String {

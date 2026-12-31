@@ -8,6 +8,7 @@ mod agent_process_error;
 mod agent_rejection;
 mod agent_router;
 mod casting;
+mod end_of_the_keeper;
 mod engagement;
 mod event_draft;
 mod expired_limit;
@@ -24,6 +25,8 @@ mod left_descendants;
 #[cfg(target_os = "macos")]
 #[path = "left_descendants_on_macos.rs"]
 mod left_descendants;
+mod lost_keepers;
+mod noted_keeper;
 mod opening_clock;
 mod opening_failure;
 mod permission_boundary;
@@ -49,6 +52,7 @@ mod session_setup;
 mod sessions_beside_this_process;
 mod starts_a_session;
 mod stopped_group;
+mod suspended_tree;
 mod tool_call_progress;
 mod tool_calls_of_the_turn;
 mod tool_server;
@@ -70,10 +74,14 @@ pub use keeper_command::KeeperCommand;
 pub use launch_failure::LaunchFailure;
 pub use launch_owner::LaunchOwner;
 pub use launched_processes::{LaunchedProcesses, Launcher};
+pub use lost_keepers::LostKeepers;
 pub use permission_boundary::PermissionBoundary;
 pub use process_origin::ProcessOrigin;
-pub use process_start_time::start_time_of_process;
-pub use process_tree::end_process_tree;
+pub use process_start_time::{process_runs_since, start_time_of_process, start_time_of_the_system};
+pub use process_tree::{
+    end_process_tree, end_the_tree_and_tell_whether_its_leader_was_there,
+    end_those_left_in_the_session,
+};
 pub use push_guard::PushGuard;
 pub use push_guard_error::PushGuardError;
 pub use router_error::RouterError;

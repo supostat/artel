@@ -1,6 +1,9 @@
 use std::ffi::OsStr;
 
-use artel_agents::{SessionsBesideThisProcess, end_process_tree, start_time_of_process};
+use artel_agents::{
+    SessionsBesideThisProcess, end_process_tree,
+    end_the_tree_and_tell_whether_its_leader_was_there, process_runs_since, start_time_of_process,
+};
 use artel_proto::{Event, EventKind};
 use jiff::Timestamp;
 use rustix::process::Pid;
@@ -45,8 +48,19 @@ impl ProcessOnRecord {
         if start_time_of_process(self.pid) != Some(self.started_at) {
             return;
         }
-        if let Some(leader) = i32::try_from(self.pid).ok().and_then(Pid::from_raw) {
+        if let Some(leader) = self.leader() {
             end_process_tree(leader);
         }
+    }
+
+    pub fn ends_with_its_whole_tree(&self) -> bool {
+        process_runs_since(self.pid, self.started_at)
+            && self.leader().is_some_and(|leader| {
+                end_the_tree_and_tell_whether_its_leader_was_there(leader, self.started_at)
+            })
+    }
+
+    fn leader(&self) -> Option<Pid> {
+        i32::try_from(self.pid).ok().and_then(Pid::from_raw)
     }
 }

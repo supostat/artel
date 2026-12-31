@@ -3,14 +3,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use artel_agents::{
     AcpSession, AgentProcess, AgentProcessError, KeeperCommand, LaunchFailure, LaunchedProcesses,
-    PermissionBoundary, PushGuard, SessionError, SessionEvent, SessionLimits, SessionSetup,
+    LostKeepers, PermissionBoundary, PushGuard, SessionError, SessionEvent, SessionLimits,
+    SessionSetup,
 };
-use artel_core::daemon_record::DaemonRecord;
+use artel_core::daemon_record::{DaemonRecord, KeeperNote, KeeperNotes};
 use artel_core::data_directory::DataDirectory;
 use artel_core::journal::Journal;
 use artel_core::settings::{AcpAgent, AgentDescription, SharedSettings};
@@ -25,6 +26,8 @@ const LONGEST_WAIT_FOR_AN_EVENT: Duration = Duration::from_secs(60);
 
 pub const NICENESS_NO_PROCESS_REACHES: i32 = 21;
 
+pub const ARGUMENTS_BEFORE_THE_NOTE: [&str; 2] = ["agent-keeper", "--"];
+
 pub const LIMITS_NO_TURN_REACHES: SessionLimits = SessionLimits {
     opening: Duration::from_secs(600),
     turn: Duration::from_secs(600),
@@ -36,6 +39,7 @@ pub type Told = (Option<u64>, EventKind, Option<String>);
 
 pub struct AgentStage {
     pub launched_processes: LaunchedProcesses,
+    lost_keepers: Arc<Mutex<Vec<KeeperNote>>>,
     temporary_directory: TempDir,
 }
 
@@ -45,6 +49,7 @@ impl AgentStage {
             launched_processes: LaunchedProcesses::with_the_niceness_threshold(
                 NICENESS_NO_PROCESS_REACHES,
             ),
+            lost_keepers: Arc::default(),
             temporary_directory: tempfile::tempdir().unwrap(),
         };
         let copy = stage.copy();
@@ -136,9 +141,45 @@ impl AgentStage {
         Ok(AcpSession::open(process, self.setup()).await?)
     }
 
+    pub fn keeper_notes(&self) -> KeeperNotes {
+        KeeperNotes::in_directory(self.root().join("keepers"))
+    }
+
+    pub fn lost_keepers(&self) -> Vec<KeeperNote> {
+        self.lost_keepers.lock().unwrap().clone()
+    }
+
+    pub fn keeper(&self) -> KeeperCommand {
+        let lost_keepers = Arc::clone(&self.lost_keepers);
+        KeeperCommand {
+            program: arteld(),
+            arguments: ARGUMENTS_BEFORE_THE_NOTE.map(str::to_owned).to_vec(),
+            notes: self.keeper_notes(),
+            lost_keepers: LostKeepers::told_to(move |note| lost_keepers.lock().unwrap().push(note)),
+        }
+    }
+
+    pub fn keeper_that_leaves_its_agent(&self) -> KeeperCommand {
+        KeeperCommand {
+            program: PathBuf::from("sh"),
+            arguments: ["-c", "shift 3; exec 3<&0; \"$@\" <&3 3<&- &", "keeper"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..self.keeper()
+        }
+    }
+
     pub async fn start(&self, agent: &AcpAgent) -> Result<AgentProcess, AgentProcessError> {
+        self.start_kept_by(&self.keeper(), agent).await
+    }
+
+    pub async fn start_kept_by(
+        &self,
+        keeper: &KeeperCommand,
+        agent: &AcpAgent,
+    ) -> Result<AgentProcess, AgentProcessError> {
         AgentProcess::start(
-            &keeper(),
+            keeper,
             &self.launched_processes,
             &task_of_the_stage(),
             agent,
@@ -282,14 +323,11 @@ pub fn write(file: &Path, contents: &str) {
     fs::write(file, contents).unwrap();
 }
 
-pub fn keeper() -> KeeperCommand {
+pub fn arteld() -> PathBuf {
     static ARTELD: OnceLock<PathBuf> = OnceLock::new();
-    KeeperCommand {
-        program: ARTELD
-            .get_or_init(|| workspace_binary("arteld", "arteld").unwrap())
-            .clone(),
-        arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
-    }
+    ARTELD
+        .get_or_init(|| workspace_binary("arteld", "arteld").unwrap())
+        .clone()
 }
 
 fn fake_agent() -> &'static Path {

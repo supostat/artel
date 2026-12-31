@@ -4,10 +4,11 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use artel_agents::{
-    AcpSession, AgentProcess, KeeperCommand, LaunchedProcesses, PermissionBoundary, PushGuard,
-    SessionEvent, SessionLimits, SessionSetup,
+    AcpSession, AgentProcess, KeeperCommand, LaunchedProcesses, LostKeepers, PermissionBoundary,
+    PushGuard, SessionEvent, SessionLimits, SessionSetup,
 };
 use artel_core::attention::PermissionRequest;
+use artel_core::daemon_record::KeeperNotes;
 use artel_core::settings::{
     AcpAgent, AgentDescription, DEFAULT_CONFIG_DIRECTORY_IN_HOME, SharedSettings,
 };
@@ -54,7 +55,14 @@ async fn main() -> Result<(), Failure> {
     let root = stage.path().canonicalize()?;
     let (copy, remote) = repository_with_an_empty_remote(&root)?;
 
-    let mut session = open_session(agent, &copy, None).await?;
+    let keeper = KeeperCommand {
+        program: workspace_binary("arteld", "arteld")?,
+        arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
+        notes: KeeperNotes::in_directory(root.join("keepers")),
+        lost_keepers: LostKeepers::told_to(|note| println!("the keeper was killed: {note:?}")),
+    };
+
+    let mut session = open_session(&keeper, agent, &copy, None).await?;
     report_the_opening(&session);
 
     println!("\n== short turn ==");
@@ -77,7 +85,7 @@ async fn main() -> Result<(), Failure> {
     println!("\n== session/load ==");
     let previous_session = session.id().to_owned();
     drop(session);
-    match open_session(agent, &copy, Some(previous_session.clone())).await {
+    match open_session(&keeper, agent, &copy, Some(previous_session.clone())).await {
         Ok(reopened) if reopened.was_loaded() => {
             println!("session {previous_session} was loaded by a new process");
         }
@@ -91,6 +99,7 @@ async fn main() -> Result<(), Failure> {
 }
 
 async fn open_session(
+    keeper: &KeeperCommand,
     agent: &AcpAgent,
     copy: &Path,
     previous_session: Option<String>,
@@ -101,10 +110,7 @@ async fn open_session(
         task: 1,
     };
     let process = AgentProcess::start(
-        &KeeperCommand {
-            program: workspace_binary("arteld", "arteld")?,
-            arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
-        },
+        keeper,
         &LaunchedProcesses::with_the_niceness_threshold(NICENESS_NO_PROCESS_REACHES),
         &task_of_the_probe,
         agent,

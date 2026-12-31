@@ -3,10 +3,13 @@ mod kept_agent;
 #[cfg(target_os = "macos")]
 mod responsible_process;
 
+use std::fs;
 use std::io::{Read, Write};
 use std::thread;
 
-use agent_stage::{AgentStage, SCRIPTED_AGENT, acp_agent};
+use agent_stage::{AgentStage, SCRIPTED_AGENT, acp_agent, task_of_the_stage};
+use artel_agents::start_time_of_process;
+use artel_core::daemon_record::KeeperNote;
 use kept_agent::{KeptAgent, is_alive, session_of, wait_until};
 use nix::unistd::getpgid;
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
@@ -127,16 +130,65 @@ async fn agent_whose_program_is_missing_is_refused_with_the_program_and_the_erro
         )
     );
     assert_eq!(failure.printed, "");
+    assert_eq!(stage.keeper_notes().read().unwrap(), []);
+    assert_eq!(stage.lost_keepers(), []);
+}
+
+#[test]
+fn keeper_is_noted_from_before_the_start_of_its_agent_until_the_end_of_the_family() {
+    let mut kept_agent = KeptAgent::started_by_shell(
+        "ls keepers > seen-by-the-agent; echo $$ > agent.pid; \
+         until test -e the-end; do sleep 0.05; done",
+    );
+    let keeper = Pid::as_raw_pid(kept_agent.pid_of_the_keeper()).unsigned_abs();
+    kept_agent.pid_of_the_agent();
+    let note = KeeperNote {
+        pid: keeper,
+        started_at: start_time_of_process(keeper).unwrap(),
+        task: task_of_the_stage(),
+        agent: SCRIPTED_AGENT.to_owned(),
+    };
+
+    assert_eq!(kept_agent.text_of("seen-by-the-agent").lines().count(), 1);
+    assert_eq!(kept_agent.notes().read().unwrap(), [note]);
+
+    kept_agent.let_go("the-end");
+
+    assert!(kept_agent.exit_of_the_keeper().success());
+    assert_eq!(kept_agent.notes().read().unwrap(), []);
+}
+
+#[tokio::test]
+async fn keeper_that_cannot_note_itself_starts_no_agent_and_says_why() {
+    let stage = AgentStage::new();
+    let place_of_the_notes = stage.keeper_notes().directory().to_owned();
+    fs::write(&place_of_the_notes, "not a directory").unwrap();
+    let trace_of_the_agent = stage.root().join("started");
+    let agent = stage.agent_started_by_shell(&format!("touch '{}'", trace_of_the_agent.display()));
+
+    let Err(failure) = stage.launch(&agent).await else {
+        panic!("an agent without a note opened a session");
+    };
+
+    assert!(
+        failure.reason.starts_with(&format!(
+            "the keeper of the agent could not note itself: record of arteld {}/",
+            place_of_the_notes.display()
+        )),
+        "{}",
+        failure.reason
+    );
+    assert!(!trace_of_the_agent.exists());
+    assert_eq!(stage.lost_keepers(), []);
 }
 
 #[cfg(target_os = "macos")]
 mod on_macos {
     use std::process::Command;
 
-    use artel_agents::KeeperCommand;
     use tempfile::TempDir;
 
-    use super::agent_stage::keeper;
+    use super::agent_stage::arteld;
     use super::kept_agent::KeptAgent;
     use super::responsible_process::process_responsible_for;
 
@@ -158,10 +210,10 @@ mod on_macos {
     #[test]
     fn replaced_keeper_that_is_not_responsible_for_itself_starts_no_agent_and_says_why() {
         let directory = TempDir::new().unwrap();
-        let KeeperCommand { program, .. } = keeper();
 
-        let outcome = Command::new(program)
-            .args(["agent-keeper", "--replaced", "--", "touch", "started"])
+        let outcome = Command::new(arteld())
+            .args(["agent-keeper", "--replaced", "--", "keepers", "demo/1"])
+            .args(["scripted", "touch", "started"])
             .current_dir(directory.path())
             .output()
             .unwrap();
@@ -173,5 +225,6 @@ mod on_macos {
              macOS did not make the keeper responsible for itself\n"
         );
         assert!(!directory.path().join("started").exists());
+        assert!(!directory.path().join("keepers").exists());
     }
 }

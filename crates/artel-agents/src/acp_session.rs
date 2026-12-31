@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::agent_connection::AgentConnection;
+use super::end_of_the_keeper::EndOfTheKeeper;
 use super::expired_limit::ExpiredLimit;
 use super::failure_of_the_provider::failure_of_the_provider;
 use super::harness_tools::{
@@ -29,6 +30,7 @@ use super::opening_failure::OpeningFailure;
 use super::permission_description::description_of;
 use super::permission_mode::mode_to_set;
 use super::process_group::ProcessGroup;
+use super::session_error::KEEPER_WAS_KILLED;
 use super::stopped_group::StoppedGroup;
 use super::tool_calls_of_the_turn::ToolCallsOfTheTurn;
 use super::turn_clock::TurnClock;
@@ -40,6 +42,7 @@ use super::{
 };
 
 const CLIENT_NAME: &str = "artel";
+const STAGE_OF_THE_KEEPER: &str = "keeper";
 const STAGE_OF_THE_MODE: &str = "session/set_mode";
 const NO_TURN_TAKES_THE_CALL: &str = "no turn of the step is running: the harness takes a call \
                                       of its tools only during a turn";
@@ -115,7 +118,15 @@ impl AcpSession {
                 return Err(refusal_after(OpeningFailure { stage, failure }, group).await);
             }
         };
-        match open_over(&mut link, &setup).await {
+        let opening = tokio::select! {
+            biased;
+            opening = open_over(&mut link, &setup) => opening,
+            () = group.loss_of_the_keeper() => Err(OpeningFailure {
+                stage: STAGE_OF_THE_KEEPER,
+                failure: KEEPER_WAS_KILLED.to_owned(),
+            }),
+        };
+        match opening {
             Ok(opened) => {
                 let mut session = Self {
                     opening_drafts: opening_drafts(pid, started_at, &opened),
@@ -241,6 +252,11 @@ impl AcpSession {
             }
             tokio::select! {
                 biased;
+                () = self.group.loss_of_the_keeper() => {
+                    self.group.end();
+                    self.take_all_already_told();
+                    self.close(KEEPER_WAS_KILLED.to_owned());
+                }
                 limit = expired_limit_of(self.clock_of_the_turn.as_ref()) => {
                     self.take_expired_limit(limit);
                 }
@@ -274,7 +290,6 @@ impl AcpSession {
             ExpiredLimit::AnswerToCancel => {
                 self.take_all_already_told();
                 if self.open_turn.is_some() {
-                    self.group.end();
                     self.close(format!(
                         "the agent did not answer the cancel within {:?} and was stopped",
                         self.limits.answer_to_cancel
@@ -302,6 +317,12 @@ impl AcpSession {
     }
 
     fn close(&mut self, reason: String) {
+        self.group.end();
+        let reason = if self.group.keeper_was_lost() {
+            KEEPER_WAS_KILLED.to_owned()
+        } else {
+            reason
+        };
         self.report_all_that_was_told();
         self.clock_of_the_turn = None;
         if let Some(turn) = self.open_turn.take() {
@@ -574,16 +595,16 @@ async fn refusal_after(
 ) -> SessionError {
     let StoppedGroup {
         printed,
-        keeper_gave_up,
+        end_of_the_keeper,
     } = group.stop().await;
-    if keeper_gave_up {
-        SessionError::KeeperGaveUp { reason: printed }
-    } else {
-        SessionError::NotOpened {
+    match end_of_the_keeper {
+        EndOfTheKeeper::GaveUp => SessionError::KeeperGaveUp { reason: printed },
+        EndOfTheKeeper::Lost => SessionError::KeeperLost { printed },
+        EndOfTheKeeper::Ordinary => SessionError::NotOpened {
             stage,
             failure,
             printed,
-        }
+        },
     }
 }
 

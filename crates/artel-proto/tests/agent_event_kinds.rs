@@ -1,4 +1,4 @@
-use artel_proto::{Event, EventKind, Occurrence};
+use artel_proto::{Event, EventKind, Occurrence, TaskAddress};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -40,6 +40,28 @@ fn agent_started_carries_the_pid_and_the_start_time_of_the_process() {
             "type": "agent_started",
             "pid": 4242,
             "started_at": "2026-12-23T18:44:58Z",
+        })
+    );
+}
+
+#[test]
+fn agent_keeper_lost_carries_the_keeper_and_the_task_it_worked_for() {
+    let json = written_and_read_back(EventKind::AgentKeeperLost {
+        pid: 4242,
+        started_at: "2026-12-23T18:44:58Z".parse().unwrap(),
+        kept_task: TaskAddress {
+            project: "web".to_owned(),
+            task: 1,
+        },
+    });
+
+    assert_eq!(
+        kind_fields(&json),
+        json!({
+            "type": "agent_keeper_lost",
+            "pid": 4242,
+            "started_at": "2026-12-23T18:44:58Z",
+            "kept_task": {"project": "web", "task": 1},
         })
     );
 }

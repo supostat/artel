@@ -5,15 +5,17 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use artel_agents::{KeeperCommand, Launcher, StartsASession, end_process_tree};
+use artel_agents::{Launcher, StartsASession, end_process_tree};
+use artel_core::daemon_record::KeeperNotes;
 use nix::unistd::getsid;
 use rustix::process::{Pid, test_kill_process};
 use tempfile::TempDir;
 
-use crate::agent_stage::keeper;
+use crate::agent_stage::{ARGUMENTS_BEFORE_THE_NOTE, SCRIPTED_AGENT, arteld, task_of_the_stage};
 
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(10);
+const NOTES: &str = "keepers";
 
 const LEAVE_DESCENDANTS: &str = "
 sleep 600 > /dev/null 2>&1 &
@@ -52,10 +54,12 @@ impl KeptAgent {
             LEAVE_DESCENDANTS,
         )
         .unwrap();
-        let KeeperCommand { program, arguments } = keeper();
-        let mut command = Command::new(program);
+        let mut command = Command::new(arteld());
         command
-            .args(arguments)
+            .args(ARGUMENTS_BEFORE_THE_NOTE)
+            .arg(directory.path().join(NOTES))
+            .arg(task_of_the_stage().to_string())
+            .arg(SCRIPTED_AGENT)
             .args(["sh", "-c", script])
             .current_dir(directory.path())
             .stdin(Stdio::piped())
@@ -85,6 +89,10 @@ impl KeptAgent {
         (kept_agent, descendants)
     }
 
+    pub fn notes(&self) -> KeeperNotes {
+        KeeperNotes::in_directory(self.directory.path().join(NOTES))
+    }
+
     pub fn pid_of_the_keeper(&self) -> Pid {
         Pid::from_child(&self.keeper)
     }
@@ -100,6 +108,10 @@ impl KeptAgent {
         });
         let pid = fs::read_to_string(file).unwrap().trim().parse().unwrap();
         Pid::from_raw(pid).unwrap()
+    }
+
+    pub fn text_of(&self, file: &str) -> String {
+        fs::read_to_string(self.directory.path().join(file)).unwrap()
     }
 
     pub fn let_go(&self, awaited: &str) {

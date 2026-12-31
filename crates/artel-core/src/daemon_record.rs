@@ -1,5 +1,7 @@
 mod accepted_settings;
 mod daemon_record_error;
+mod keeper_note;
+mod keeper_notes;
 mod record_file;
 
 use std::ffi::OsString;
@@ -12,6 +14,8 @@ use crate::private_directory::create_private_directory;
 
 pub use accepted_settings::AcceptedSettings;
 pub use daemon_record_error::DaemonRecordError;
+pub use keeper_note::KeeperNote;
+pub use keeper_notes::KeeperNotes;
 pub(crate) use record_file::RecordFile;
 
 pub const NICENESS_ADDED_BY_ARTELD: i32 = 6;
@@ -21,6 +25,7 @@ const DATA_DIRECTORY_FILE: &str = "data-directory";
 const ACCEPTED_SETTINGS_FILE: &str = "accepted-settings";
 const NICENESS_THRESHOLD_FILE: &str = "niceness-threshold";
 const JOURNALS_DIRECTORY: &str = "journals";
+const KEEPERS_DIRECTORY: &str = "keepers";
 
 pub struct DaemonRecord {
     directory: PathBuf,
@@ -96,6 +101,10 @@ impl DaemonRecord {
         file.write(format!("{niceness_of_arteld}\n").as_bytes())
             .map_err(DaemonRecordError::io(&file.path()))?;
         Ok(niceness_of_arteld)
+    }
+
+    pub fn keeper_notes(&self) -> KeeperNotes {
+        KeeperNotes::in_directory(self.directory.join(KEEPERS_DIRECTORY))
     }
 
     pub fn end_of_the_journal(&self, project: &str) -> PathBuf {

@@ -3,7 +3,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use artel_core::daemon_record::{AcceptedSettings, DaemonRecord};
+use artel_core::daemon_record::{AcceptedSettings, DaemonRecord, KeeperNote};
+use artel_proto::TaskAddress;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const SHA256_OF_ETC_ARTEL: &str =
@@ -52,6 +54,22 @@ fn accepted_settings() -> AcceptedSettings {
         files_sha256: "a1".repeat(32),
         shared_config_sha256: Some("b2".repeat(32)),
     }
+}
+
+fn keeper_note() -> KeeperNote {
+    KeeperNote {
+        pid: 4242,
+        started_at: "2026-12-31T07:26:10Z".parse().unwrap(),
+        task: TaskAddress {
+            project: "web".to_owned(),
+            task: 1,
+        },
+        agent: "scripted".to_owned(),
+    }
+}
+
+fn file_with_the_keeper_note(record: &DaemonRecord) -> PathBuf {
+    record.directory().join("keepers/4242-1798701970")
 }
 
 fn file_with_the_accepted_settings(record: &DaemonRecord) -> PathBuf {
@@ -365,4 +383,120 @@ fn spoiled_niceness_threshold_is_the_same_as_none() {
     fs::remove_file(&file).unwrap();
     symlink(&foreign_file, &file).unwrap();
     assert_eq!(record.niceness_threshold(), None);
+}
+
+#[test]
+fn keeper_note_is_read_back_and_disappears_when_it_is_removed() {
+    let home = Home::create();
+    let notes = home.record_for("/etc/artel").keeper_notes();
+    let note = keeper_note();
+    assert_eq!(notes.read().unwrap(), []);
+    assert!(!notes.hold(&note));
+
+    notes.write(&note).unwrap();
+
+    let record = home.record_for("/etc/artel");
+    let file = file_with_the_keeper_note(&record);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap(),
+        json!({
+            "pid": 4242,
+            "started_at": "2026-12-31T07:26:10Z",
+            "task": {"project": "web", "task": 1},
+            "agent": "scripted",
+        })
+    );
+    assert_eq!(permissions_of(&file), 0o600);
+    assert_eq!(permissions_of(file.parent().unwrap()), 0o700);
+    assert!(record.keeper_notes().hold(&note));
+    assert_eq!(
+        record.keeper_notes().read().unwrap(),
+        std::slice::from_ref(&note)
+    );
+
+    record.keeper_notes().remove(&note).unwrap();
+
+    assert!(!notes.hold(&note));
+    assert_eq!(notes.read().unwrap(), []);
+    notes.remove(&note).unwrap();
+}
+
+#[test]
+fn notes_of_keepers_that_shared_a_pid_or_a_task_lie_beside_each_other() {
+    let home = Home::create();
+    let notes = home.record_for("/etc/artel").keeper_notes();
+    let first = KeeperNote {
+        agent: "one\nagent".to_owned(),
+        ..keeper_note()
+    };
+    let with_the_same_pid = KeeperNote {
+        started_at: "2026-12-31T08:00:00Z".parse().unwrap(),
+        ..keeper_note()
+    };
+    let of_the_same_task = KeeperNote {
+        pid: 4243,
+        ..with_the_same_pid.clone()
+    };
+
+    for note in [&of_the_same_task, &with_the_same_pid, &first] {
+        notes.write(note).unwrap();
+    }
+    assert_eq!(
+        notes.read().unwrap(),
+        [
+            first.clone(),
+            with_the_same_pid.clone(),
+            of_the_same_task.clone()
+        ]
+    );
+
+    notes.remove(&with_the_same_pid).unwrap();
+    assert_eq!(notes.read().unwrap(), [first, of_the_same_task]);
+}
+
+#[test]
+fn spoiled_keeper_note_is_not_read_and_stays_in_its_place() {
+    let home = Home::create();
+    let record = home.record_for("/etc/artel");
+    let notes = record.keeper_notes();
+    notes.write(&keeper_note()).unwrap();
+    let file = file_with_the_keeper_note(&record);
+    let written = fs::read_to_string(&file).unwrap();
+
+    for spoiled in [
+        String::new(),
+        written[..written.len() / 2].to_owned(),
+        written.replace("4242", "4243"),
+        written.replace("07:26:10", "07:26:11"),
+        written.replace("\"agent\"", "\"agents\""),
+        written.replace("\"scripted\"", "null"),
+    ] {
+        fs::write(&file, &spoiled).unwrap();
+        assert_eq!(notes.read().unwrap(), [], "{spoiled:?}");
+        assert!(notes.hold(&keeper_note()), "{spoiled:?}");
+    }
+}
+
+#[test]
+fn keeper_note_that_cannot_be_written_or_read_names_the_place() {
+    let home = Home::create();
+    let record = home.record_with_the_data_directory("/work/data");
+    let notes = record.keeper_notes();
+    fs::write(notes.directory(), "not a directory").unwrap();
+
+    let file = file_with_the_keeper_note(&record);
+    let not_written = notes.write(&keeper_note()).unwrap_err().to_string();
+    let not_read = notes.read().unwrap_err().to_string();
+
+    assert!(
+        not_written.starts_with(&format!("record of arteld {}: ", file.display())),
+        "{not_written}"
+    );
+    assert!(
+        not_read.starts_with(&format!(
+            "record of arteld {}: ",
+            notes.directory().display()
+        )),
+        "{not_read}"
+    );
 }

@@ -5,15 +5,31 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_stage::{
-    AgentStage, LIMITS_NO_TURN_REACHES, drafts_told_in, ended, message, next_event,
-    pid_of_the_agent_kept_by, pid_of_the_keeper, rest_of_the_turn,
+    AgentStage, LIMITS_NO_TURN_REACHES, SCRIPTED_AGENT, drafts_told_in, ended, message, next_event,
+    pid_of_the_agent_kept_by, pid_of_the_keeper, rest_of_the_turn, task_of_the_stage,
 };
 use artel_agents::{AcpSession, SessionError, SessionEvent, SessionLimits, SessionSetup};
+use artel_core::daemon_record::KeeperNote;
 use artel_core::settings::AcpAgent;
+use artel_proto::EventKind;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tokio::time::{Instant, timeout};
 
 const LONGEST_END_OF_A_PROCESS: Duration = Duration::from_secs(20);
+const SEVERAL_LOOKS_AT_THE_KEEPER: Duration = Duration::from_millis(1500);
+const ENDS_THAT_SHOW_A_RARE_SLIP: usize = 20;
+
+const AGENT_THAT_KILLS_ITS_KEEPER_AND_ENDS: &str = r#"
+answer() {
+  read -r request
+  number=$(printf '%s' "$request" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$number" "$1"
+}
+answer '{"protocolVersion":1,"agentCapabilities":{}}'
+answer '{"sessionId":"session-1"}'
+read -r prompt
+kill -9 $PPID
+"#;
 
 fn setup_with(stage: &AgentStage, limits: SessionLimits) -> SessionSetup {
     SessionSetup {
@@ -40,6 +56,10 @@ fn process_named_in(file: &Path) -> Pid {
 
 fn process_with(pid: u32) -> Pid {
     Pid::from_raw(i32::try_from(pid).unwrap()).unwrap()
+}
+
+fn pids_of(notes: &[KeeperNote]) -> Vec<u32> {
+    notes.iter().map(|note| note.pid).collect()
 }
 
 async fn ends_in_time(process: Pid) -> bool {
@@ -185,27 +205,24 @@ async fn both_counts_stand_while_the_human_decides_and_the_turn_goes_on_from_the
 }
 
 #[tokio::test]
-async fn killed_keeper_whose_agent_holds_the_connection_closes_the_session_and_ends_the_agent() {
+async fn killed_keeper_closes_the_session_without_a_wait_for_the_silence_of_its_agent() {
     let stage = AgentStage::new();
-    let limits = SessionLimits {
-        silence: Duration::from_secs(2),
-        ..LIMITS_NO_TURN_REACHES
-    };
     let mut session = stage
         .open(
             &agent_with_a_background_process(&stage, "hang"),
-            setup_with(&stage, limits),
+            stage.setup(),
         )
         .await;
     let keeper = pid_of_the_keeper(&session);
     let agent = process_with(pid_of_the_agent_kept_by(keeper));
+    let notes = stage.keeper_notes().read().unwrap();
     session.prompt(1, "Work").unwrap();
     kill_process(process_with(keeper), Signal::KILL).unwrap();
     let turn = rest_of_the_turn(&mut session).await;
+    let lost_keepers_at_the_end_of_the_turn = stage.lost_keepers();
     let closing = next_event(&mut session).await;
 
-    let reason =
-        "the keeper of the agent has ended while the agent kept its connection open".to_owned();
+    let reason = "the keeper of the agent was killed".to_owned();
     assert_eq!(drafts_told_in(&turn), [message(1, "Hanging")]);
     assert_eq!(
         turn.last(),
@@ -216,8 +233,175 @@ async fn killed_keeper_whose_agent_holds_the_connection_closes_the_session_and_e
         })
     );
     assert_eq!(closing, SessionEvent::Closed { reason });
+    assert_eq!(pids_of(&notes), [keeper]);
+    assert_eq!(lost_keepers_at_the_end_of_the_turn, notes);
+    assert_eq!(stage.keeper_notes().read().unwrap(), notes);
     assert!(ends_in_time(agent).await);
     assert!(ends_in_time(process_named_in(&file_of_the_pid(&stage))).await);
+    drop(session);
+    assert_eq!(stage.lost_keepers(), notes);
+}
+
+#[tokio::test]
+async fn keeper_killed_between_the_turns_closes_the_session() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(&stage.agent_playing("hang"), stage.setup())
+        .await;
+    let keeper = pid_of_the_keeper(&session);
+    let agent = process_with(pid_of_the_agent_kept_by(keeper));
+
+    kill_process(process_with(keeper), Signal::KILL).unwrap();
+    let closing = next_event(&mut session).await;
+
+    let reason = "the keeper of the agent was killed".to_owned();
+    assert_eq!(closing, SessionEvent::Closed { reason });
+    assert_eq!(pids_of(&stage.lost_keepers()), [keeper]);
+    assert!(ends_in_time(agent).await);
+}
+
+#[tokio::test]
+async fn keeper_killed_while_the_session_opens_ends_the_opening() {
+    let stage = AgentStage::new();
+    let agent = stage.agent_started_by_shell(&format!(
+        "echo $$ > '{}'; exec sleep 600",
+        file_of_the_pid(&stage).display()
+    ));
+    let process = stage.start(&agent).await.unwrap();
+    let file_of_the_pid = file_of_the_pid(&stage);
+    while !fs::read_to_string(&file_of_the_pid).is_ok_and(|written| written.ends_with('\n')) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let notes = stage.keeper_notes().read().unwrap();
+    let [keeper] = pids_of(&notes)[..] else {
+        panic!("one keeper is noted: {notes:#?}");
+    };
+
+    kill_process(process_with(keeper), Signal::KILL).unwrap();
+    let opening = timeout(
+        LONGEST_END_OF_A_PROCESS,
+        AcpSession::open(process, stage.setup()),
+    )
+    .await
+    .expect("the opening ends without its limit");
+
+    let Err(refusal) = opening else {
+        panic!("a session opened without a keeper");
+    };
+    assert_eq!(refusal.to_string(), "the keeper of the agent was killed");
+    assert_eq!(stage.lost_keepers(), notes);
+    assert!(ends_in_time(process_named_in(&file_of_the_pid)).await);
+}
+
+#[tokio::test]
+async fn keeper_whose_note_was_removed_before_it_was_killed_is_lost_all_the_same() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(&stage.agent_playing("hang"), stage.setup())
+        .await;
+    let keeper = pid_of_the_keeper(&session);
+    let notes = stage.keeper_notes().read().unwrap();
+    for note in &notes {
+        stage.keeper_notes().remove(note).unwrap();
+    }
+
+    kill_process(process_with(keeper), Signal::KILL).unwrap();
+    next_event(&mut session).await;
+
+    assert_eq!(pids_of(&notes), [keeper]);
+    assert_eq!(stage.lost_keepers(), notes);
+}
+
+#[tokio::test]
+async fn keeper_that_ended_by_itself_but_is_still_noted_is_lost() {
+    let stage = AgentStage::new();
+    let process = stage
+        .start_kept_by(
+            &stage.keeper_that_leaves_its_agent(),
+            &stage.agent_playing("hang"),
+        )
+        .await
+        .unwrap();
+    let mut session = AcpSession::open(process, stage.setup()).await.unwrap();
+    let EventKind::AgentStarted { pid, started_at } = session.opening_drafts()[0].occurrence.kind
+    else {
+        panic!("the session does not report the start of its agent");
+    };
+    let note = KeeperNote {
+        pid,
+        started_at,
+        task: task_of_the_stage(),
+        agent: SCRIPTED_AGENT.to_owned(),
+    };
+
+    stage.keeper_notes().write(&note).unwrap();
+    let closing = next_event(&mut session).await;
+
+    let reason = "the keeper of the agent was killed".to_owned();
+    assert_eq!(closing, SessionEvent::Closed { reason });
+    assert_eq!(stage.lost_keepers(), [note]);
+}
+
+#[tokio::test]
+async fn suspended_keeper_is_not_lost() {
+    let stage = AgentStage::new();
+    let mut session = stage
+        .open(&stage.agent_playing("hang"), stage.setup())
+        .await;
+    let keeper = process_with(pid_of_the_keeper(&session));
+
+    kill_process(keeper, Signal::STOP).unwrap();
+    let event = timeout(SEVERAL_LOOKS_AT_THE_KEEPER, session.next_event()).await;
+    drop(session);
+
+    assert!(event.is_err(), "{event:?}");
+    assert_eq!(stage.lost_keepers(), []);
+    assert_eq!(stage.keeper_notes().read().unwrap(), []);
+}
+
+#[tokio::test]
+async fn keeper_killed_by_its_agent_right_before_the_agent_ends_is_lost() {
+    for _ in 0..ENDS_THAT_SHOW_A_RARE_SLIP {
+        let stage = AgentStage::new();
+        let mut session = stage
+            .open(
+                &stage.agent_started_by_shell(AGENT_THAT_KILLS_ITS_KEEPER_AND_ENDS),
+                stage.setup(),
+            )
+            .await;
+        let keeper = pid_of_the_keeper(&session);
+
+        session.prompt(1, "Work").unwrap();
+        rest_of_the_turn(&mut session).await;
+
+        assert_eq!(pids_of(&stage.lost_keepers()), [keeper]);
+    }
+}
+
+#[tokio::test]
+async fn keeper_that_ended_by_itself_and_left_its_agent_is_found_out_by_the_silence() {
+    let stage = AgentStage::new();
+    let limits = SessionLimits {
+        silence: Duration::from_secs(2),
+        ..LIMITS_NO_TURN_REACHES
+    };
+    let keeper = stage.keeper_that_leaves_its_agent();
+    let process = stage
+        .start_kept_by(&keeper, &stage.agent_playing("hang"))
+        .await
+        .unwrap();
+    let mut session = AcpSession::open(process, setup_with(&stage, limits))
+        .await
+        .unwrap();
+    session.prompt(1, "Work").unwrap();
+
+    rest_of_the_turn(&mut session).await;
+    let closing = next_event(&mut session).await;
+
+    let reason =
+        "the keeper of the agent has ended while the agent kept its connection open".to_owned();
+    assert_eq!(closing, SessionEvent::Closed { reason });
+    assert_eq!(stage.lost_keepers(), []);
 }
 
 #[tokio::test]

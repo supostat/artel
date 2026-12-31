@@ -5,15 +5,21 @@ use std::fs::{self, File};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::thread;
+use std::time::Duration;
 
-use artel_agents::{StartsASession, end_process_tree};
+use artel_agents::{
+    StartsASession, end_process_tree, end_those_left_in_the_session, start_time_of_process,
+};
+use jiff::{SignedDuration, Timestamp};
 use kept_agent::{KeptAgent, is_alive, session_of, wait_until};
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpriority_process, waitid};
 use tempfile::TempDir;
 
 const SHELLS_UNDER_THE_FIRST_ONE: usize = 20;
 const PROCESSES_UNDER_ONE_SHELL: usize = 3;
 const TREES_THAT_SHOW_A_RARE_SLIP: usize = 10;
+const LONG_ENOUGH_FOR_A_KILLED_PROCESS_TO_END: Duration = Duration::from_millis(300);
 
 const FIRST_SHELL: &str = "
 set -m
@@ -42,6 +48,56 @@ set -m
 sleep 600 > /dev/null 2>&1 &
 echo $! > left.pid
 ";
+
+struct SessionLeftByItsLeader {
+    leader: Child,
+    leader_started_at: Timestamp,
+    left: Pid,
+}
+
+impl SessionLeftByItsLeader {
+    fn create() -> Self {
+        let directory = TempDir::new().unwrap();
+        let mut command = Command::new("bash");
+        command
+            .args(["-c", LEADER_THAT_LEAVES_A_GROUP_IN_ITS_SESSION])
+            .current_dir(directory.path());
+        let leader = leader_of_a_session(command);
+        let leader_started_at = start_time_of_process(leader.id()).unwrap();
+        wait_until("the end of the leader", || {
+            has_ended_unreaped(process_id(leader.id()))
+        });
+        let left = fs::read_to_string(directory.path().join("left.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        Self {
+            leader,
+            leader_started_at,
+            left: process_id(left),
+        }
+    }
+
+    fn pid_of_the_leader(&self) -> Pid {
+        process_id(self.leader.id())
+    }
+
+    fn end_those_left_from(&self, niceness_threshold: i32) {
+        end_those_left_in_the_session(self.leader.id(), self.leader_started_at, niceness_threshold);
+    }
+
+    fn has_nobody_left(&self) -> bool {
+        !is_alive(self.left)
+    }
+}
+
+impl Drop for SessionLeftByItsLeader {
+    fn drop(&mut self) {
+        end_process_tree(self.pid_of_the_leader());
+        let _its_exit_is_of_no_interest = self.leader.wait();
+    }
+}
 
 struct TreeOfShells {
     directory: TempDir,
@@ -164,31 +220,46 @@ fn descendant_in_a_session_of_its_own_ends_with_the_keeper_of_its_agent() {
 
 #[test]
 fn process_of_a_session_whose_leader_has_ended_ends_with_the_tree() {
-    let directory = TempDir::new().unwrap();
-    let mut command = Command::new("bash");
-    command
-        .args(["-c", LEADER_THAT_LEAVES_A_GROUP_IN_ITS_SESSION])
-        .current_dir(directory.path());
-    let mut leader = leader_of_a_session(command);
-    let pid_of_the_leader = process_id(leader.id());
-    wait_until("the end of the leader", || {
-        has_ended_unreaped(pid_of_the_leader)
-    });
-    let left = process_id(
-        fs::read_to_string(directory.path().join("left.pid"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap(),
-    );
-    assert_eq!(session_of(left), Some(pid_of_the_leader));
+    let session = SessionLeftByItsLeader::create();
+    assert_eq!(session_of(session.left), Some(session.pid_of_the_leader()));
 
-    end_process_tree(pid_of_the_leader);
+    end_process_tree(session.pid_of_the_leader());
+
+    wait_until("the process that the leader left to end", || {
+        session.has_nobody_left()
+    });
+}
+
+#[test]
+fn only_marked_processes_of_the_session_of_an_ended_leader_are_ended() {
+    let session = SessionLeftByItsLeader::create();
+    let niceness = getpriority_process(Some(session.left)).unwrap();
+
+    session.end_those_left_from(niceness + 1);
+    thread::sleep(LONG_ENOUGH_FOR_A_KILLED_PROCESS_TO_END);
+    let unmarked_process_has_ended = session.has_nobody_left();
+    session.end_those_left_from(niceness);
+
+    assert!(!unmarked_process_has_ended);
+    wait_until("the marked process to end", || session.has_nobody_left());
+}
+
+#[test]
+fn session_of_another_leader_under_the_same_number_is_left_alone() {
+    let mut sleep = Command::new("sleep");
+    sleep.arg("600");
+    let mut leader = leader_of_a_session(sleep);
+    let started_at = start_time_of_process(leader.id()).unwrap();
+    let niceness = getpriority_process(Some(process_id(leader.id()))).unwrap();
+    let start_of_the_earlier_leader = started_at - SignedDuration::from_secs(1);
+
+    end_those_left_in_the_session(leader.id(), start_of_the_earlier_leader, niceness);
+    thread::sleep(LONG_ENOUGH_FOR_A_KILLED_PROCESS_TO_END);
+    let end_for_the_sake_of_the_earlier_leader = leader.try_wait().unwrap();
+    end_those_left_in_the_session(leader.id(), started_at, niceness);
 
     leader.wait().unwrap();
-    wait_until("the process that the leader left to end", || {
-        !is_alive(left)
-    });
+    assert_eq!(end_for_the_sake_of_the_earlier_leader, None);
 }
 
 #[test]

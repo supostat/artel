@@ -18,6 +18,7 @@ pub struct EarlierDaemon {
     pub files_question: Option<RecordedFilesQuestion>,
     accepted_in_the_journals: Option<AcceptedOnRecord>,
     launched: BTreeSet<String>,
+    noted_by_their_keepers: BTreeSet<String>,
     projects_with_a_journal: BTreeSet<String>,
     projects_with_an_unverified_journal: BTreeSet<String>,
     projects_without_a_journal: BTreeSet<String>,
@@ -31,6 +32,7 @@ impl EarlierDaemon {
         events_of_the_journals: &BTreeMap<String, Vec<Event>>,
         accepted_settings: Option<AcceptedSettings>,
         projects_without_a_journal: Vec<String>,
+        agents_noted_by_their_keepers: BTreeSet<String>,
     ) -> Self {
         let traces: BTreeMap<&String, TracesOfTheEarlierDaemon> = events_of_the_journals
             .iter()
@@ -61,6 +63,7 @@ impl EarlierDaemon {
                 .into_values()
                 .flat_map(|traces| traces.launched)
                 .collect(),
+            noted_by_their_keepers: agents_noted_by_their_keepers,
         }
     }
 
@@ -92,11 +95,12 @@ impl EarlierDaemon {
     }
 
     pub fn at_work(&self) -> BTreeSet<String> {
-        let hidden_beside_it = hidden_in(&self.projects_it_served_beside_an_unverified_journal);
+        let outlived_any_stop = hidden_in(&self.projects_it_served_beside_an_unverified_journal)
+            .chain(self.noted_by_their_keepers.iter().cloned());
         if self.stopped_after_its_processes {
-            return hidden_beside_it.collect();
+            return outlived_any_stop.collect();
         }
-        hidden_beside_it
+        outlived_any_stop
             .chain(hidden_in(&self.projects_with_an_unverified_journal))
             .chain(hidden_in(&self.projects_without_a_journal))
             .chain(self.launched.iter().cloned())

@@ -1,41 +1,67 @@
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use jiff::Timestamp;
+use rustix::process::{Pid, Signal, getpriority_process, kill_process};
 
-use super::process_family::{ProcessFamily, group_of};
+use super::process_family::ProcessFamily;
+use super::process_start_time::{process_runs_since, start_time_of_process};
+use super::running_processes::{process_id, running_processes, session_of};
+use super::suspended_tree::SuspendedTree;
 
 pub fn end_process_tree(leader: Pid) {
-    let family = ProcessFamily::led_by(leader);
-    let mut groups_parents_first = vec![leader];
-    let mut suspended_groups = 0;
-    loop {
-        for member in family.members_parents_first(&groups_parents_first) {
-            if let Some(group) = group_of(member)
-                && !groups_parents_first.contains(&group)
-            {
-                groups_parents_first.push(group);
-            }
-        }
-        let groups_still_running = &groups_parents_first[suspended_groups..];
-        if groups_still_running.is_empty() {
-            break;
-        }
-        for group in groups_still_running {
-            signal_group(*group, Signal::STOP);
-        }
-        suspended_groups = groups_parents_first.len();
-    }
-    for group in groups_parents_first.into_iter().rev() {
-        signal_group(group, Signal::KILL);
-    }
+    SuspendedTree::led_by(leader).kill();
+}
+
+pub fn end_the_tree_and_tell_whether_its_leader_was_there(
+    leader: Pid,
+    leader_started_at: Timestamp,
+) -> bool {
+    let tree = SuspendedTree::led_by(leader);
+    let leader_was_there =
+        process_runs_since(leader.as_raw_pid().unsigned_abs(), leader_started_at);
+    tree.kill();
+    leader_was_there
 }
 
 pub(crate) fn end_the_family_around(leader: Pid) {
     let family = ProcessFamily::led_by(leader);
-    let mut suspended_parents_first = Vec::new();
-    loop {
-        let still_running: Vec<Pid> = family
+    end_everyone_in(|| {
+        family
             .members_parents_first(&[leader])
             .into_iter()
-            .filter(|member| *member != leader && !suspended_parents_first.contains(member))
+            .filter(|member| *member != leader)
+            .collect()
+    });
+}
+
+pub fn end_those_left_in_the_session(
+    leader: u32,
+    leader_started_at: Timestamp,
+    niceness_threshold: i32,
+) {
+    let pid_leads_another_session =
+        start_time_of_process(leader).is_some_and(|started_at| started_at != leader_started_at);
+    if pid_leads_another_session {
+        return;
+    }
+    end_everyone_in(|| {
+        running_processes()
+            .processes()
+            .keys()
+            .filter(|process| session_of(**process) == Some(leader))
+            .filter_map(|process| process_id(*process))
+            .filter(|process| {
+                getpriority_process(Some(*process))
+                    .is_ok_and(|niceness| niceness >= niceness_threshold)
+            })
+            .collect()
+    });
+}
+
+fn end_everyone_in(family: impl Fn() -> Vec<Pid>) {
+    let mut suspended_parents_first = Vec::new();
+    loop {
+        let still_running: Vec<Pid> = family()
+            .into_iter()
+            .filter(|member| !suspended_parents_first.contains(member))
             .collect();
         if still_running.is_empty() {
             break;
@@ -48,10 +74,6 @@ pub(crate) fn end_the_family_around(leader: Pid) {
     for process in suspended_parents_first.into_iter().rev() {
         signal_process(process, Signal::KILL);
     }
-}
-
-fn signal_group(group: Pid, signal: Signal) {
-    let _the_group_may_have_ended_meanwhile = kill_process_group(group, signal);
 }
 
 fn signal_process(process: Pid, signal: Signal) {

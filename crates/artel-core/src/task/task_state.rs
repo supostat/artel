@@ -775,6 +775,7 @@ impl TaskState {
                 check: CheckKind::Readiness,
             }
             | EventKind::AgentStarted { .. }
+            | EventKind::AgentKeeperLost { .. }
             | EventKind::AgentCapabilities { .. }
             | EventKind::PermissionModeSet { .. }
             | EventKind::PermissionModeChanged { .. }

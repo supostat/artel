@@ -1,4 +1,5 @@
 use artel_agents::SessionEvent;
+use artel_core::daemon_record::KeeperNote;
 use artel_proto::{CheckedBranch, RestorePoint, SyncMethod, TaskAddress};
 use artel_worktree::SyncOutcome;
 use jiff::Timestamp;
@@ -78,4 +79,5 @@ pub enum WorkNews {
         session: u64,
         event: SessionEvent,
     },
+    KeeperLost(KeeperNote),
 }
