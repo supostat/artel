@@ -15,13 +15,13 @@ impl Daemon {
         connection: u64,
         operation: &Operation,
     ) -> Result<(), ResponseError> {
-        let refused = match &self.connection(connection)?.client {
-            ConnectedClient::Refused(refused) => Some(refused.clone()),
-            ConnectedClient::OutsideArtel { pid } => {
-                self.refused_beside_an_unverified_journal(*pid)
-            }
-        };
-        let Some(client) = refused else {
+        let ConnectedClient {
+            pid_to_find_in_the_unverified_journals,
+            refused,
+        } = &self.connection(connection)?.client;
+        let named_in_a_journal = pid_to_find_in_the_unverified_journals
+            .and_then(|pid| self.refused_beside_an_unverified_journal(pid));
+        let Some(client) = named_in_a_journal.or_else(|| refused.clone()) else {
             return Ok(());
         };
         let method = operation.method();

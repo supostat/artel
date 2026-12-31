@@ -11,9 +11,10 @@ use super::{LaunchOwner, ProcessOrigin, SessionLeader, StartsASession};
 
 const LOOKS_THAT_CATCH_A_PROCESS_REPLACED_BY_ITS_CHILD: usize = 2;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct LaunchedProcesses {
     launches: Arc<Mutex<Launches>>,
+    niceness_threshold: i32,
 }
 
 #[derive(Clone)]
@@ -53,6 +54,13 @@ impl Launcher {
 }
 
 impl LaunchedProcesses {
+    pub fn with_the_niceness_threshold(niceness_threshold: i32) -> Self {
+        Self {
+            launches: Arc::default(),
+            niceness_threshold,
+        }
+    }
+
     pub fn launcher_for(&self, owner: LaunchOwner) -> Launcher {
         Launcher {
             launched_processes: self.clone(),
@@ -80,6 +88,9 @@ impl LaunchedProcesses {
         }
         if lineage.has_outlived_the_leader_of_its_session() {
             return ProcessOrigin::OutlivedTheLeaderOfItsSession;
+        }
+        if lineage.niceness() >= self.niceness_threshold {
+            return ProcessOrigin::RunsWithLoweredPriority;
         }
         ProcessOrigin::OutsideArtel
     }

@@ -3,6 +3,7 @@ set -euo pipefail
 
 container=artel-stage-acceptance
 image=ubuntu:24.04
+limits_that_let_a_user_raise_the_priority=(--ulimit nice=40 --ulimit rtprio=99)
 seconds_for_processes_to_end=5
 surroundings_of_dev=(
   --workdir /src
@@ -65,7 +66,8 @@ start_container() {
   fi
   local repository
   repository=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-  docker create --init --cap-add SYS_ADMIN --name "$container" --volume "$repository:/src:ro" "$image" sleep infinity >/dev/null
+  docker create --init --cap-add SYS_ADMIN "${limits_that_let_a_user_raise_the_priority[@]}" \
+    --name "$container" --volume "$repository:/src:ro" "$image" sleep infinity >/dev/null
   if ! { docker start "$container" >/dev/null && install_system_packages && install_rust && show_versions; }; then
     remove_container
     echo "container $container could not be prepared" >&2

@@ -155,6 +155,13 @@ impl DaemonStage {
         )
     }
 
+    pub fn start_daemon_with_added_niceness(&self, added_niceness: i32) -> RunningDaemon {
+        self.listening_daemon(
+            self.daemon_process_with_added_niceness(added_niceness),
+            &self.operator_socket(),
+        )
+    }
+
     fn listening_daemon(&self, mut process: Child, socket: &Path) -> RunningDaemon {
         let waiting_since = Instant::now();
         while UnixStream::connect(socket).is_err() {
@@ -175,7 +182,17 @@ impl DaemonStage {
     }
 
     pub fn daemon_that_does_not_start(&self) -> DaemonExit {
-        let mut process = self.daemon_process();
+        Self::exit_before_it_listens(self.daemon_process())
+    }
+
+    pub fn daemon_that_does_not_start_with_added_niceness(
+        &self,
+        added_niceness: i32,
+    ) -> DaemonExit {
+        Self::exit_before_it_listens(self.daemon_process_with_added_niceness(added_niceness))
+    }
+
+    fn exit_before_it_listens(mut process: Child) -> DaemonExit {
         let waiting_since = Instant::now();
         loop {
             if let Some(status) = process.try_wait().unwrap() {
@@ -303,16 +320,33 @@ impl DaemonStage {
     }
 
     fn daemon_process(&self) -> Child {
-        self.daemon_process_with_only(&[
-            ("HOME", self.home_directory().into_os_string()),
-            ("PATH", self.path_with_the_programs()),
-        ])
+        self.daemon_process_with_only(&self.variables_of_the_daemon())
     }
 
     fn daemon_process_with_only(&self, variables: &[(&str, OsString)]) -> Child {
+        self.spawned(Command::new(&self.arteld), variables)
+    }
+
+    fn daemon_process_with_added_niceness(&self, added_niceness: i32) -> Child {
+        let mut command = Command::new("nice");
+        command
+            .arg("-n")
+            .arg(added_niceness.to_string())
+            .arg(&self.arteld);
+        self.spawned(command, &self.variables_of_the_daemon())
+    }
+
+    fn variables_of_the_daemon(&self) -> [(&'static str, OsString); 2] {
+        [
+            ("HOME", self.home_directory().into_os_string()),
+            ("PATH", self.path_with_the_programs()),
+        ]
+    }
+
+    fn spawned(&self, mut arteld: Command, variables: &[(&str, OsString)]) -> Child {
         self.acceptance_before_the_first_start
             .call_once(|| self.accept_the_settings_on_the_disk());
-        Command::new(&self.arteld)
+        arteld
             .arg("--config-dir")
             .arg(self.config_directory())
             .env_clear()
@@ -326,6 +360,10 @@ impl DaemonStage {
 }
 
 impl RunningDaemon {
+    pub fn pid(&self) -> u32 {
+        self.process.id()
+    }
+
     pub fn send(&self, signal: Signal) {
         kill_process(Pid::from_child(&self.process), signal).unwrap();
     }

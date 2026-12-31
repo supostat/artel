@@ -19,7 +19,9 @@ use daemon_stage::{DaemonStage, write};
 use forged_lines::{about_the_step, forge};
 use jiff::{SignedDuration, Timestamp};
 use operator_calls::{OperatorCall, let_go, pid_written_by, write_the_programs_of_the_caller};
-use rustix::process::{Pid, Signal, getpgid, getsid};
+use rustix::process::{
+    Pid, Signal, getpgid, getpriority_process, getsid, kill_process, setpriority_process,
+};
 use serde_json::{Value, json};
 use shell_session::ShellInItsOwnSession;
 use task_console::{
@@ -88,6 +90,15 @@ id = "implement"
 instruction = "Implement the feature."
 gate = ["perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c 'descendant left-by-the-gate the-end-of-the-task > /dev/null 2>&1 &'; true"]
 base_gate = false
+"#;
+
+const STEP_FOR_THE_HUMAN_AFTER_A_GATE_THAT_LEAVES_THE_LEADER_OF_A_SESSION: &str = r#"
+[[step]]
+id = "implement"
+instruction = "Implement the feature."
+gate = ["perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' descendant left-by-the-gate the-review > /dev/null 2>&1 &"]
+base_gate = false
+approve = true
 "#;
 
 const JOURNAL: &str = "web/journal";
@@ -264,6 +275,15 @@ fn process_id(pid: u32) -> Option<Pid> {
 
 fn group_of(pid: u32) -> Pid {
     getpgid(process_id(pid)).unwrap()
+}
+
+fn has_ended(pid: u32) -> bool {
+    let state = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap()
+        .stdout;
+    state.is_empty() || state.starts_with(b"Z")
 }
 
 fn leads_a_session(pid: u32) -> bool {
@@ -493,6 +513,104 @@ fn descendant_of_a_gate_that_outlived_the_leader_of_its_session_is_refused_witho
             "{project}"
         );
     }
+}
+
+fn stage_with_a_descendant_that_waits_for_the_review() -> TaskStage {
+    let stage = stage_with_descendants_left_by(DESCENDANT_LEFT_IN_A_SESSION_OF_ITS_OWN);
+    create_the_task(&stage, STEP_FOR_THE_HUMAN);
+    register_beside(&stage.stage, "api");
+    stage.events_with_attention(1, "approval");
+    let parent = pid_written_by(&stage.stage, "parent");
+    wait_until("the parent to end", || !process_is_alive(parent));
+    stage
+}
+
+fn kill_the_keeper_of_the_agent(stage: &TaskStage) {
+    let keeper = pid_of_the_agent(&stage.events());
+    kill_process(process_id(keeper).unwrap(), Signal::KILL).unwrap();
+    wait_until("the end of the keeper", || has_ended(keeper));
+}
+
+fn assert_only_the_human_approves_the_step(stage: &TaskStage, descendant: &str) {
+    assert!(leads_a_session(pid_written_by(&stage.stage, descendant)));
+
+    let_go(&stage.stage, "the-review");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, &format!("{descendant}-at-the-review")),
+        OperatorCall::refused_for_its_lowered_priority()
+    );
+    for project in ["web", "api"] {
+        assert_eq!(
+            refusals_among(&stage.events_of(project)),
+            [json!(["review.approve", null, null, null, null])],
+            "{project}"
+        );
+    }
+    assert!(events_named(&stage.events(), "step_approved").is_empty());
+
+    printed_by(stage, &["review", "approve", TASK]);
+    stage.events_with(1, "task_closed");
+}
+
+#[test]
+fn descendant_of_an_agent_whose_keeper_was_killed_does_not_approve_for_the_human() {
+    let stage = stage_with_a_descendant_that_waits_for_the_review();
+
+    kill_the_keeper_of_the_agent(&stage);
+
+    assert_only_the_human_approves_the_step(&stage, "in-its-own-session");
+}
+
+#[test]
+fn descendant_of_an_agent_does_not_approve_for_the_human_after_arteld_and_the_keeper_were_killed() {
+    let mut stage = stage_with_a_descendant_that_waits_for_the_review();
+
+    stage.suspend_daemon();
+    kill_the_keeper_of_the_agent(&stage);
+    stage.kill_daemon();
+    stage.start_daemon_again();
+
+    assert_only_the_human_approves_the_step(&stage, "in-its-own-session");
+}
+
+#[test]
+fn descendant_of_a_gate_that_leads_its_own_session_does_not_approve_for_the_human() {
+    let stage = stage_with_descendants_left_by("true");
+    create_the_task(
+        &stage,
+        STEP_FOR_THE_HUMAN_AFTER_A_GATE_THAT_LEAVES_THE_LEADER_OF_A_SESSION,
+    );
+    register_beside(&stage.stage, "api");
+    stage.events_with_attention(1, "approval");
+
+    assert_only_the_human_approves_the_step(&stage, "left-by-the-gate");
+}
+
+#[test]
+fn human_whose_terminal_was_given_a_lowered_priority_operates_artel_from_another_one() {
+    let stage = stage_with_a_step_for_the_human();
+    let own_niceness = getpriority_process(None).unwrap();
+    let _running_terminals =
+        [("lowered-less", 5), ("lowered-as-arteld", 6)].map(|(name, added)| {
+            let terminal = shell_that_calls_artel(&stage, name);
+            setpriority_process(process_id(terminal.pid()), own_niceness + added).unwrap();
+            terminal
+        });
+
+    let_go(&stage.stage, "the-question");
+
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "lowered-as-arteld"),
+        OperatorCall::refused_for_its_lowered_priority()
+    );
+    assert_eq!(
+        OperatorCall::named(&stage.stage, "lowered-less"),
+        OperatorCall {
+            exit_code: "0\n".to_owned(),
+            printed: printed_by(&stage, &["task", "list"]),
+        }
+    );
 }
 
 #[test]

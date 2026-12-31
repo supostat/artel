@@ -6,6 +6,7 @@ pub enum ProcessOrigin {
     NamedAfterAnAgent { agent: String },
     StartedByArteld,
     OutlivedTheLeaderOfItsSession,
+    RunsWithLoweredPriority,
     Unidentified,
     OutsideArtel,
 }

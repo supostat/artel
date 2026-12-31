@@ -23,6 +23,8 @@ pub const SCRIPTED_AGENT: &str = "scripted";
 
 const LONGEST_WAIT_FOR_AN_EVENT: Duration = Duration::from_secs(60);
 
+pub const NICENESS_NO_PROCESS_REACHES: i32 = 21;
+
 pub const LIMITS_NO_TURN_REACHES: SessionLimits = SessionLimits {
     opening: Duration::from_secs(600),
     turn: Duration::from_secs(600),
@@ -40,7 +42,9 @@ pub struct AgentStage {
 impl AgentStage {
     pub fn new() -> Self {
         let stage = Self {
-            launched_processes: LaunchedProcesses::default(),
+            launched_processes: LaunchedProcesses::with_the_niceness_threshold(
+                NICENESS_NO_PROCESS_REACHES,
+            ),
             temporary_directory: tempfile::tempdir().unwrap(),
         };
         let copy = stage.copy();

@@ -62,6 +62,10 @@ fn file_with_the_data_directory(record: &DaemonRecord) -> PathBuf {
     record.directory().join("data-directory")
 }
 
+fn file_with_the_niceness_threshold(record: &DaemonRecord) -> PathBuf {
+    record.directory().join("niceness-threshold")
+}
+
 fn permissions_of(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -309,4 +313,56 @@ fn link_or_directory_in_place_of_the_accepted_settings_is_not_read_and_gives_way
         fs::read(file.with_added_extension("foreign").join("inside")).unwrap(),
         b"kept"
     );
+}
+
+#[test]
+fn niceness_threshold_is_read_back_and_only_goes_down() {
+    let home = Home::create();
+    let record = home.record_for("/etc/artel");
+    assert_eq!(record.niceness_threshold(), None);
+
+    for (niceness_of_arteld, kept) in [(12, 12), (15, 12), (6, 6), (12, 6), (6, 6)] {
+        assert_eq!(
+            home.record_for("/etc/artel")
+                .keep_the_least_niceness_threshold(niceness_of_arteld)
+                .unwrap(),
+            kept
+        );
+        assert_eq!(
+            home.record_for("/etc/artel").niceness_threshold(),
+            Some(kept)
+        );
+        assert_eq!(
+            fs::read_to_string(file_with_the_niceness_threshold(&record)).unwrap(),
+            format!("{kept}\n")
+        );
+    }
+    assert_eq!(
+        permissions_of(&file_with_the_niceness_threshold(&record)),
+        0o600
+    );
+    assert_eq!(permissions_of(record.directory()), 0o700);
+}
+
+#[test]
+fn spoiled_niceness_threshold_is_the_same_as_none() {
+    let home = Home::create();
+    let record = home.record_with_the_data_directory("/work/data");
+    let file = file_with_the_niceness_threshold(&record);
+    let foreign_file = home.path().join("foreign");
+    fs::write(&foreign_file, "6\n").unwrap();
+
+    for spoiled in ["", "\n", "6", "six\n", "6\n6\n", "5\n", "-20\n"] {
+        fs::write(&file, spoiled).unwrap();
+        assert_eq!(record.niceness_threshold(), None, "{spoiled:?}");
+        assert_eq!(
+            record.keep_the_least_niceness_threshold(12).unwrap(),
+            12,
+            "{spoiled:?}"
+        );
+        assert_eq!(record.niceness_threshold(), Some(12), "{spoiled:?}");
+    }
+    fs::remove_file(&file).unwrap();
+    symlink(&foreign_file, &file).unwrap();
+    assert_eq!(record.niceness_threshold(), None);
 }

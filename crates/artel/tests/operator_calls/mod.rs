@@ -35,6 +35,16 @@ impl OperatorCall {
         }
     }
 
+    pub fn refused_for_its_lowered_priority() -> Self {
+        Self {
+            exit_code: "1\n".to_owned(),
+            printed: "artel: arteld refused: this command runs with the lowered priority that \
+                      arteld gives to everything it starts: only the human operates artel. \
+                      If this is your terminal, open another one\n"
+                .to_owned(),
+        }
+    }
+
     pub fn named(caller: &DaemonStage, name: &str) -> Self {
         let exit_code = caller
             .root()

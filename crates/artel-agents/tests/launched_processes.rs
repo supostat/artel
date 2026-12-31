@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_stage::{
-    AgentStage, SCRIPTED_AGENT, pid_of_the_agent_kept_by, pid_of_the_keeper, task_of_the_stage,
+    AgentStage, NICENESS_NO_PROCESS_REACHES, SCRIPTED_AGENT, pid_of_the_agent_kept_by,
+    pid_of_the_keeper, task_of_the_stage,
 };
 use artel_agents::{
     LaunchOwner, LaunchedProcesses, ProcessOrigin, SessionLeader, StartsASession,
@@ -21,7 +22,9 @@ use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::SignedDuration;
 use kept_agent::{KeptAgent, is_alive};
 use nix::unistd::{getpgid, getsid};
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, getpriority_process, kill_process, waitid,
+};
 use tempfile::TempDir;
 
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -141,8 +144,12 @@ impl StartsASession for CommandThatWaitsForAnAnswer {
 
 impl ProcessesOfTheTest {
     fn new() -> Self {
+        Self::beside_the_niceness_threshold(NICENESS_NO_PROCESS_REACHES)
+    }
+
+    fn beside_the_niceness_threshold(niceness_threshold: i32) -> Self {
         Self {
-            launched_processes: LaunchedProcesses::default(),
+            launched_processes: LaunchedProcesses::with_the_niceness_threshold(niceness_threshold),
             directory: TempDir::new().unwrap(),
         }
     }
@@ -359,7 +366,8 @@ fn orphan_keeps_its_launch_while_other_commands_start_and_end() {
 
 #[test]
 fn descendants_left_by_two_agents_belong_each_to_the_agent_that_left_it() {
-    let launched_processes = LaunchedProcesses::default();
+    let launched_processes =
+        LaunchedProcesses::with_the_niceness_threshold(NICENESS_NO_PROCESS_REACHES);
     let agents = [1, 2].map(|task| {
         let owner = agent_of_a_task(task);
         let launcher = launched_processes.launcher_for(owner.clone());
@@ -403,16 +411,18 @@ async fn variable_of_the_process_or_of_its_ancestor_names_the_agent_without_a_re
     session.prompt(1, "Run the command").unwrap();
     let command = pid_of_the_command_of(&stage).await;
 
-    let without_records = LaunchedProcesses::default();
-
     let keeper = pid_of_the_keeper(&session);
-    for process in [keeper, pid_of_the_agent_kept_by(keeper), command] {
-        assert_eq!(
-            without_records.origin_of(process),
-            ProcessOrigin::NamedAfterAnAgent {
-                agent: SCRIPTED_AGENT.to_owned()
-            }
-        );
+    let own_niceness = getpriority_process(None).unwrap();
+    for niceness_threshold in [NICENESS_NO_PROCESS_REACHES, own_niceness] {
+        let without_records = LaunchedProcesses::with_the_niceness_threshold(niceness_threshold);
+        for process in [keeper, pid_of_the_agent_kept_by(keeper), command] {
+            assert_eq!(
+                without_records.origin_of(process),
+                ProcessOrigin::NamedAfterAnAgent {
+                    agent: SCRIPTED_AGENT.to_owned()
+                }
+            );
+        }
     }
 }
 
@@ -457,6 +467,55 @@ fn stranger_stays_outside_artel_beside_a_running_launch() {
     let stranger = processes.stranger(STRANGER_THAT_LEADS_A_SESSION);
 
     assert_eq!(processes.origin_of(stranger), ProcessOrigin::OutsideArtel);
+}
+
+#[test]
+fn stranger_as_nice_as_the_threshold_is_not_outside_artel() {
+    let own_niceness = getpriority_process(None).unwrap();
+
+    for (niceness_threshold, origin) in [
+        (own_niceness + 1, ProcessOrigin::OutsideArtel),
+        (own_niceness, ProcessOrigin::RunsWithLoweredPriority),
+        (own_niceness - 1, ProcessOrigin::RunsWithLoweredPriority),
+    ] {
+        let processes = ProcessesOfTheTest::beside_the_niceness_threshold(niceness_threshold);
+        let stranger = processes.stranger(STRANGER_THAT_LEADS_A_SESSION);
+        wait_until("the stranger to lead its session", || {
+            session_of(stranger) == stranger
+        });
+
+        assert_eq!(processes.origin_of(stranger), origin);
+    }
+}
+
+#[test]
+fn lowered_priority_tells_only_about_a_process_nothing_else_tells_about() {
+    let processes =
+        ProcessesOfTheTest::beside_the_niceness_threshold(getpriority_process(None).unwrap());
+    let owner = gate_of_a_task(1);
+    let launched = processes.launch(&owner, "sh", "exec sleep 600");
+    let started_past_the_registry = RunningCommand {
+        child: processes.shell("sh", "exec sleep 600").spawn().unwrap(),
+    };
+    let (_, mut leader) = processes
+        .shell("sh", ORPHAN_IN_THE_GROUP_OF_ITS_PARENT)
+        .start_a_session()
+        .unwrap();
+    leader.wait().unwrap();
+
+    for (process, origin) in [
+        (launched.pid(), ProcessOrigin::Launched(owner)),
+        (
+            started_past_the_registry.pid(),
+            ProcessOrigin::StartedByArteld,
+        ),
+        (
+            processes.pid_in("orphan.pid"),
+            ProcessOrigin::OutlivedTheLeaderOfItsSession,
+        ),
+    ] {
+        assert_eq!(processes.origin_of(process), origin);
+    }
 }
 
 #[test]

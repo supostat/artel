@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 
 use artel_proto::VARIABLE_WITH_THE_NAME_OF_THE_AGENT;
 use jiff::Timestamp;
+use rustix::process::getpriority_process;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 use super::left_descendants::keeper_of_one_left_behind;
@@ -15,6 +16,7 @@ pub(crate) struct ProcessLineage {
     process_and_its_ancestors: Vec<Pid>,
     leaders_and_keepers_nearest_first: Vec<u32>,
     has_outlived_the_leader_of_its_session: bool,
+    niceness: i32,
 }
 
 impl ProcessLineage {
@@ -30,11 +32,13 @@ impl ProcessLineage {
         let leaders_and_keepers_nearest_first = leaders_and_keepers_of(&process_and_its_ancestors);
         let has_outlived_the_leader_of_its_session =
             session_of(process).is_some_and(leader_has_ended);
+        let niceness = getpriority_process(Some(process_id(process)?)).ok()?;
         is_running(process).then_some(Self {
             system,
             process_and_its_ancestors,
             leaders_and_keepers_nearest_first,
             has_outlived_the_leader_of_its_session,
+            niceness,
         })
     }
 
@@ -51,6 +55,10 @@ impl ProcessLineage {
 
     pub(crate) fn has_outlived_the_leader_of_its_session(&self) -> bool {
         self.has_outlived_the_leader_of_its_session
+    }
+
+    pub(crate) fn niceness(&self) -> i32 {
+        self.niceness
     }
 
     pub(crate) fn nearest_name_of_an_agent(&self) -> Option<String> {

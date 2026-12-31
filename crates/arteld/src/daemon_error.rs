@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use artel_agents::harness_tools::BridgeError;
-use artel_core::daemon_record::DaemonRecordError;
+use artel_core::daemon_record::{DaemonRecordError, NICENESS_ADDED_BY_ARTELD};
 use artel_core::data_directory::DataDirectoryError;
 use artel_core::journal::JournalError;
 use artel_core::settings::SettingsError;
@@ -36,6 +36,22 @@ pub enum DaemonError {
     SignalsNotHeard {
         #[source]
         source: io::Error,
+    },
+    #[error(
+        "arteld could not lower its priority, which tells everything it starts from you: {source}"
+    )]
+    PriorityNotLowered {
+        #[source]
+        source: io::Error,
+    },
+    #[error(
+        "arteld was started with niceness {niceness_at_the_start} and could raise it only to \
+         {reached}, but everything it starts is told from you by {NICENESS_ADDED_BY_ARTELD} more: \
+         start arteld from a terminal with the usual priority"
+    )]
+    PriorityAlreadyTooLow {
+        niceness_at_the_start: i32,
+        reached: i32,
     },
     #[error("another arteld already serves this data directory: {lock_file} is locked")]
     AnotherDaemonRuns { lock_file: PathBuf },
@@ -236,6 +252,12 @@ impl DaemonError {
         move |source| Self::Io {
             path: path.to_owned(),
             source,
+        }
+    }
+
+    pub fn priority_not_lowered(errno: rustix::io::Errno) -> Self {
+        Self::PriorityNotLowered {
+            source: errno.into(),
         }
     }
 

@@ -47,6 +47,9 @@ impl RefusedClient {
                 None,
                 PlaceOfTheRefusal::EveryProject,
             ),
+            ProcessOrigin::RunsWithLoweredPriority => {
+                return Some(Self::that_runs_with_lowered_priority());
+            }
             ProcessOrigin::Unidentified => return Some(Self::that_nobody_can_identify()),
         };
         Some(Self {
@@ -59,6 +62,17 @@ impl RefusedClient {
     pub fn that_nobody_can_identify() -> Self {
         Self {
             refusal: refusal_because("arteld could not find out who started this command"),
+            agent: None,
+            place: PlaceOfTheRefusal::EveryProject,
+        }
+    }
+
+    fn that_runs_with_lowered_priority() -> Self {
+        let refusal = refusal_because(
+            "this command runs with the lowered priority that arteld gives to everything it starts",
+        );
+        Self {
+            refusal: format!("{refusal}. If this is your terminal, open another one"),
             agent: None,
             place: PlaceOfTheRefusal::EveryProject,
         }

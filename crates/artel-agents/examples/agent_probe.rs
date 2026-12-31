@@ -14,6 +14,7 @@ use artel_core::settings::{
 use artel_fake_agent::workspace_binary;
 use artel_proto::TaskAddress;
 
+const NICENESS_NO_PROCESS_REACHES: i32 = 21;
 const LONGEST_TURN: Duration = Duration::from_secs(300);
 const LIMITS_OF_THE_PROBE: SessionLimits = SessionLimits {
     opening: Duration::from_secs(120),
@@ -104,7 +105,7 @@ async fn open_session(
             program: workspace_binary("arteld", "arteld")?,
             arguments: vec!["agent-keeper".to_owned(), "--".to_owned()],
         },
-        &LaunchedProcesses::default(),
+        &LaunchedProcesses::with_the_niceness_threshold(NICENESS_NO_PROCESS_REACHES),
         &task_of_the_probe,
         agent,
         &[],

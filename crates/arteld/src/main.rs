@@ -42,6 +42,7 @@ mod journal_finding;
 mod launch_owner_on_record;
 mod led_readiness_check;
 mod lines_taken_without_a_check;
+mod lowered_priority;
 mod measured_run;
 mod new_work;
 mod open_files_question;
@@ -108,6 +109,7 @@ use command_line::CommandLine;
 use daemon::Daemon;
 use daemon_error::DaemonError;
 use hidden_command::HiddenCommand;
+use lowered_priority::LoweredPriority;
 use operator_socket::OperatorSocket;
 use stop_signals::StopSignals;
 
@@ -128,7 +130,9 @@ fn main() -> ExitCode {
             .keep();
         }
         Some(HiddenCommand::HarnessTools { socket }) => serve_harness_tools(socket),
-        None => serve_until_stopped(command_line.config_dir),
+        None => LoweredPriority::of_this_process_and_everything_it_starts().and_then(
+            |lowered_priority| serve_until_stopped(command_line.config_dir, &lowered_priority),
+        ),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -145,7 +149,10 @@ async fn serve_harness_tools(socket: PathBuf) -> Result<(), DaemonError> {
 }
 
 #[tokio::main]
-async fn serve_until_stopped(config_directory: Option<PathBuf>) -> Result<(), DaemonError> {
+async fn serve_until_stopped(
+    config_directory: Option<PathBuf>,
+    lowered_priority: &LoweredPriority,
+) -> Result<(), DaemonError> {
     let home_directory = PathBuf::from(std::env::var_os("HOME").ok_or(DaemonError::HomeNotSet)?);
     let config_directory =
         config_directory.unwrap_or_else(|| home_directory.join(DEFAULT_CONFIG_DIRECTORY_IN_HOME));
@@ -155,6 +162,7 @@ async fn serve_until_stopped(config_directory: Option<PathBuf>) -> Result<(), Da
     let daemon = Daemon::start(
         &config_directory,
         &home_directory,
+        lowered_priority,
         reports,
         readiness_progress,
     )?;

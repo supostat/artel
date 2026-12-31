@@ -49,6 +49,7 @@ use crate::earlier_daemon::EarlierDaemon;
 use crate::feed_scope::FeedScope;
 use crate::hidden_command::HiddenCommand;
 use crate::led_readiness_check::LedReadinessCheck;
+use crate::lowered_priority::LoweredPriority;
 use crate::open_files_question::OpenFilesQuestion;
 use crate::open_journal_question::OpenJournalQuestion;
 use crate::operator_socket::OperatorSocket;
@@ -123,6 +124,7 @@ impl Daemon {
     pub fn start(
         config_directory: &Path,
         home_directory: &Path,
+        lowered_priority: &LoweredPriority,
         reports: UnboundedSender<WorkReport>,
         readiness_progress: UnboundedSender<ReadinessProgress>,
     ) -> Result<Self, DaemonError> {
@@ -142,6 +144,8 @@ impl Daemon {
             std::env::current_exe().map_err(|source| DaemonError::OwnProgramUnknown { source })?;
         let data_directory = DataDirectory::initialize(settings.data_directory())?;
         let lock = lock_of_the_only_daemon(&data_directory)?;
+        let niceness_threshold =
+            daemon_record.keep_the_least_niceness_threshold(lowered_priority.niceness)?;
         create_open_to_the_owner_only(&data_directory.tools_directory())?;
         let mut journals = opened_journals(
             data_directory.projects_with_a_journal()?,
@@ -192,7 +196,7 @@ impl Daemon {
             journals,
             capabilities_of_agents: CapabilitiesOfAgents::default(),
             connections: BTreeMap::new(),
-            launched_processes: LaunchedProcesses::default(),
+            launched_processes: LaunchedProcesses::with_the_niceness_threshold(niceness_threshold),
             tasks: BTreeMap::new(),
             copy_term_watch: CopyTermWatch::default(),
             settings_histories: BTreeMap::new(),
