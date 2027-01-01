@@ -39,6 +39,7 @@ mod process_lineage;
 mod process_origin;
 #[cfg(target_os = "macos")]
 mod process_responsibility;
+mod process_signals;
 mod process_start_time;
 mod process_tree;
 mod processes_left_behind;

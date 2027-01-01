@@ -68,6 +68,7 @@ impl ProcessGroup {
         }
         self.has_been_ended = true;
         let tree = SuspendedTree::led_by(self.leader);
+        tree.kill_all_but_the_leader();
         self.wait_until_the_leader_has_stopped_or_ended();
         let keeper_is_lost = self.somebody_else_ended_the_keeper();
         tree.kill();

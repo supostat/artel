@@ -1,8 +1,9 @@
 use jiff::Timestamp;
-use rustix::process::{Pid, Signal, getpriority_process, kill_process};
+use rustix::process::{Pid, Signal, getpriority_process};
 
 use super::LeftProcess;
 use super::process_family::{ProcessFamily, those_seen_with_their_descendants_parents_first};
+use super::process_signals::signal_process;
 use super::process_start_time::{process_runs_since, start_time_of_process};
 use super::running_processes::{process_id, running_processes, session_of};
 use super::suspended_tree::SuspendedTree;
@@ -91,8 +92,4 @@ fn end_everyone_in(family: impl Fn() -> Vec<Pid>) -> Vec<Pid> {
         signal_process(*process, Signal::KILL);
     }
     suspended_parents_first
-}
-
-fn signal_process(process: Pid, signal: Signal) {
-    let _the_process_may_have_ended_meanwhile = kill_process(process, signal);
 }
