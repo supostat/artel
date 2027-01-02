@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::Path;
 
 const NICENESS_AMONG_THOSE_ON_THEIR_OWN: i32 = 6;
-const NICENESS_AMONG_THOSE_THAT_LEAVE_NO_PROCESS: i32 = 12;
+const NICENESS_AMONG_THOSE_THAT_LEAVE_NO_PROCESS: i32 = NICENESS_AMONG_THOSE_ON_THEIR_OWN + 1;
 const TURN_OF_THOSE_ON_THEIR_OWN: &str = "stage-on-its-own.lock";
 
 thread_local! {
