@@ -9,6 +9,7 @@ mod agent_rejection;
 mod agent_router;
 mod casting;
 mod end_of_the_keeper;
+mod ending_processes;
 mod engagement;
 mod event_draft;
 mod expired_limit;
@@ -83,8 +84,9 @@ pub use permission_boundary::PermissionBoundary;
 pub use process_origin::ProcessOrigin;
 pub use process_start_time::{process_runs_since, start_time_of_process, start_time_of_the_system};
 pub use process_tree::{
-    end_process_tree, end_the_processes_with_their_descendants,
-    end_the_tree_and_tell_whether_its_leader_was_there, end_those_left_in_the_session,
+    end_process_tree, end_process_tree_and_wait_for_its_end,
+    end_the_processes_with_their_descendants, end_the_tree_and_tell_whether_its_leader_was_there,
+    end_those_left_in_the_session,
 };
 pub use push_guard::PushGuard;
 pub use push_guard_error::PushGuardError;

@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 
 use artel_agents::{
-    SessionsBesideThisProcess, end_process_tree,
+    SessionsBesideThisProcess, end_process_tree_and_wait_for_its_end,
     end_the_tree_and_tell_whether_its_leader_was_there, process_runs_since, start_time_of_process,
 };
 use artel_proto::{Event, EventKind};
@@ -49,7 +49,7 @@ impl ProcessOnRecord {
             return;
         }
         if let Some(leader) = self.leader() {
-            end_process_tree(leader);
+            end_process_tree_and_wait_for_its_end(leader);
         }
     }
 

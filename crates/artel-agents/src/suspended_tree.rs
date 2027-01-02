@@ -1,5 +1,6 @@
 use rustix::process::{Pid, Signal};
 
+use super::ending_processes::EndingProcesses;
 use super::process_family::{ProcessFamily, group_of};
 use super::process_signals::{signal_group, signal_process};
 
@@ -50,5 +51,11 @@ impl SuspendedTree {
         for group in self.groups_parents_first.into_iter().rev() {
             signal_group(group, Signal::KILL);
         }
+    }
+
+    pub(crate) fn kill_and_wait_for_its_end(self) {
+        let ending_processes = EndingProcesses::seen_before_their_end(&self.members_parents_first);
+        self.kill();
+        ending_processes.wait_until_they_end();
     }
 }
